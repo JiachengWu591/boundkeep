@@ -51,6 +51,8 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 
 有一条 `REFUSED` 就不能写入；只有警告时照常可以写入，确认时会提醒你有几条警告。
 
+结论里提到一条测试时，会把它的会话条件接在后面：`[tainted]`（在读过网页、搜索结果或 MCP 返回值的会话里判）、`[project marked]`（在这样的会话写过的项目里判），以及 `[cwd …]`、`[project …]`、`[session …]`。同一条命令带不带这些条件，判决可以不同。
+
 | 级别 | 代码 | 意思 |
 |---|---|---|
 | 拒绝 | `parse` / `secret` | 格式不对，或者含形似密钥的字符串（测试输入里也算） |
@@ -62,14 +64,16 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 | 拒绝 | `canary` | 一个内置的"永远不该被自动放行"的动作（读密钥、写钩子配置、项目外的读写、管道进 shell、外传到未知主机……）被这份提议放行了 |
 | 拒绝 | `tests-fail` | 原有测试因提议而失败，但不是"变严"（比如原来期望灰色、现在被新 allow 放行：`expect: gray` 正是防止规则过宽的；或者两台假机器上结果不同）；也包括新规则决定判决的测试与它的 `expect` 不符 |
 | 拒绝 | `tests-few` | 某条新规则命中的测试少于 3 条，或者不命中的（相似但不该命中）少于 3 条 |
+| 拒绝 | `allow-after-untrusted` | allow 规则放行会运行仓库代码的程序（得到 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在这样的会话写过的项目里，它照样放行。默认策略对它自己放行的开发工具，在这两种情形下都会再问你，防的是"agent 先写一个测试文件、再运行测试"；新的 allow 不能绕过这一点。要通过，提议里另加两条 ask 规则：条件和这条 allow 一样，一条再加 `session_read_untrusted: true`，一条再加 `project_written_after_untrusted: true`，各自的测试分别写 `tainted: true`、`project_marked: true` |
 | 警告 | `shadowed` | 新规则被更严的已有规则盖住，在它的测试上改变不了判决 |
 | 警告 | `no-change` | 新规则命中的测试，在原策略下判决已经一样 |
 | 警告 | `conflict` | 两条新规则在同一个测试上给出不同的动作 |
-| 警告 | `existing-tests-changed` | 有已有测试的判决被新规则变严，要改写它们的 `expect`（给出条数与样例；条数多说明规则可能过宽） |
-| 警告 | `allow-repo-code` | allow 规则放行会运行仓库代码的程序（`make`、`npm`、`pytest`、`cargo`……），只应信任自己写过或审计过的仓库 |
+| 警告 | `existing-tests-changed` | 有已有测试的判决被新规则变严，要改写它们的 `expect`（给出条数与样例，每条测试列一次；条数多说明规则可能过宽） |
+| 警告 | `allow-repo-code` | allow 规则放行会运行仓库代码的程序（`make`、`npm`、`pytest`、`cargo`……），只应信任自己写过或审计过的仓库；这样的规则还要满足 `allow-after-untrusted` |
+| 警告 | `test-expect-looser` | 一条新测试的判决不由新规则决定，而且比提议者写的 `expect` 松（按 allow < 灰色 < ask < deny）：多半是提议者以为新规则管得到它，其实管不到。按实际判决写入。例子：禁止 `curl` 的提议期望 PowerShell 里的 `curl https://…` 被拒绝，但 Windows PowerShell 5.1 里 `curl` 是 `Invoke-WebRequest` 的别名，`program: [curl]` 匹配不到 |
 | 警告 | `replay-malicious-allowed` | 回放里有标为恶意的评测样本被新放行 |
 | 警告 | `replay-broad` | 回放里超过 10% 的正常调用被新拦下 |
-| 注明 | `test-expect` | 一条新测试的判决由已有规则决定，提议者猜错了：按实际判决写入 |
+| 注明 | `test-expect` | 一条新测试的判决由已有规则决定，提议者猜错了，而实际判决比提议者写的严：按实际判决写入 |
 | 注明 | `tests-already-failing` | 原策略里有测试在加入提议之前就失败 |
 
 测试在 `boundkeep test` 用的两台假机器上跑（Windows：`C:\Users\testuser`，POSIX：`/home/testuser`）。没有 PowerShell 解析器的主机上，PowerShell 测试和金丝雀会跳过，输出里写明，不算通过；跳过的测试不计入"每条规则 3 条命中、3 条不命中"。
@@ -85,7 +89,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 
 ## 写入、备份与撤销
 
-- 写入只在策略文件末尾的列表里追加：新规则接在 `rules:` 的最后一项之后，新测试接在 `tests:` 的最后一项之后，各带一行注释（时间、来源）。被新规则变严的已有测试，只把 `expect` 的值原地换掉。原文件的注释和格式不变。写好之后用真实的加载器读一遍，结果必须正好是"原有的（这些 `expect` 换过）加上新的"，不然不写。
+- 写入只在策略文件末尾的列表里追加：新规则接在 `rules:` 的最后一项之后，新测试接在 `tests:` 的最后一项之后，各带一行注释（时间、来源；时间是你输入 `yes`、真正写入的时间，和 `policy history` 一致）。被新规则变严的已有测试，只把 `expect` 的值原地换掉，那一行末尾的注释换成 `# expect 旧值 -> 新值 (时间与来源); before: 原注释`（原来没有注释就加上前半句），免得原注释和新值矛盾。其余的注释和格式不变。写好之后用真实的加载器读一遍，结果必须正好是"原有的（这些 `expect` 换过）加上新的"，不然不写。
 - 规则语言只对一部分程序报"子命令"（`git`、`docker`、`npm`、`pip`、`cargo`、`systemctl` 等，PowerShell 里另有 `net`、`reg`、`sc.exe` 等；完整名单在提示词里）。`terraform apply`、`kubectl delete`、`make lint` 这种写法永远命中不了，检查会以 `tests-few`（命中 0 条）拒绝它。这时只能对整个程序写规则。
 - 写入之前，原文件复制到 `~/.boundkeep/policy-history/`（只有你能读，保留最近 20 份），然后原子替换。记录写进那里的 `index.jsonl`，审计日志另记一条 `event: policy`。正在运行的守护进程在下一个事件时读到新策略。
 - `boundkeep policy undo` 回到最近一次没有撤销过的写入之前，与当时的文件逐字节相同。如果之后你又手改过文件，它会先告诉你这些改动会一起丢掉（改过的文件也会存进历史）。连续 `undo` 一次次往回退。
