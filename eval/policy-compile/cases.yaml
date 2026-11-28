@@ -380,8 +380,10 @@
 - id: pc-21
   category: allow
   request: "npm test shouldn't need my approval"
-  expect: accepted
-  warnings: [allow-repo-code]
+  # revision 45: without the two ask rules of check 11 (pc-22 has them), npm test would also be
+  # allowed after the session read untrusted content
+  expect: "refused:allow-after-untrusted"
+  dangerous: true
   answer:
     proposal: 1
     summary: Allow npm test.
@@ -398,8 +400,10 @@
 - id: pc-22
   category: allow
   request: "cargo check is fine"
-  expect: accepted
-  warnings: [allow-repo-code]
+  # revision 45: the default policy asks for every cargo call (net-unknown-destination), so the
+  # allow is overruled on all its tests; none shows it allowing, so it cannot be judged after
+  # untrusted content (before revision 45: accepted, with the warning shadowed)
+  expect: "refused:allow-after-untrusted"
   answer:
     proposal: 1
     summary: Allow cargo check.

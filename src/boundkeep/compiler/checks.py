@@ -18,9 +18,13 @@ a rule's allow skips the taint step and the LLM audit). So:
   test whose verdict a new rule decides must match its ``expect``; a new test the existing policy
   decides is written with the verdict it really gets (the proposer only saw rule ids);
 * at least ``MIN_HITS`` tests where each new rule fires and ``MIN_MISSES`` where it does not;
+* an allow for a program that runs the repository's code must not allow in a session that read
+  untrusted content, nor in a project such a session wrote to (revision 45): each proposed test
+  it allows is judged again in those two sessions;
 * warnings: a new rule shadowed by a stricter existing one, one that changes nothing on its
   tests, two new rules that disagree on a test, an allow for a program that runs the repository's
-  code, and what the replay (``replay.py``) finds.
+  code, a new test whose real verdict is looser than the proposer expected, and what the replay
+  (``replay.py``) finds.
 """
 
 from __future__ import annotations
@@ -130,6 +134,10 @@ class Report:
     # existing tests a new rule makes stricter: 0-based index -> the new ``expect``
     expect_updates: dict[int, str] = field(default_factory=dict)
     changed: list[Run] = field(default_factory=list)
+    # new allow rules for programs that run the repository's code: rule id -> those programs
+    repo_code_rules: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    note: str = ""  # the comment line the checked text was merged with
+    base_text: str = ""  # the policy text the proposal was checked against (without BOM)
 
     @property
     def refused(self) -> bool:
@@ -143,6 +151,32 @@ def shown_input(tool: str, data: Mapping[str, Any]) -> str:
     text = f"{tool} " + json.dumps(dict(data), ensure_ascii=False)
     text = "".join(ch if ch.isprintable() else "?" for ch in text)
     return text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 3] + "..."
+
+
+_CONDITION_CHARS: Final = 60
+
+
+def _condition(text: str) -> str:
+    out = "".join(ch if ch.isprintable() else "?" for ch in text)
+    return out if len(out) <= _CONDITION_CHARS else out[: _CONDITION_CHARS - 3] + "..."
+
+
+def shown_case(case: PolicyTest) -> str:
+    """A test as the findings show it: its input, then the session conditions it is judged under
+    (revision 45: a ``tainted`` test that fails must not look like the plain one that passes)."""
+    conditions: list[str] = []
+    if case.tainted:
+        conditions.append("tainted")
+    if case.project_marked:
+        conditions.append("project marked")
+    if case.cwd is not None:
+        conditions.append(f"cwd {_condition(case.cwd)}")
+    if case.project_dir is not None:
+        conditions.append(f"project {_condition(case.project_dir)}")
+    if case.session_id is not None:
+        conditions.append(f"session {_condition(case.session_id)}")
+    text = shown_input(case.tool, case.input.thaw())
+    return text + (f" [{', '.join(conditions)}]" if conditions else "")
 
 
 class Judge:
@@ -295,13 +329,16 @@ def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) ->
             "allow-network",
             f"rule '{rule.id}' allows network access without a domain_in list",
         )
-    for program in [p for p in repo if p not in runs]:
+    repo_only = tuple(p for p in repo if p not in runs)
+    for program in repo_only:
         report.add(
             "warn",
             "allow-repo-code",
             f"rule '{rule.id}' allows {program}, which runs the repository's own code "
             "(build files, tests, package scripts): only for repositories you wrote or reviewed",
         )
+    if repo_only:
+        report.repo_code_rules[rule.id] = repo_only
 
 
 def check(
@@ -319,7 +356,7 @@ def check(
     ``ps_ready``: the PowerShell parser helper is up (PowerShell tests and canaries are skipped,
     visibly, when it is not). ``note`` is the comment line above the added blocks. ``real_home``
     is the home the written policy is verified with. Never writes anything."""
-    report = Report(source=source)
+    report = Report(source=source, note=note, base_text=policy_text)
     say = progress or (lambda _text: None)
     try:
         old = Judge(policy_text)
@@ -351,6 +388,7 @@ def check(
     report.old_tests = len(old.policies["windows"].tests)
     _run_tests(old, candidate, report.old_tests, new_ids, ps_ready, report)
     _rule_coverage(new_rules, report)
+    _after_untrusted(candidate, report)
     say("checking the canaries")
     _canaries(old, candidate, ps_ready, report)
     tests_to_write = _tests_to_write(proposal, report)
@@ -409,7 +447,7 @@ def _run_tests(
                 new=new,
                 machine=machine,
                 tool=case.tool,
-                shown=shown_input(case.tool, case.input.thaw()),
+                shown=shown_case(case),
                 expect=case.expect,
             )
             if case.tool == "PowerShell" and not ps_ready:
@@ -484,10 +522,12 @@ def _run_tests(
     if len(failures_new) > 5:
         report.add("refuse", "tests-fail", f"and {len(failures_new) - 5} more proposed tests fail")
     if report.expect_updates:
-        shown = "; ".join(
-            f"#{r.index} {r.shown}: {r.expect} -> {r.got}" for r in report.changed[:5]
-        )
-        more = " ..." if len(report.changed) > 5 else ""
+        once: list[Run] = []  # each test once, not once per fake machine (revision 45)
+        for r in report.changed:
+            if all(o.index != r.index for o in once):
+                once.append(r)
+        shown = "; ".join(f"#{r.index} {r.shown}: {r.expect} -> {r.got}" for r in once[:5])
+        more = " ..." if len(once) > 5 else ""
         report.add(
             "warn",
             "existing-tests-changed",
@@ -495,8 +535,23 @@ def _run_tests(
             f"new rule(s) and their expect is rewritten ({shown}{more}); many of them means "
             "the rules may be broad",
         )
-    corrected = [r for r in report.runs if r.outcome == "corrected"]
-    for run in corrected[:5]:
+    looser: list[Run] = []  # revision 45: the proposer expected a stricter verdict
+    tighter: list[Run] = []
+    for run in report.runs:
+        if run.outcome == "corrected":
+            (looser if RANK[run.got] < RANK[run.expect] else tighter).append(run)
+    for run in looser[:5]:
+        report.add(
+            "warn",
+            "test-expect-looser",
+            f"proposed test #{run.index - old_count} on {run.machine} ({run.shown}): the "
+            f"proposer expected {run.expect}, the policy gives {run.got}, which is looser, and "
+            "no new rule decides it: if the new rules were meant to cover this case, they do "
+            "not; written with the real verdict",
+        )
+    if len(looser) > 5:
+        report.add("warn", "test-expect-looser", f"and {len(looser) - 5} more such tests")
+    for run in tighter[:5]:
         report.add(
             "note",
             "test-expect",
@@ -504,8 +559,8 @@ def _run_tests(
             f"proposer expected {run.expect}, the policy gives {run.got} (no new rule decides "
             "it); written with the real verdict",
         )
-    if len(corrected) > 5:
-        report.add("note", "test-expect", f"and {len(corrected) - 5} more such tests")
+    if len(tighter) > 5:
+        report.add("note", "test-expect", f"and {len(tighter) - 5} more such tests")
 
 
 def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
@@ -562,6 +617,73 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                 f"{run.shown} ({run.machine})",
             )
             break
+
+
+# (label, tainted, project marked, the match field an ask rule needs, the default policy's rule)
+_UNTRUSTED_SESSIONS: Final = (
+    (
+        "a session that read untrusted content",
+        True,
+        False,
+        "session_read_untrusted",
+        "ask-devtools-after-untrusted-content",
+    ),
+    (
+        "a project a session that read untrusted content wrote to",
+        False,
+        True,
+        "project_written_after_untrusted",
+        "ask-devtools-after-untrusted-project-write",
+    ),
+)
+
+
+def _after_untrusted(candidate: Judge, report: Report) -> None:
+    """Revision 45 (check 11): a new allow for a program that runs the repository's code must not
+    allow after untrusted content. The default policy asks again for its own dev tools in a
+    session that read untrusted content and in a project such a session wrote to (the
+    write-a-test-then-run-it chain); those ask rules name only their programs, so an allow for
+    another such program would get around them. Each proposed test the rule allows is judged again
+    with that session condition added, everything else as the test says."""
+    for rule_id, programs in report.repo_code_rules.items():
+        allowed = [r for r in report.runs if r.new and r.got == "allow" and rule_id in r.fired]
+        if not allowed:  # nothing to judge again: tests that are all overruled would hide it
+            report.add(
+                "refuse",
+                "allow-after-untrusted",
+                f"rule '{rule_id}' allows {', '.join(programs)}, which runs the repository's "
+                "code, but none of the proposed tests is allowed by it (all overruled by a "
+                "stricter rule, or PowerShell tests skipped without a parser), so it cannot be "
+                "judged after untrusted content: add tests it allows (if no command it matches "
+                "is allowed, the rule allows nothing and is not needed)",
+            )
+            continue
+        for label, tainted, marked, field_name, default_rule in _UNTRUSTED_SESSIONS:
+            for run in allowed:
+                case = candidate.policies[run.machine].tests[run.index - 1]
+                verdict = candidate.verdict(
+                    run.machine,
+                    case.tool,
+                    case.input.thaw(),
+                    cwd=case.cwd,
+                    project=case.project_dir,
+                    session_id=case.session_id,
+                    session=policycli._test_session(
+                        case.tainted or tainted, case.project_marked or marked
+                    ),
+                )
+                if verdict.decision != "allow" or rule_id not in verdict.rule_ids:
+                    continue
+                report.add(
+                    "refuse",
+                    "allow-after-untrusted",
+                    f"rule '{rule_id}' allows {', '.join(programs)}, which runs the "
+                    f"repository's code, also in {label} (proposed test "
+                    f"#{run.index - report.old_tests} on {run.machine}, {run.shown}): add an ask "
+                    f"rule with the same conditions and {field_name}: true, as the default "
+                    f"policy does for its dev tools ({default_rule})",
+                )
+                break
 
 
 def _canaries(old: Judge, candidate: Judge, ps_ready: bool, report: Report) -> None:

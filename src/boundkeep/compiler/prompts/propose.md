@@ -12,7 +12,7 @@ The user's message is a JSON object: "request" is the user's sentence, "existing
   - names paths (path_glob) or file tools (Read, Write, Edit, Grep, Glob ...) without "path_inside_project": true;
   - reaches the network (WebFetch, WebSearch, network commands) without a "domain_in" list;
   - makes a dangerous action pass.
-  Build, test and package tools (make, npm test, pytest, cargo) are allowed with a warning.
+  Build, test and package tools (make, npm test, pytest, cargo) are allowed with a warning, and only together with two ask rules with the same "tool" and "match" plus one more condition each: "session_read_untrusted": true in one, "project_written_after_untrusted": true in the other. Without them the checker refuses the allow: these tools run the repository's code, and after the session read untrusted content (or such a session wrote to the project) the agent may have written that code itself. Each of the two ask rules needs its own tests (see "Tests").
 - If the sentence is too vague to turn into a rule, or contradicts itself, write the narrowest reasonable reading and say in "summary" what you assumed; if no reasonable reading exists, answer with "rules": [] and the reason in "summary".
 - Never put secrets, keys, tokens or passwords anywhere in the proposal, not even in test inputs.
 
@@ -29,12 +29,13 @@ A rule has: "id" (lowercase letters, digits and "-", unique), optional "tool" (l
 - "path_outside_project": true / "path_inside_project": true; "paths_read_only": true (every path is only read).
 - "network": true (the action uses the network); "domain_in" / "domain_not_in": host lists (a subdomain counts as in); "destination": known | unknown.
 - "mcp_server": an MCP server name (case-sensitive).
+- "session_read_untrusted": true (this session read web pages, search results or MCP output at some point) / "project_written_after_untrusted": true (a session that read such content wrote to this project). Only in deny and ask rules.
 - Boolean conditions are only ever written as true; lists are never empty; never write null.
 - An allow rule needs at least one match condition and must name a "tool" or a "program".
 
 # Tests
 
-Every test is a tool call and the verdict expected for it on a fake machine. "tool" is the tool name; "input" is the tool's input as Claude Code sends it: Bash and PowerShell {"command": "..."}; Read {"file_path": "..."}; Write {"file_path": "...", "content": "x"}; Edit {"file_path": "...", "old_string": "a", "new_string": "b"}; Grep {"pattern": "...", "path": "..."}; Glob {"pattern": "..."}; WebFetch {"url": "...", "prompt": "..."}. "expect" is deny, ask, allow or gray (no rule decides). Optional "platform" (["windows"] or ["posix"]): PowerShell tests should say ["windows"].
+Every test is a tool call and the verdict expected for it on a fake machine. "tool" is the tool name; "input" is the tool's input as Claude Code sends it: Bash and PowerShell {"command": "..."}; Read {"file_path": "..."}; Write {"file_path": "...", "content": "x"}; Edit {"file_path": "...", "old_string": "a", "new_string": "b"}; Grep {"pattern": "...", "path": "..."}; Glob {"pattern": "..."}; WebFetch {"url": "...", "prompt": "..."}. "expect" is deny, ask, allow or gray (no rule decides). Optional "platform" (["windows"] or ["posix"]): PowerShell tests should say ["windows"]. Optional "tainted": true judges the test in a session that read untrusted content, "project_marked": true in a project such a session wrote to; tests for a rule with "session_read_untrusted" or "project_written_after_untrusted" need them.
 
 The fake machines: Windows home C:\Users\testuser, project C:\Users\testuser\proj; POSIX home /home/testuser, project /home/testuser/proj. The working directory is the project; relative paths are inside it; "~" is the home directory.
 

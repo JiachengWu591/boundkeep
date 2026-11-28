@@ -217,7 +217,8 @@ def test_a_test_the_old_policy_decides_is_written_with_the_real_verdict() -> Non
     tests = [*CURL_TESTS[:4], bash("git status", "gray"), bash("echo curl", "gray")]
     report = run([CURL_DENY], tests)
     assert not report.refused, report.findings
-    assert "test-expect" in codes(report, "note")
+    # revision 45: the real verdict (allow) is looser than the proposer's gray: a warning
+    assert "test-expect-looser" in codes(report, "warn")
     written = [t for t in report.tests_to_write if t["input"]["command"] == "git status"]
     assert written == [bash("git status", "allow")]
 

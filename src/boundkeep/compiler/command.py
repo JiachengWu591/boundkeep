@@ -238,6 +238,37 @@ def _print_report(
         out(f"== result: no refusal, {warned} warning(s)")
 
 
+def _note(source: str) -> str:
+    """The comment line above the added blocks (and in a rewritten expect's comment)."""
+    return f"added by 'boundkeep policy' {time.strftime('%Y-%m-%d %H:%M')}, from {source}"
+
+
+def _stamped_now(prop: proposal.Proposal, report: checks.Report, source: str) -> str:
+    """The checked text with the comments saying when it is written, not when it was checked
+    (revision 45): merged again with a fresh note and checked again by the real loader. Raises
+    ``writer.MergeError``."""
+    assert report.new_text is not None
+    note = _note(source)
+    if note == report.note:
+        return report.new_text
+    text = writer.merge_text(
+        report.base_text,
+        prop.rules,
+        report.tests_to_write,
+        note=note,
+        expect_updates=report.expect_updates,
+    )
+    writer.verify_merge(
+        report.base_text,
+        text,
+        prop.rules,
+        report.tests_to_write,
+        home=_home(),
+        expect_updates=report.expect_updates,
+    )
+    return text
+
+
 def _evaluate(
     policy_path: str,
     prop: proposal.Proposal,
@@ -247,8 +278,7 @@ def _evaluate(
     dataset_root: Path,
 ) -> tuple[checks.Report, list[replay.Section], bytes, str]:
     data, bom, text = _read_current(policy_path)
-    stamp = time.strftime("%Y-%m-%d %H:%M")
-    note = f"added by 'boundkeep policy' {stamp}, from {source}"
+    note = _note(source)
     ps_ready = _ps_ready()
     report = checks.check(
         text,
@@ -305,7 +335,7 @@ def _apply(
         entry = writer.apply(
             policy_path,
             expected_before=before,
-            new_text=report.new_text,
+            new_text=_stamped_now(prop, report, source),
             bom=bom,
             source=source,
             rule_ids=prop.rule_ids,

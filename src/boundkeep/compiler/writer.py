@@ -105,9 +105,9 @@ def merge_text(
 ) -> str:
     """``text`` (a policy, without BOM) with ``rules`` and ``tests`` appended to its lists,
     and the ``expect`` of the existing tests in ``expect_updates`` (0-based index -> verdict)
-    replaced in place."""
+    replaced in place, with the comment at the end of that line saying so."""
     if expect_updates:
-        text = _replace_expects(text, expect_updates)
+        text = _replace_expects(text, expect_updates, note=note)
     try:
         _, root = read_strict_mapping(text, limit=MAX_POLICY_BYTES)
     except PolicyError as exc:
@@ -161,8 +161,14 @@ def merge_text(
 _VERDICTS: Final = frozenset({"allow", "ask", "deny", "gray"})
 
 
-def _replace_expects(text: str, updates: Mapping[int, str]) -> str:
-    """Replace the ``expect`` value of the listed tests, and nothing else."""
+_TRAILING_RE: Final = re.compile(r"([ \t]*)(?:#(.*))?")
+
+
+def _replace_expects(text: str, updates: Mapping[int, str], *, note: str = "") -> str:
+    """Replace the ``expect`` value of the listed tests, and the comment at the end of that line
+    (revision 45: an old comment such as "no rule decides" must not contradict the new value). The
+    comment becomes ``# expect OLD -> NEW (NOTE); before: OLD COMMENT``, or is added without the
+    ``before`` part; when something else follows on the line it is left alone."""
     try:
         _, root = read_strict_mapping(text, limit=MAX_POLICY_BYTES)
     except PolicyError as exc:
@@ -178,10 +184,37 @@ def _replace_expects(text: str, updates: Mapping[int, str]) -> str:
         value = _top_value(item, "expect") if isinstance(item, yaml.MappingNode) else None
         if not isinstance(value, yaml.ScalarNode):
             raise MergeError(f"test #{index + 1} has no expect value to update")
-        spans.append((int(value.start_mark.index), int(value.end_mark.index), verdict))
-    for start, end, verdict in sorted(spans, reverse=True):
-        text = text[:start] + verdict + text[end:]
+        start, end = int(value.start_mark.index), int(value.end_mark.index)
+        spans.append((start, end, verdict))
+        # at most one comment per line: only the last item on a line has nothing after it
+        comment = _expect_comment(text, item, end, f"expect {value.value} -> {verdict}", note)
+        if comment is not None:
+            spans.append(comment)
+    for start, end, replacement in sorted(spans, reverse=True):
+        text = text[:start] + replacement + text[end:]
     return text
+
+
+def _expect_comment(
+    text: str, item: yaml.Node, value_end: int, change: str, note: str
+) -> tuple[int, int, str] | None:
+    """(start, end, replacement) for the end of the line where an ``expect`` value ends: after
+    the value, or after the test item when it ends on the same line (``{ ... }``)."""
+    line_end = text.find("\n", value_end)
+    if line_end < 0:
+        line_end = len(text)
+    if line_end > value_end and text[line_end - 1] == "\r":
+        line_end -= 1
+    item_end = _end_index(item)
+    tail = item_end if value_end <= item_end <= line_end else value_end
+    match = _TRAILING_RE.fullmatch(text, tail, line_end)
+    if match is None:
+        return None  # something else follows on this line: leave its comment alone
+    said = f"{change} ({_clean_note(note)})" if note else change
+    if match.group(2) is not None:
+        before = match.group(2).strip()
+        said = f"{said}; before: {before}" if before else said
+    return (tail, line_end, f"{match.group(1) or '   '}# {said}")
 
 
 def _dump(key: str, items: Sequence[dict[str, Any]], indent: int) -> list[str]:
