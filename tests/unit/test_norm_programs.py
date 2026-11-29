@@ -2093,7 +2093,14 @@ DIRDEST_CASES = [
         ["-C", "d", "reset", "--hard"],
         gray_has=["directory-write"],
     ),
-    c("git-C-status-is-read", "git", ["-C", "d", "status"], paths=[("d", R)], gray=[]),
+    # revision 48: another repository, whose own configuration may name programs
+    c(
+        "git-C-status-is-read",
+        "git",
+        ["-C", "d", "status"],
+        paths=[("d", R)],
+        gray=["git-other-repository"],
+    ),
     c(
         "git-work-tree-members-unknown",
         "git",

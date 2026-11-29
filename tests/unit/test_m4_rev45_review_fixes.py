@@ -610,4 +610,7 @@ def test_machines_are_named_only_where_they_differ() -> None:
     assert [
         where for _, where in checks._once_per_test([run_on(3, "windows", "gray")], {3: 1})
     ] == [""]
-    assert checks._more_tests(checks._once_per_test(runs, {1: 2, 2: 2})) == 0
+    # (revision 48: the first five TESTS with all their lines, and how many tests are left)
+    lines, more = checks._first_tests(checks._once_per_test(runs, {1: 2, 2: 2}))
+    assert len(lines) == 3
+    assert more == 0

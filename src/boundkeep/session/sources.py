@@ -31,7 +31,11 @@ from collections.abc import Sequence
 from typing import Final
 
 from boundkeep.normalize.model import Action
-from boundkeep.normalize.programs import NAMED_PACKAGE_FLAG, REMOTE_PACKAGE_RUNNERS
+from boundkeep.normalize.programs import (
+    NAMED_PACKAGE_FLAG,
+    REMOTE_PACKAGE_RUNNERS,
+    UNKNOWN_OPTION_GRAY,
+)
 
 SHELL_SOURCE_TOOLS: Final = frozenset({"Bash", "PowerShell"})
 NETWORK_SOURCE_PREFIX: Final = "shell-network:"
@@ -70,13 +74,22 @@ _MOVES_CODE: Final[dict[str, frozenset[str | None]]] = {
     "composer": _subs("install update require create-project"),
     "conda": _subs("install create update upgrade"),
     "gem": _subs("install update fetch"),
-    "brew": _subs("install update upgrade reinstall fetch tap cask"),
+    # revision 48 (review R47-4 of revisions 46 and 47): ``brew bundle`` installs what a Brewfile
+    # lists; revision 47 gave it the network tag without listing it here, so ``brew bundle list``
+    # counted as reading remote text while ``brew install`` did not. The same for the subcommands
+    # revision 48 marks (dnf's aliases, ``apt satisfy`` ...): they install, like their siblings.
+    "brew": _subs(
+        "install update upgrade reinstall fetch tap cask bundle prof debugger test-bot "
+        "install-bundler-gems vendor-gems"
+    ),
     "apt": _subs(
-        "install update upgrade dist-upgrade full-upgrade download source build-dep reinstall"
+        "install update upgrade dist-upgrade full-upgrade download source build-dep reinstall "
+        "satisfy dselect-upgrade safe-upgrade"
     ),
     "dnf": _subs(
         "install update upgrade reinstall downgrade check-update makecache download distro-sync "
-        "groupinstall"
+        "groupinstall in up rei dg localinstall builddep build-dep swap module group shell "
+        "history system-upgrade offline-upgrade offline-distrosync debuginfo-install"
     ),
     "apk": _subs("add update upgrade fetch"),
     "pipx": _subs("install upgrade upgrade-all inject reinstall-all"),
@@ -105,14 +118,35 @@ def _family(program: str | None) -> str:
     return _ALIASES.get(name, name)
 
 
+def _next_word_after_subcommand(action: Action) -> str | None:
+    """The word after the subcommand that is no option, when the normalizer said an unknown option
+    stands before the subcommand; else None (a string no table holds would do as well)."""
+    if not any(r.startswith(UNKNOWN_OPTION_GRAY + ":") for r in action.gray_reasons):
+        return None
+    words = list(action.args)
+    if action.subcommand not in words:
+        return None
+    for word in words[words.index(action.subcommand) + 1 :]:
+        if not word.startswith("-"):
+            return word
+    return None
+
+
 def moves_code(action: Action) -> bool:
     """The action's network use is fetching or pushing code, not reading remote text."""
     family = _family(action.program)
     if family == "git":
         return action.subcommand in _GIT_SYNC
     subs = _MOVES_CODE.get(family)
-    if subs is None or action.subcommand not in subs or NAMED_PACKAGE_FLAG in action.flags:
+    if subs is None or NAMED_PACKAGE_FLAG in action.flags:
         return False
+    if action.subcommand not in subs:
+        # Revision 48: behind an option the normalizer does not know, the word it took for the
+        # subcommand may be that option's value (``pnpm --filter web install``). The normalizer
+        # then tags the action for both readings; the network use is the next word's, so that
+        # word decides here too.
+        after = _next_word_after_subcommand(action)
+        return after is not None and after in subs  # (None in ``subs`` means "no subcommand")
     if family == "uv" and action.subcommand == "tool":
         return "run" not in action.args  # ``uv --quiet tool run x``: not peeled by the normalizer
     if family == "go" and action.subcommand == "run":

@@ -410,6 +410,9 @@ class _Scan:
     dynamic: bool = False  # a positional that is entirely an expansion (may be an option)
     stop: Word | None = None  # with stop_at_pos: the first positional
     rest: list[Word] = field(default_factory=list)  # with stop_at_pos: the words after it
+    # options the table does not know and that carry no ``=value``: one of them may take the next
+    # word as its value (revision 48: before a subcommand that word is then not the subcommand)
+    unknown: list[str] = field(default_factory=list)
 
 
 def _scan(
@@ -449,6 +452,8 @@ def _scan(
             if role is None:
                 if eq and _pathlike(val) and not _urllike(val):
                     sc.values.append((key, "u", _sub(w, val)))
+                if not eq and len(names) == 1 and name not in opts.long_flags:
+                    sc.unknown.append(name)
                 continue
             first = True
             for r in role.split("+"):
@@ -500,6 +505,7 @@ def _scan(
                     break
                 if ch.isascii() and ch.isalnum():
                     sc.flags.append("-" + ch)
+                    sc.unknown.append("-" + ch)
                     j += 1
                     continue
                 rest = body[j:]
@@ -2637,7 +2643,51 @@ _GIT_EXEC_FLAGS = _fs(
 _GIT_EXEC_CONFIG = _fs(
     "core.sshcommand core.pager core.editor core.fsmonitor core.hookspath core.askpass "
     "credential.helper diff.external sequence.editor gpg.program gpg.ssh.program "
-    "http.sslcertpasswordprotected ssh.variant core.gitproxy"
+    "http.sslcertpasswordprotected ssh.variant core.gitproxy "
+    # revision 48 (review R47-2 of revisions 46, 47)
+    "gpg.ssh.defaultkeycommand core.alternaterefscommand uploadpack.packobjectshook "
+    "interactive.difffilter sendemail.smtpserver sendemail.sendmailcmd sendemail.tocmd "
+    "sendemail.cccmd sendemail.headercmd imap.tunnel"
+)
+# Keys with a name in the middle (``diff.<driver>.textconv``): (section prefix, last part). The
+# review ran real git with these and the named program ran (revision 48, review R47-2).
+_GIT_EXEC_CONFIG_SHAPES: tuple[tuple[str, str], ...] = (
+    ("diff.", ".textconv"),
+    ("diff.", ".command"),
+    ("filter.", ".clean"),
+    ("filter.", ".smudge"),
+    ("filter.", ".process"),
+    ("merge.", ".driver"),
+    ("mergetool.", ".cmd"),
+    ("mergetool.", ".path"),
+    ("difftool.", ".cmd"),
+    ("difftool.", ".path"),
+    ("guitool.", ".cmd"),
+    ("gpg.", ".program"),
+    ("trailer.", ".cmd"),
+    ("trailer.", ".command"),
+    ("browser.", ".cmd"),
+    ("browser.", ".path"),
+    ("man.", ".cmd"),
+    ("man.", ".path"),
+    ("tar.", ".command"),
+    ("remote.", ".uploadpack"),
+    ("remote.", ".receivepack"),
+    ("remote.", ".vcs"),
+    ("credential.", ".helper"),
+    ("pager.", ""),  # ``pager.<cmd>``: the value is the pager's command line
+)
+# A list of the keys that run something cannot be complete (git, its extensions and the programs
+# it starts keep adding them), so ``-c KEY=VALUE`` is judged the other way round: these keys name
+# no program, file or host, and every other key makes the action gray (revision 48).
+_GIT_PLAIN_CONFIG_SECTIONS = ("color.", "advice.", "column.", "i18n.", "status.")
+_GIT_PLAIN_CONFIG = _fs(
+    "user.name user.email author.name author.email committer.name committer.email "
+    "core.quotepath core.abbrev core.autocrlf core.safecrlf core.eol core.filemode "
+    "core.ignorecase core.longpaths core.precomposeunicode log.date log.decorate diff.renames "
+    "diff.algorithm diff.noprefix diff.mnemonicprefix diff.context merge.conflictstyle "
+    "pull.rebase pull.ff push.default init.defaultbranch commit.gpgsign tag.gpgsign gc.auto "
+    "maintenance.auto fetch.prune protocol.version"
 )
 
 _GIT_GLOBAL = _opts(
@@ -2792,23 +2842,44 @@ def _scoped_path(a: _Acc, chain: Word | None, w: Word, access: Access) -> None:
                     chain.glob or w.glob), access)  # fmt: skip
 
 
-def _git_config_entry(a: _Acc, w: Word, key_value: str) -> None:
-    """Judge one ``-c key=value`` (or ``git config key value``): code execution or URL rewriting."""
-    key, _, value = key_value.partition("=")
-    low = key.strip().lower()
-    if (
+def _abbreviates(flag: str, options: frozenset[str]) -> bool:
+    """``flag`` (``--`` and at least two characters) is the start of one of the long ``options``."""
+    return len(flag) >= 4 and flag.startswith("--") and any(o.startswith(flag) for o in options)
+
+
+def _git_config_runs(low: str) -> bool:
+    """The (lower-case) config key names a program git runs, or pulls in more configuration."""
+    return (
         low.startswith("alias.")
         or (low.startswith("include") and low.endswith(".path"))
         or low in _GIT_EXEC_CONFIG
-        or value.lstrip().startswith("!")
-    ):
+        or any(
+            low.startswith(head) and low.endswith(tail) for head, tail in _GIT_EXEC_CONFIG_SHAPES
+        )
+    )
+
+
+def _git_config_entry(a: _Acc, w: Word, key_value: str, *, for_this_run: bool = False) -> None:
+    """Judge one ``-c key=value`` (or ``git config key value``): code execution or URL rewriting.
+
+    ``for_this_run`` (``-c``, ``--config-env``, ``clone -c``): the entry applies to the command
+    itself, so a key that is not known to be plain makes the action gray (revision 48); ``git
+    config KEY VALUE`` only writes a file, which the rules for ``.git`` judge."""
+    key, _, value = key_value.partition("=")
+    low = key.strip().lower()
+    listed = True
+    if _git_config_runs(low) or value.lstrip().startswith("!"):
         a.exec_hint = True
         a.gray.append(f"git-config-exec:{low}")
     elif low.startswith("url.") and low.endswith(("insteadof", "pushinsteadof")):
         a.gray.append("git-url-rewrite")
         a.url(value)
-    elif "://" in value or low.endswith((".proxy", ".url", "proxy")) or _scp_like(value):
-        a.url(value)
+    else:
+        if "://" in value or low.endswith((".proxy", ".url", "proxy")) or _scp_like(value):
+            a.url(value)
+        listed = low in _GIT_PLAIN_CONFIG or low.startswith(_GIT_PLAIN_CONFIG_SECTIONS)
+    if for_this_run and not listed:
+        a.gray.append(f"git-config-unlisted:{low}")
     if low.endswith(("sslcert", "sslkey", "cainfo", "capath", "sshcommand")) and _pathlike(value):
         a.path(_sub(w, value), "read")
 
@@ -3073,7 +3144,7 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
             i += 1
             a.flags.append("-C")
         elif t == "-c" and i < n:
-            _git_config_entry(a, args[i], args[i].text)
+            _git_config_entry(a, args[i], args[i].text, for_this_run=True)
             i += 1
             a.flags.append("-c")
         elif name in _GIT_GLOBAL.long:
@@ -3085,7 +3156,7 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
                 scope_paths.append(value)
                 work_tree = work_tree or name == "--work-tree"
             elif value is not None and name == "--config-env":
-                _git_config_entry(a, value, value.text)
+                _git_config_entry(a, value, value.text, for_this_run=True)
         elif name == "--exec-path" and eq:
             a.flags.append(name)
             a.exec_hint = True  # git subcommands are run from that directory
@@ -3101,6 +3172,11 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
         return
     # ``-C``, ``--git-dir``, ``--work-tree``: another repository, whose top is not the project root
     a.top_off = bool(scope_paths)
+    if scope_paths:
+        # ... and whose own configuration may name programs (core.fsmonitor, a diff driver, a
+        # pager): the review ran real git and ``git -C ./vendor/lib status`` started one. Gray, so
+        # that no allow rule for the subcommand takes it (revision 48, review R47-2).
+        a.gray.append("git-other-repository")
     sub_word = args[i]
     sub = sub_word.text
     i += 1
@@ -3134,10 +3210,18 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
         if (role == "x" and opt == "-c" and sub == "clone") or (
             role == "x" and opt == "--config" and sub == "clone"
         ):
-            _git_config_entry(a, w, w.text)
+            _git_config_entry(a, w, w.text, for_this_run=True)
         else:
             _apply(a, opt, role, w)
-    if seen & _GIT_EXEC_FLAGS:
+    if (
+        seen & _GIT_EXEC_FLAGS
+        # git takes any unambiguous abbreviation of a long option, and which ones are unambiguous
+        # depends on the subcommand: every prefix counts (revision 48, review R47-2)
+        or any(_abbreviates(flag, _GIT_EXEC_FLAGS) for flag in seen)
+        # ``git grep -O[PAGER]`` (the value only stuck to it) opens the matching files in PAGER:
+        # ``git grep -Osh TODO`` ran the matching scripts on real git
+        or (sub == "grep" and "-O" in seen)
+    ):
         a.exec_hint = True
         a.gray.append("git-exec-option")
     pos = sc.pos
@@ -3334,19 +3418,28 @@ _PIP_OPTS = _opts(
     "only-binary=x no-binary=x progress-bar=x retries=x timeout=x exists-action=x "
     "config-settings=x global-option=x install-option=x report=w isolated=x",
     flags="user upgrade no-deps force-reinstall no-cache-dir ignore-installed pre editable quiet "
-    "verbose require-hashes break-system-packages",
+    "verbose require-hashes break-system-packages disable-pip-version-check no-input no-color "
+    "no-python-version-warning",
 )
 _NPM_OPTS = _opts(
-    short="C=r w=x",
+    short="C=r w=x F=x",
     long="registry=url prefix=w cwd=r userconfig=r globalconfig=r cache=w proxy=url "
     "https-proxy=url noproxy=x tag=x otp=x scope=x workspace=x loglevel=x omit=x include=x "
     "access=x package=x call=cmd script-shell=cmd node-options=x dir=r store-dir=w "
-    "global-folder=w link-folder=w modules-folder=w registry-url=url",
+    "global-folder=w link-folder=w modules-folder=w registry-url=url filter=x",
     flags="global save save-dev dev production no-save no-audit no-fund force legacy-peer-deps "
-    "ignore-scripts dry-run silent",
+    "ignore-scripts dry-run silent recursive workspaces if-present",
 )
 _APT_NET = _fs(
-    "install update upgrade dist-upgrade full-upgrade download source build-dep reinstall"
+    "install update upgrade dist-upgrade full-upgrade download source build-dep reinstall "
+    "satisfy dselect-upgrade safe-upgrade"
+)
+# Revision 48 (review R47-3 of revisions 46 and 47): the table of revision 47 lacked the siblings
+# of its own entries. dnf's aliases and near-synonyms of install / upgrade; ``shell`` and
+# ``history`` replay transactions; ``module``, ``group`` install with their second word.
+_DNF_LIKE_INSTALL = (
+    "in up rei dg localinstall builddep build-dep swap module group shell history "
+    "system-upgrade offline-upgrade offline-distrosync debuginfo-install"
 )
 _PKG: dict[str, PkgSpec] = {
     "pip": PkgSpec(
@@ -3376,21 +3469,34 @@ _PKG: dict[str, PkgSpec] = {
     "apt": PkgSpec(
         opts=_opts(short="o=x t=x c=r", long="option=x target-release=x config-file=r"),
         net=_APT_NET,
-        exec_subs=_fs("install upgrade dist-upgrade full-upgrade reinstall"),
-        write_subs=_fs("install remove purge upgrade dist-upgrade full-upgrade reinstall"),
-        spec_subs=_fs("install remove purge download source build-dep reinstall"),
+        exec_subs=_fs(
+            "install upgrade dist-upgrade full-upgrade reinstall satisfy build-dep "
+            "dselect-upgrade safe-upgrade"
+        ),
+        write_subs=_fs(
+            "install remove purge upgrade dist-upgrade full-upgrade reinstall satisfy build-dep "
+            "dselect-upgrade safe-upgrade"
+        ),
+        spec_subs=_fs("install remove purge download source build-dep reinstall satisfy"),
     ),
     "dnf": PkgSpec(
         opts=_opts(short="c=r", long="config=r installroot=w"),
         net=_fs(
             "install update upgrade reinstall downgrade check-update makecache download "
-            "distro-sync groupinstall"
+            "distro-sync groupinstall " + _DNF_LIKE_INSTALL
         ),
-        exec_subs=_fs("install update upgrade reinstall downgrade distro-sync groupinstall"),
+        exec_subs=_fs(
+            "install update upgrade reinstall downgrade distro-sync groupinstall "
+            + _DNF_LIKE_INSTALL
+        ),
         write_subs=_fs(
-            "install update upgrade reinstall remove erase downgrade distro-sync groupinstall"
+            "install update upgrade reinstall remove erase downgrade distro-sync groupinstall "
+            + _DNF_LIKE_INSTALL
         ),
-        spec_subs=_fs("install update upgrade reinstall remove erase downgrade download"),
+        spec_subs=_fs(
+            "install update upgrade reinstall remove erase downgrade download in up rei dg "
+            "localinstall"
+        ),
     ),
     "apk": PkgSpec(
         opts=_opts(short="p=w X=url", long="root=w repository=url"),
@@ -3401,11 +3507,23 @@ _PKG: dict[str, PkgSpec] = {
     ),
     # revision 47 (review O-1): ``brew bundle`` installs what the Brewfile (Ruby) says and
     # ``brew bundle exec CMD`` runs CMD; ``brew sh``, ``brew ruby`` and ``brew irb`` run code
+    # revision 48 (review R47-3): ``brew test`` and ``postinstall`` run a formula's code, ``prof``
+    # and ``debugger`` run the brew command that follows, ``alias`` defines a command (``!cmd``
+    # too), ``services`` starts what a formula says, the rest install gems
     "brew": PkgSpec(
         opts=_NOOPTS,
-        net=_fs("install update upgrade reinstall fetch tap search cask bundle"),
-        exec_subs=_fs("install upgrade reinstall bundle sh ruby irb"),
-        write_subs=_fs("install upgrade reinstall uninstall remove tap untap bundle"),
+        net=_fs(
+            "install update upgrade reinstall fetch tap search cask bundle prof debugger "
+            "test-bot install-bundler-gems vendor-gems"
+        ),
+        exec_subs=_fs(
+            "install upgrade reinstall bundle sh ruby irb test postinstall prof debugger alias "
+            "services test-bot install-bundler-gems vendor-gems"
+        ),
+        write_subs=_fs(
+            "install upgrade reinstall uninstall remove tap untap bundle postinstall prof "
+            "debugger alias services test-bot install-bundler-gems vendor-gems"
+        ),
         spec_subs=_fs("install reinstall fetch tap"),
     ),
     "gem": PkgSpec(
@@ -3416,7 +3534,11 @@ _PKG: dict[str, PkgSpec] = {
         spec_subs=_fs("install update fetch push"),
     ),
     "cargo": PkgSpec(
-        opts=_opts(short="C=r", long="manifest-path=r target-dir=w registry=x index=url config=x"),
+        opts=_opts(
+            short="C=r",
+            long="manifest-path=r target-dir=w registry=x index=url config=x color=x",
+            flags="locked offline frozen list",
+        ),
         net=_fs(
             "install build b run r check c test t fetch update add publish search login vendor "
             "generate-lockfile doc clippy"
@@ -3528,6 +3650,29 @@ def _pkg_spec_word(a: _Acc, w: Word, spec: PkgSpec) -> None:
         a.url("https://github.com/" + t)
 
 
+# Options that take no value in any of the programs whose subcommand is found by position (the
+# package managers, docker, podman): before the subcommand they do not change which word it is.
+_VALUELESS_OPTIONS = _fs("-h --help -V --version -v --verbose -q --quiet -y --yes --assume-yes")
+UNKNOWN_OPTION_GRAY = "unknown-option-before-subcommand"
+_APT_FAMILY = _fs("apt apt-get aptitude")
+
+
+def _unknown_before_subcommand(sc: _Scan, also: frozenset[str] = frozenset()) -> str | None:
+    """Of a scan that stopped at the subcommand: the first option before it that the table does
+    not know and that carries no ``=value``, or None.
+
+    Such an option may take the next word as its value, and then that word is not the subcommand:
+    ``podman --runroot ps exec web sh`` runs ``exec``, ``dnf --releasever list install x``
+    installs (revision 48, review R47-1 of revisions 46 and 47: an allow rule for the harmless
+    ``ps`` or ``list`` took these). The caller makes the action gray."""
+    if sc.stop is None:
+        return None
+    for name in sc.unknown:
+        if name not in _VALUELESS_OPTIONS and name not in also:
+            return name
+    return None
+
+
 def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     sc = _scan(args, spec.opts)
     a.flags.extend(sc.flags)
@@ -3541,18 +3686,35 @@ def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     if sub is None:
         a.network = a.network or spec.net_always
         return
-    if sub in spec.net or spec.net_always:
+    # both readings count when an option before the subcommand is not known: ``sub`` is the
+    # subcommand, or it is that option's value and the next word is
+    readings = [sub]
+    odd = _unknown_before_subcommand(_scan(args, spec.opts, stop_at_pos=True))
+    if odd is not None:
+        a.gray.append(f"{UNKNOWN_OPTION_GRAY}:{odd}")
+        if pos:
+            readings.append(pos[0].text)
+    if spec.net_always or not spec.net.isdisjoint(readings):
         a.network = True
-    if sub in spec.exec_subs:
+    if not spec.exec_subs.isdisjoint(readings):
         a.exec_hint = True
-    if sub in spec.write_subs:
+    if not spec.write_subs.isdisjoint(readings):
         a.write_hint = True
+    if (
+        a.prog in _APT_FAMILY
+        and "source" in readings
+        and not {"-b", "--compile", "--build"}.isdisjoint(sc.flags)
+    ):
+        a.exec_hint = True  # ``apt-get source -b`` builds the package it downloaded
     if sub in spec.spec_subs or spec.net_always:
         for w in pos:
             _pkg_spec_word(a, w, spec)
     elif sub not in spec.plain_args:
         for w in pos:
             _generic_arg(a, w)
+    if len(readings) > 1 and readings[1] in spec.spec_subs:
+        for w in pos[1:]:
+            _pkg_spec_word(a, w, spec)
 
 
 def _names_a_package(a: _Acc, sc: _Scan, operands: Sequence[Word]) -> bool:
@@ -3611,14 +3773,26 @@ _DOCKER_GLOBAL = _opts(
     long="host=url config=r context=x log-level=x tlscacert=r tlscert=r tlskey=r",
     flags="debug tls tlsverify version help",
 )
+_DOCKER_VALUELESS = _fs("-D")  # --debug
+# ``pod``, ``kube`` and ``healthcheck`` are podman's: ``podman pod start P``, ``podman kube play
+# FILE`` and ``podman healthcheck run CTR`` run with their second word (revision 48)
 _DOCKER_GROUPS = _fs(
     "image container network volume system builder buildx compose manifest context trust plugin "
-    "node service stack swarm secret config checkpoint"
+    "node service stack swarm secret config checkpoint pod kube healthcheck"
 )
 _DOCKER_NET = _fs(
     "pull push run create build login search up import manifest scout install watch bake imagetools"
 )
-_DOCKER_EXEC = _fs("run exec create build up start watch bake")
+# revision 48 (review R47-3): ``restart`` starts the container's command again, ``deploy``
+# (``stack deploy``) starts what a compose file says
+_DOCKER_EXEC = _fs("run exec create build up start watch bake restart deploy")
+# ... and by group: ``service update`` takes a new image or ``--args``, ``plugin install`` runs a
+# plugin with the daemon's privileges. The one-word subcommand a rule sees cannot tell them from
+# ``docker update`` or another ``install``, so the table below lists the bare words.
+_DOCKER_GROUP_EXEC = frozenset({("service", "update"), ("plugin", "install")})
+# podman only: ``unshare CMD`` runs CMD on the host (in a user namespace); ``play kube FILE`` and
+# ``kube play FILE`` start the containers FILE describes
+_PODMAN_EXEC = _fs("unshare play")
 
 # Public for the policy compiler (revision 47, review O-1): programs that run code through some of
 # their subcommands (a command they are given, a package's, the repository's files), and those
@@ -3629,8 +3803,8 @@ _DOCKER_EXEC = _fs("run exec create build up start watch bake")
 EXEC_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "git": _GIT_EXEC_SUBS | {"bisect"},
-        "docker": _DOCKER_EXEC,
-        "podman": _DOCKER_EXEC | {"machine"},
+        "docker": _DOCKER_EXEC | {sub for _group, sub in _DOCKER_GROUP_EXEC},
+        "podman": _DOCKER_EXEC | _PODMAN_EXEC | {"machine"},
         **{name: spec.exec_subs for name, spec in _PKG.items() if spec.exec_subs},
     }
 )
@@ -3653,6 +3827,7 @@ _DOCKER_COMPOSE_OPTS = _opts(
     short="f=r p=x",
     long="file=r project-name=x project-directory=r env-file=r profile=x parallel=x progress=x "
     "ansi=x",
+    flags="dry-run compatibility all-resources",
 )
 _DOCKER_SUB_OPTS: dict[str, Opts] = {
     "run": _DOCKER_RUN_OPTS,
@@ -3691,6 +3866,8 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
         return
     sub = sc0.stop.text
     rest = sc0.rest
+    odd = _unknown_before_subcommand(sc0, _DOCKER_VALUELESS)
+    later = rest  # the words a subcommand may be among when ``sub`` is an option's value
     group: str | None = None
     if sub in _DOCKER_GROUPS:
         group = sub
@@ -3703,12 +3880,30 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
             return
         sub = sc1.stop.text
         rest = sc1.rest
+        if odd is None:
+            odd = _unknown_before_subcommand(sc1)
+            later = rest
     a.sub = sub
     if sc0.stop.expands or sc0.stop.glob:
         a.gray.append("docker-dynamic-subcommand")
-    if sub in _DOCKER_NET or (group == "compose" and sub in ("pull", "push", "up", "build", "run")):
-        a.network = True
-    if sub in _DOCKER_EXEC:
+    readings = [sub]
+    if odd is not None:
+        # podman has two dozen global options this table does not list (--root, --runroot, --out,
+        # --connection ...), buildx has --builder: the word after one may be its value, and then a
+        # later word is the subcommand (revision 48, review R47-1). Both readings count.
+        a.gray.append(f"{UNKNOWN_OPTION_GRAY}:{odd}")
+        readings.extend([w.text for w in later if not w.text.startswith("-")][:3])
+    if (
+        (group != "healthcheck" and not _DOCKER_NET.isdisjoint(readings))
+        or (group == "compose" and sub in ("pull", "push", "up", "build", "run"))
+        or group == "manifest"  # ``manifest inspect|create|push`` all ask a registry
+    ):
+        a.network = True  # (``podman healthcheck run CTR`` pulls nothing)
+    if (
+        not _DOCKER_EXEC.isdisjoint(readings)
+        or (group, sub) in _DOCKER_GROUP_EXEC
+        or (a.prog == "podman" and not _PODMAN_EXEC.isdisjoint(readings))
+    ):
         a.exec_hint = True
     sc = _scan(rest, _DOCKER_SUB_OPTS.get(sub, _NOOPTS))
     a.flags.extend(sc.flags)
@@ -3717,7 +3912,10 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
     if "--volumes-from" in sc.flags:
         a.gray.append("docker-volumes-from")  # mounts whatever host paths another container has
     pos = sc.pos
-    if a.prog == "podman" and sub == "machine" and pos and pos[0].text == "ssh":
+    if a.prog == "podman" and (
+        (sub == "machine" and pos and pos[0].text == "ssh")
+        or (odd is not None and "machine" in readings and "ssh" in readings)
+    ):
         # runs a command in the machine's VM, which mounts the user's home on Windows and macOS
         a.exec_hint = True  # (revision 47, review O-1)
     if sub in ("pull", "push", "login", "search", "tag") or (group == "manifest"):
@@ -3761,6 +3959,23 @@ _GH_OPTS = _opts(
     flags="paginate silent include verbose web draft",
 )
 _GH_LOCAL = _fs("config completion alias help version")
+
+# Public for the policy compiler (revision 48, review O-4 of revisions 46 and 47): programs that
+# reach the network through some of their subcommands, and those subcommands (``gh``: every
+# subcommand but a few local ones, so the common ones are listed). §8.1 check 7 wants ``domain_in``
+# on an allow rule for one of these programs that names none of its subcommands.
+NETWORK_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "git": _GIT_NETWORK_SUBS,
+        "docker": _DOCKER_NET,
+        "podman": _DOCKER_NET,
+        "gh": _fs(
+            "api auth browse cache codespace extension gist issue label org pr project release "
+            "repo ruleset run search secret ssh-key gpg-key status variable workflow attestation"
+        ),
+        **{name: spec.net for name, spec in _PKG.items() if spec.net},
+    }
+)
 
 
 # systemctl / launchctl: the verb decides whether a program is registered to start at login or

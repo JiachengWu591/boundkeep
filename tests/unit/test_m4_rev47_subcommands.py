@@ -126,11 +126,16 @@ def test_the_table_has_what_the_review_found() -> None:
 
 def test_every_subcommand_in_the_table_runs_code_for_the_normalizer() -> None:
     # the table is the normalizer's: it says no more than the normalizer does
+    # revision 48: two docker entries run code only in their group (``docker update`` does not)
+    in_group = {
+        ("docker", "update"): "docker service update",
+        ("docker", "install"): "docker plugin install",
+    }
     for program, subcommands in EXEC_SUBCOMMANDS.items():
         for sub in subcommands:
             # the two that run code only with a second word: git bisect run, podman machine ssh
             then = {"bisect": " run ./t.sh", "machine": " ssh vm id"}.get(sub, "")
-            line = f"{program} {sub}{then}"
+            line = in_group.get((program, sub), f"{program} {sub}") + then
             assert "exec" in _tags(line), line
 
 
@@ -153,15 +158,19 @@ def test_an_allow_for_the_whole_program_is_refused(program: str, tools: list[str
     messages = findings(_report(_allow(program, tools)), "allow-runs-code")
     assert len(messages) == 1, messages
     assert f"every {program} subcommand is allowed, and " in messages[0]
-    assert messages[0].endswith("list the subcommands it may run in subcommand")
+    assert "list the subcommands it may run in subcommand" in messages[0]
 
 
 def test_the_message_names_the_subcommands() -> None:
     (message,) = findings(_report(_allow("docker", ["Bash"])), "allow-runs-code")
+    # revision 48: more subcommands in the table, and what a proposal cannot allow at all
     assert message == (
         "rule 'allow-x' allows docker: every docker subcommand is allowed, and bake, build, "
-        "create, exec, run, start, up, watch run code (a command it is given, a package's, the "
-        "repository's files): list the subcommands it may run in subcommand"
+        "create, deploy, exec, install, restart, run, start, up, update, watch run code (a "
+        "command it is given, a package's, the repository's files): list the subcommands it may "
+        "run in subcommand (a rule without subcommand takes all of them, whatever flags it "
+        "lists; a call with no subcommand at all, such as docker --version, cannot be allowed by "
+        "a proposal)"
     )
 
 
@@ -216,6 +225,7 @@ def test_programs_that_run_the_repositorys_code_keep_their_warning(
 
 def test_the_parser_is_asked_about_the_subcommand_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(checks, "EXEC_SUBCOMMANDS", {})
+    monkeypatch.setattr(checks, "NETWORK_SUBCOMMANDS", {})  # (revision 48's table, for check 7)
     for program, sub in (("docker", "exec"), ("git", "difftool"), ("brew", "install")):
         (message,) = findings(
             _report(_allow(program, ["Bash"], subcommand=[sub])), "allow-runs-code"

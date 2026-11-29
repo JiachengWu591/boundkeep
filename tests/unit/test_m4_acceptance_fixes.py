@@ -137,7 +137,10 @@ def test_an_allowed_test_that_is_itself_tainted_is_refused(
     (message,) = findings(report, "allow-after-untrusted")
     assert "[tainted]" in message
     assert "session_read_untrusted: true" in message
-    assert "although rule 'ask-npm-test-ci-after-untrusted' should take over there" in message
+    assert (
+        "although rule 'ask-npm-test-ci-after-untrusted' was taken for its companion there"
+        in message
+    )
 
 
 SHADOWED_TESTS = [
@@ -213,7 +216,7 @@ def test_judged_again_a_test_keeps_its_own_session_condition(
     report = run([NPM_ALLOW, ASK_BOTH], tests)
     (message,) = findings(report, "allow-after-untrusted")
     assert reported in message
-    assert "although rule 'ask-npm-test-tainted-and-marked' should take over" in message
+    assert "although rule 'ask-npm-test-tainted-and-marked' was taken for its companion" in message
 
 
 def test_an_overruled_allow_for_a_program_that_runs_no_code_is_only_shadowed() -> None:
