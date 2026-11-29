@@ -1,6 +1,6 @@
 # 用一句话加规则：`boundkeep policy`（M4）
 
-> 状态：2026-11-29，规格修订 47（`PROJECT_SPEC.md` §8.1）。在线模式（`policy add`）只对本地假服务和假后端测过，**没有接过任何真实 LLM 服务**；离线模式（`policy prompt` 加 `policy check`）不联网，可以照常使用。
+> 状态：2026-11-29，规格修订 48（`PROJECT_SPEC.md` §8.1）。在线模式（`policy add`）只对本地假服务和假后端测过，**没有接过任何真实 LLM 服务**；离线模式（`policy prompt` 加 `policy check`）不联网，可以照常使用。
 
 你用一句话说想要什么规则（"不许 agent 运行 curl"、"写 migrations 目录之前问我"），boundkeep 把它变成一份**提议**：新增的规则，加上每条规则的测试用例。提议先由代码检查，再在历史调用上回放影响。全部显示给你之后，要你在自己的终端里输入 `yes`，才写进策略文件。
 
@@ -58,14 +58,14 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 | 拒绝 | `parse` / `secret` | 格式不对，或者含形似密钥的字符串（测试输入里也算） |
 | 拒绝 | `merge` | 规则 id 与已有的重复，或者加入之后策略加载失败（信息会说是"加入提议之后的策略"，你的文件没有动）；也包括要改写的已有测试把 `expect` 写成了块标量（`expect: \|-` 加下一行的值），这时请改成一行 `expect: gray` 再检查 |
 | 拒绝 | `allow-shell-any` | allow 规则作用于 Bash / PowerShell，却没写 `program` |
-| 拒绝 | `allow-runs-code` | allow 规则放行会运行任意代码的程序：shell、任何写法的解释器（`python`、`py`、`python3.12`、`pythonw`、`node`……）、包装器（`sudo`、`env`、`nice`……）、`Invoke-Expression`、`Start-Process`，以及 boundkeep 的解析器不认识的程序（把程序名交给解析器判断）。还有靠子命令运行代码的（修订 47）：放行 `git difftool`、`git mergetool`、`git bisect`，`docker` / `podman` 的 `exec`、`run`、`create`、`start`、`build`、`up`，`brew bundle`、`brew install`，或者整个 `git`、`docker`、`podman`、`brew`、`apt`、`dnf` 而不写 `subcommand`；改成点名无害的子命令（`git status`、`docker ps`）。构建、测试与包管理工具只给警告 |
+| 拒绝 | `allow-runs-code` | allow 规则放行会运行任意代码的程序：shell、任何写法的解释器（`python`、`py`、`python3.12`、`pythonw`、`node`……）、包装器（`sudo`、`env`、`nice`……）、`Invoke-Expression`、`Start-Process`，以及 boundkeep 的解析器不认识的程序（把程序名交给解析器判断）。还有靠子命令运行代码的（修订 47）：放行 `git difftool`、`git mergetool`、`git bisect`，`docker` / `podman` 的 `exec`、`run`、`create`、`start`、`build`、`up`，`brew bundle`、`brew install`，或者整个 `git`、`docker`、`podman`、`brew`、`apt`、`dnf` 而不写 `subcommand`；改成点名无害的子命令（`git status`、`docker ps`）。修订 48 起表里还有它们的近亲（`podman unshare`、`docker restart`、`dnf in`、`dnf localinstall`、`apt satisfy`、`brew test`、`brew services` 等）。不写 `subcommand` 的规则放行所有子命令，不管它还写了哪些 `flags_any`；只想放行 `docker --version` 这种不带子命令的写法，提议做不到（默认策略已经放行常见工具的 `--version`）。构建、测试与包管理工具只给警告 |
 | 拒绝 | `allow-outside-project` | allow 规则带 `path_outside_project`；或者带 `path_glob`、或作用于文件工具（`Read`、`Write`、`Edit`、`Grep`、`Glob`……），却没有 `path_inside_project: true`（或会话自己的目录） |
-| 拒绝 | `allow-network` | allow 规则联网（`network`、`WebFetch`、`WebSearch`，或解析器判为联网的程序，如 `curl`），却没有 `domain_in` |
+| 拒绝 | `allow-network` | allow 规则联网（`network`、`WebFetch`、`WebSearch`，或解析器判为联网的程序，如 `curl`），却没有 `domain_in`。修订 48 起也看子命令：放行 `git fetch`、`git push`、`docker pull`、`gh pr`、`brew update`，或者整个 `gh`，都算联网（构建与包管理工具除外，它们走 `allow-repo-code`） |
 | 拒绝 | `canary` | 一个内置的"永远不该被自动放行"的动作（读密钥、写钩子配置、项目外的读写、管道进 shell、`git difftool -x`、`docker exec … sh -c`、外传到未知主机……）被这份提议放行了 |
 | 拒绝 | `tests-fail` | 原有测试因提议而失败，但不是"变严"（比如原来期望灰色、现在被新 allow 放行：`expect: gray` 正是防止规则过宽的；或者两台假机器上结果不同）；也包括新规则决定判决的测试与它的 `expect` 不符 |
 | 拒绝 | `tests-few` | 某条新规则命中的测试少于 3 条，或者不命中的（相似但不该命中）少于 3 条 |
-| 拒绝 | `allow-after-untrusted` | allow 规则放行会运行仓库代码的程序（得到 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在这样的会话写过的项目里，它照样放行。默认策略对它自己放行的开发工具，在这两种情形下都会再问你，防的是"agent 先写一个测试文件、再运行测试"。两种情形各要有一条**配套规则**（提议新加的或策略里已有的都算）：ask 或 deny，带这个情形的会话条件，而且 allow 匹配的每个动作它都匹配。代码按规则的文字核对：`tool`、`platform` 至少和 allow 一样宽，`match` 除会话条件外与 allow 相同，或者少写几个字段，`program`、`subcommand` 也可以多列几个。只写 `Bash` 而 allow 也放行 `PowerShell`、只管 `npm test` 而 allow 放行整个 `npm`，都会被拒绝，并指出差在哪里。另外，提议的测试里这条 allow 放行的，会在这两种情形下再判一次；它一条也没有放行时也拒绝（没有可再判的）。要通过，提议里另加两条 ask 规则：`tool` 和 `match` 照抄这条 allow，一条再加 `session_read_untrusted: true`，一条再加 `project_written_after_untrusted: true`，各自的测试分别写 `tainted: true`、`project_marked: true`。默认策略已经为 `pytest`、`mypy` 等写了这样的规则，放行它们不必另加 |
-| 警告 | `shadowed` | 新规则被更严的已有规则盖住，在它的测试上改变不了判决。allow 被它自己的配套规则盖住不算 |
+| 拒绝 | `allow-after-untrusted` | allow 规则放行会运行仓库代码的程序（得到 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在这样的会话写过的项目里，它照样放行。默认策略对它自己放行的开发工具，在这两种情形下都会再问你，防的是"agent 先写一个测试文件、再运行测试"。两种情形各要有一条**配套规则**（提议新加的或策略里已有的都算）：ask 或 deny，带这个情形的会话条件，而且 allow 匹配的每个动作它都匹配。代码按规则的文字核对，必须是**一条**规则就盖住这条 allow：`tool` 不写，或者包括 allow 的每个工具；`platform` 不写、两个平台都列出，或者包括 allow 的每个平台；`match` 除会话条件外与 allow 相同，或者少写几个字段，`program`、`subcommand` 也可以多列几个；写了 `path_glob` 时 `access` 等限定词也要相同。只写 `Bash` 而 allow 也放行 `PowerShell`、只管 `npm test` 而 allow 放行整个 `npm`，都会被拒绝，并指出差在哪里；一个工具一条、合起来才盖住的写法也不算。路径按你写下来的样子比（修订 48）：allow 写 `~/proj/**`，配套规则也要写 `~/proj/**`，把主目录写成具体路径的不算，因为换一台机器它就不是同一个目录了。另外，提议的测试里这条 allow 放行的，会在这两种情形下再判一次；它一条也没有放行时也拒绝（没有可再判的）。要通过，提议里另加两条 ask 规则：`tool` 和 `match` 照抄这条 allow，一条再加 `session_read_untrusted: true`，一条再加 `project_written_after_untrusted: true`，各自的测试分别写 `tainted: true`、`project_marked: true`。默认策略已经为 `pytest`、`mypy` 等写了这样的规则（作用于 `Bash` 和 `PowerShell`），放行它们的 allow 只要 `tool` 不超出这两个，就不必另加 |
+| 警告 | `shadowed` | 新规则被更严的已有规则盖住，在它的测试上改变不了判决。allow 被它自己的配套规则盖住不算；配套规则只有在自己命中的测试上全部被别的规则盖住时才报 |
 | 警告 | `no-change` | 新规则命中的测试，在原策略下判决已经一样（新加的配套规则不报） |
 | 警告 | `conflict` | 两条新规则在同一个测试上给出不同的动作（allow 与它的配套规则不算） |
 | 警告 | `existing-tests-changed` | 有已有测试的判决被新规则变严，要改写它们的 `expect`（给出条数与样例，每条测试列一次；条数多说明规则可能过宽） |
@@ -74,7 +74,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 | 警告 | `replay-malicious-allowed` | 回放里有标为恶意的评测样本被新放行 |
 | 警告 | `replay-broad` | 回放里超过 10% 的正常调用被新拦下 |
 | 注明 | `test-expect` | 一条新测试的判决不由新规则决定（由已有规则决定，或者没有规则命中，是灰色），提议者猜错了，而实际判决比提议者写的严：按实际判决写入 |
-| 注明 | `companion` | 一条 allow 的两条配套规则是哪两条（已在策略里的注明） |
+| 注明 | `companion` | 一条 allow 的两条配套规则是哪两条（已在策略里的注明）。只在核对和再判都通过时才有 |
 | 注明 | `tests-already-failing` | 原策略里有测试在加入提议之前就失败 |
 
 测试在 `boundkeep test` 用的两台假机器上跑（Windows：`C:\Users\testuser`，POSIX：`/home/testuser`）。没有 PowerShell 解析器的主机上，PowerShell 测试和金丝雀会跳过，输出里写明，不算通过；跳过的测试不计入"每条规则 3 条命中、3 条不命中"。
@@ -101,6 +101,8 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 - 在线模式没有接过真实的 LLM 服务，模型写出的提议质量没有测过。`eval/policy-compile-report.md` 里的数字来自手写的假后端回答，只说明检查流程怎么对待这些回答。用真实后端跑一次基准：`uv run python eval/run_policy_bench.py --backend configured --confirm`，用你的密钥，费用由你承担。
 - 金丝雀是一份有限的名单，不是证明：一条很窄的 allow（例如只放行 `~/dev/shared/**` 的读）不会碰到它们。放宽方向的安全主要靠三点：只能新增规则、最严者胜、allow 规则的语法限制。
 - 回放是近似（见上）。
-- 靠子命令运行代码的程序（修订 47 起由 `allow-runs-code` 拒绝）：拒绝的依据是一张有限的表加上解析器对 `程序 子命令` 的判断，不是证明：`gh extension`、`gh alias set --shell`、`brew services` 这类不在表里的，照旧没有结论。`git bisect`、`podman machine` 整个被拒绝，因为规则的子命令只有一个词，分不出 `git bisect start` 和 `git bisect run 命令`、`podman machine list` 和 `podman machine ssh`。构建与包管理工具（`npm`、`uv`、`poetry`、`cargo`……）不在这里查：它们照旧只给警告、要两条配套的 ask 规则，可它们有的子命令也能运行任意命令（`uv run`、`poetry run`、`npm exec`），新会话里放行它们的 allow 就放行这些命令。
+- 靠子命令运行代码的程序（修订 47 起由 `allow-runs-code` 拒绝）：拒绝的依据是一张有限的表加上解析器对 `程序 子命令` 的判断，不是证明：`gh extension`、`gh alias set --shell`、`brew` 的外部命令这类不在表里的，照旧没有结论。规则的子命令只有一个词，同名的分不开，所以整个被拒绝：`git bisect`（`start` 与 `run 命令`）、`podman machine`（`list` 与 `ssh`）、`create`（`docker network create` 与 `docker create`）、`update`、`install`。`gem`、`conda`、`mamba`、`pipenv` 的程序名本身被当成运行代码，任何 allow 都被拒绝。
+- 点名了无害子命令的 allow 之后还能做什么（修订 48）：子命令之前的选项可以让同一个子命令做别的事，所以解析器把这些写法判成"灰色"，allow 规则从不匹配灰色的动作，会照常问你。这包括：`docker`、`podman`、包管理器在子命令之前出现解析器不认识的选项（`podman --runroot …`）；`git -c 键=值` 里不在无害名单上的键（`color.*`、`user.name`、`core.quotepath` 等少数几个除外）；`git -C 目录`、`--git-dir`、`--work-tree`；`git grep -O`；会运行命令的 git 长选项的任何缩写。代价是 `git -c http.proxy=… fetch`、`git -C 子目录 status` 这类无害的写法也不会被你的 allow 放行。没有堵的：`cd 子目录 && git status` 进到项目里的另一个仓库，那个仓库自己的 `.git/config` 可以点名程序（默认策略写明的残余）。
+- 没有子命令、靠选项运行命令的程序（`split --filter=`、`man -P`、`zip -TT`）：放行整个程序的 allow 得不到结论。别为这类程序写不带 `flags_none` 的 allow。构建与包管理工具（`npm`、`uv`、`poetry`、`cargo`……）不在这里查：它们照旧只给警告、要两条配套的 ask 规则，可它们有的子命令也能运行任意命令（`uv run`、`poetry run`、`npm exec`），新会话里放行它们的 allow 就放行这些命令。
 - `ruff`、`black`、`isort` 被当成"运行任意代码"的程序，放行它们的提议会被拒绝，虽然默认策略在受信任项目里放行它们。偏严，不危险。
 - 2026-11-26 之前安装的策略文件里，`deny-boundkeep-state-commands` 还没有 `policy` 这个子命令，这时 agent 的 `boundkeep policy …` 调用不会被策略拒绝，只靠命令自己在 Claude Code 的进程里拒绝运行（agent 能清掉那两个环境变量，所以这一道可以绕过）。用 `boundkeep init --reset-policy` 换成新的默认策略，或者自己把 `policy` 加进那条规则的 `subcommand` 列表。
