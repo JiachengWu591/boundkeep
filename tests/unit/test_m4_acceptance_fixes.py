@@ -83,7 +83,9 @@ def test_an_allow_for_a_build_tool_alone_is_refused_for_both_untrusted_situation
     assert "project_written_after_untrusted: true" in messages[1]
     assert "ask-devtools-after-untrusted-project-write" in messages[1]
     assert all("rule 'allow-npm-test' allows npm" in m for m in messages)
-    assert all('(proposed test #1 on windows, Bash {"command": "npm test"})' in m for m in messages)
+    # revision 46: refused from the rules' text, before any test is judged again
+    assert all("no ask or deny rule takes over from it" in m for m in messages)
+    assert "in a session that read untrusted content" in messages[0]
     assert report.new_text is None
 
 
@@ -105,13 +107,37 @@ def test_one_ask_rule_leaves_the_other_situation_refused() -> None:
     assert "session_read_untrusted: true" in messages[0]
 
 
-def test_an_allowed_test_that_is_itself_tainted_is_refused() -> None:
-    report = run([NPM_ALLOW, ASK_MARKED], [bash("npm test", "allow", tainted=True), *NPM_TESTS,
-                                           *MARKED_TESTS])  # fmt: skip
-    messages = findings(report, "allow-after-untrusted")
-    assert len(messages) == 1, messages
-    assert "[tainted]" in messages[0]
-    assert "session_read_untrusted: true" in messages[0]
+def every_rule_with_the_condition_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Revision 46: the companion check of the rules' text comes first; to reach the second line
+    (the tests judged again) a narrower companion has to get past it."""
+    monkeypatch.setattr(checks, "_companion_gap", lambda *_args: None)
+
+
+# matches only `npm test --ci`: narrower than NPM_ALLOW
+ASK_TAINTED_CI = ASK_TAINTED | {
+    "id": "ask-npm-test-ci-after-untrusted",
+    "match": {
+        "program": "npm",
+        "subcommand": "test",
+        "flags_any": ["--ci"],
+        "session_read_untrusted": True,
+    },
+}
+
+
+def test_an_allowed_test_that_is_itself_tainted_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tests = [bash("npm test", "allow", tainted=True), *NPM_TESTS, *MARKED_TESTS]
+    report = run([NPM_ALLOW, ASK_MARKED], tests)
+    (message,) = findings(report, "allow-after-untrusted")
+    assert "no ask or deny rule takes over from it in a session that read" in message
+    every_rule_with_the_condition_counts(monkeypatch)
+    report = run([NPM_ALLOW, ASK_TAINTED_CI, ASK_MARKED], tests)
+    (message,) = findings(report, "allow-after-untrusted")
+    assert "[tainted]" in message
+    assert "session_read_untrusted: true" in message
+    assert "although rule 'ask-npm-test-ci-after-untrusted' should take over there" in message
 
 
 SHADOWED_TESTS = [
@@ -126,8 +152,9 @@ SHADOWED_TESTS = [
 
 def test_an_allow_whose_tests_are_all_overruled_cannot_hide_from_the_check() -> None:
     report = run([NPM_ALLOW], SHADOWED_TESTS)
-    (message,) = findings(report, "allow-after-untrusted")
-    assert "none of the proposed tests is allowed by it" in message
+    messages = findings(report, "allow-after-untrusted")
+    assert len(messages) == 3, messages  # two missing companions (revision 46), no allowed test
+    assert sum("none of the proposed tests is allowed by it" in m for m in messages) == 1
     assert report.refused
     # with the two ask rules it is still refused: no test shows the allow at work
     report = run(
@@ -171,14 +198,22 @@ BOTH_TESTS = [
     ],
 )
 def test_judged_again_a_test_keeps_its_own_session_condition(
-    own: dict[str, Any], reported: str
+    own: dict[str, Any], reported: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the only test the allow allows already has one condition; judged again with the other one
-    # added it has both, which ASK_BOTH asks for: only the situation it lacks is reported
     tests = [*SHADOWED_TESTS, bash("npm test", "allow", **own), *BOTH_TESTS]
+    # ASK_BOTH needs both conditions, so it takes over in neither situation alone (revision 46)
+    report = run([NPM_ALLOW, ASK_BOTH], tests)
+    messages = findings(report, "allow-after-untrusted")
+    assert len(messages) == 2, messages
+    assert all("it also needs" in m for m in messages)
+    # past that check: the only test the allow allows already has one condition; judged again
+    # with the other one added it has both, which ASK_BOTH asks for: only the situation it lacks
+    # is reported
+    every_rule_with_the_condition_counts(monkeypatch)
     report = run([NPM_ALLOW, ASK_BOTH], tests)
     (message,) = findings(report, "allow-after-untrusted")
     assert reported in message
+    assert "although rule 'ask-npm-test-tainted-and-marked' should take over" in message
 
 
 def test_an_overruled_allow_for_a_program_that_runs_no_code_is_only_shadowed() -> None:
@@ -283,8 +318,8 @@ def test_an_allow_overruled_on_every_test_on_the_default_policy_is_refused() -> 
         bash("cargo build", "gray"),
     ]
     report = run([rule], tests, policy=default_policy_text())
-    (message,) = findings(report, "allow-after-untrusted")
-    assert "the rule allows nothing and is not needed" in message
+    messages = findings(report, "allow-after-untrusted")
+    assert sum("the rule allows nothing and is not needed" in m for m in messages) == 1
 
 
 # --------------------------------------------------------------------------- looser than expected
@@ -476,7 +511,7 @@ def test_the_comments_say_when_the_text_was_written(
 ) -> None:
     note = "added by 'boundkeep policy' 2026-01-01 {}, from file proposal.yaml"
     notes = iter([note.format("00:00"), note.format("00:05")])
-    monkeypatch.setattr(command, "_note", lambda _source: next(notes))
+    monkeypatch.setattr(command, "_note", lambda _source, _when=None: next(notes))
     env.answers.append("yes")
     path = proposal_file(env, [GIT_PUSH_DENY], GIT_PUSH_TESTS)
     code, out, err = env.run("check", path, "--apply")
@@ -497,10 +532,10 @@ def test_the_checked_text_is_kept_when_the_note_did_not_change(
     prop = make([GIT_PUSH_DENY], GIT_PUSH_TESTS)
     report = checks.check(MINI, prop, source="s", ps_ready=False, note="note one")
     assert report.new_text is not None
-    monkeypatch.setattr(command, "_note", lambda _source: "note one")
-    assert command._stamped_now(prop, report, "s") is report.new_text
-    monkeypatch.setattr(command, "_note", lambda _source: "note two")
-    fresh = command._stamped_now(prop, report, "s")
+    monkeypatch.setattr(command, "_note", lambda _source, _when=None: "note one")
+    assert command._stamped_now(prop, report, "s", 0.0) is report.new_text
+    monkeypatch.setattr(command, "_note", lambda _source, _when=None: "note two")
+    fresh = command._stamped_now(prop, report, "s", 0.0)
     assert fresh == report.new_text.replace("note one", "note two")
     assert fresh.count("note two") == 3  # two block comments and the rewritten expect's
 
@@ -514,7 +549,7 @@ def test_a_fresh_merge_that_does_not_verify_writes_nothing(
     def broken(*_args: Any, **_kwargs: Any) -> Any:
         raise writer.MergeError("changed more than it adds")
 
-    def note(_source: str) -> str:
+    def note(_source: str, _when: float | None = None) -> str:
         calls.append("note")
         if len(calls) == 2:  # at the write, after the check passed
             monkeypatch.setattr(writer, "verify_merge", broken)
@@ -534,8 +569,8 @@ def test_a_fresh_merge_that_does_not_verify_writes_nothing(
 
 def test_the_prompt_asks_for_the_two_ask_rules() -> None:
     system = system_prompt()
-    assert PROMPT_VERSION == "2"
-    assert system.version == "2"
+    assert PROMPT_VERSION == "3"  # revision 47 added the subcommands that run code
+    assert system.version == "3"
     text = system.text
     sentence = text[text.index("Build, test and package tools") :].split("\n", 1)[0]
     assert 'only together with two ask rules with the same "tool" and "match"' in sentence

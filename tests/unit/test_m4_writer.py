@@ -256,7 +256,10 @@ def test_only_the_newest_backups_are_kept(home: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         writer,
         "_now",
-        lambda: (f"t{next(counter):04d}", f"policy-20260101T000000-{next(counter):04d}.yaml"),
+        lambda _when=None: (
+            f"t{next(counter):04d}",
+            f"policy-20260101T000000-{next(counter):04d}.yaml",
+        ),
     )
     text = SMALL
     for index in range(writer.KEEP + 5):

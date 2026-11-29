@@ -238,17 +238,19 @@ def _print_report(
         out(f"== result: no refusal, {warned} warning(s)")
 
 
-def _note(source: str) -> str:
-    """The comment line above the added blocks (and in a rewritten expect's comment)."""
-    return f"added by 'boundkeep policy' {time.strftime('%Y-%m-%d %H:%M')}, from {source}"
+def _note(source: str, when: float | None = None) -> str:
+    """The comment line above the added blocks (and in a rewritten expect's comment), with the
+    time ``when`` (default now)."""
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(when))
+    return f"added by 'boundkeep policy' {stamp}, from {source}"
 
 
-def _stamped_now(prop: proposal.Proposal, report: checks.Report, source: str) -> str:
-    """The checked text with the comments saying when it is written, not when it was checked
-    (revision 45): merged again with a fresh note and checked again by the real loader. Raises
-    ``writer.MergeError``."""
+def _stamped_now(prop: proposal.Proposal, report: checks.Report, source: str, when: float) -> str:
+    """The checked text with the comments saying when it is written (``when``, the time the
+    history records too: revision 46), not when it was checked (revision 45): merged again with
+    a fresh note and checked again by the real loader. Raises ``writer.MergeError``."""
     assert report.new_text is not None
-    note = _note(source)
+    note = _note(source, when)
     if note == report.note:
         return report.new_text
     text = writer.merge_text(
@@ -331,15 +333,17 @@ def _apply(
     )
     if not _confirm(question):
         return _fail("not written: confirmation not given")
+    when = time.time()  # one time for the comments, the history and the backup's name
     try:
         entry = writer.apply(
             policy_path,
             expected_before=before,
-            new_text=_stamped_now(prop, report, source),
+            new_text=_stamped_now(prop, report, source, when),
             bom=bom,
             source=source,
             rule_ids=prop.rule_ids,
             tests=len(report.tests_to_write),
+            when=when,
         )
     except writer.NotRecorded as exc:
         _log_record(exc.entry)

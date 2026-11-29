@@ -10,8 +10,9 @@ only way a proposal loosens the gate is a new allow rule taking over actions tha
 a rule's allow skips the taint step and the LLM audit). So:
 
 * syntactic refusals for allow rules: a shell tool without a program, a program that runs code
-  (shells, interpreters, launchers; PowerShell's code-running cmdlets), ``path_outside_project``,
-  network conditions without ``domain_in``;
+  (shells, interpreters, launchers; PowerShell's code-running cmdlets) or runs it through a
+  subcommand (``git difftool``, ``docker exec``; the whole program when it has such subcommands;
+  revision 47), ``path_outside_project``, network conditions without ``domain_in``;
 * the canaries (``canaries.py``): none may go from not-allowed to allowed, in a fresh session or a
   tainted one;
 * the tests, on the fake machines of ``boundkeep test``: the existing ones must all pass; a new
@@ -19,17 +20,21 @@ a rule's allow skips the taint step and the LLM audit). So:
   decides is written with the verdict it really gets (the proposer only saw rule ids);
 * at least ``MIN_HITS`` tests where each new rule fires and ``MIN_MISSES`` where it does not;
 * an allow for a program that runs the repository's code must not allow in a session that read
-  untrusted content, nor in a project such a session wrote to (revision 45): each proposed test
-  it allows is judged again in those two sessions;
+  untrusted content, nor in a project such a session wrote to: for each of the two there must be
+  an ask or deny rule that takes every action the allow takes (revision 46, a check of the rules'
+  text), and each proposed test it allows is judged again in those two sessions (revision 45);
 * warnings: a new rule shadowed by a stricter existing one, one that changes nothing on its
-  tests, two new rules that disagree on a test, an allow for a program that runs the repository's
-  code, a new test whose real verdict is looser than the proposer expected, and what the replay
-  (``replay.py``) finds.
+  tests, two new rules that disagree on a test (an allow's own companion rules are not counted),
+  an allow for a program that runs the repository's code, a new test whose real verdict is looser
+  than the proposer expected, and what the replay (``replay.py``) finds.
 """
 
 from __future__ import annotations
 
 import json
+import re
+import shlex
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
@@ -41,11 +46,11 @@ from boundkeep.compiler.proposal import Proposal, shown
 from boundkeep.normalize.bash import WRAPPERS
 from boundkeep.normalize.event import BUILD_FILES, INTERPRETERS
 from boundkeep.normalize.model import Platform
-from boundkeep.normalize.programs import EXEC_PROGRAMS, canonical_name
+from boundkeep.normalize.programs import EXEC_PROGRAMS, EXEC_SUBCOMMANDS, canonical_name
 from boundkeep.normalize.psprograms import EXEC_CMDLETS
 from boundkeep.policy import Policy, PolicyError, Rule, parse_policy_text
 from boundkeep.policy.matcher import Verdict
-from boundkeep.policy.schema import RESERVED_RULE_IDS, PolicyTest
+from boundkeep.policy.schema import RESERVED_RULE_IDS, Match, PolicyTest
 from boundkeep.session.facts import FRESH, SessionFacts, tainted_facts
 
 Level = Literal["refuse", "warn", "note"]
@@ -136,6 +141,10 @@ class Report:
     changed: list[Run] = field(default_factory=list)
     # new allow rules for programs that run the repository's code: rule id -> those programs
     repo_code_rules: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # revision 46: such an allow's companion rules: allow id -> session field -> the one named
+    # (the proposal's own first), and allow id -> every rule that takes over in either situation
+    companions: dict[str, dict[str, str]] = field(default_factory=dict)
+    companion_ids: dict[str, frozenset[str]] = field(default_factory=dict)
     note: str = ""  # the comment line the checked text was merged with
     base_text: str = ""  # the policy text the proposal was checked against (without BOM)
 
@@ -242,20 +251,68 @@ class ProgramProbe:
                           for m in MACHINES}  # fmt: skip
         self._seen: dict[tuple[str, str], tuple[frozenset[str], bool]] = {}
 
-    def look(self, shell: str, program: str) -> tuple[frozenset[str], bool] | None:
-        """(risk tags, gray) of ``program`` run in ``shell``; None when it cannot be looked at."""
+    def look(self, shell: str, command: str) -> tuple[frozenset[str], bool] | None:
+        """(risk tags, gray) of ``command`` (a program name, or ``program subcommand``) run in
+        ``shell``; None when it cannot be looked at."""
         if shell == "PowerShell" and not self.ps_ready:
             return None
-        key = (shell, program)
+        key = (shell, command)
         if key not in self._seen:
             machine: Platform = "windows" if shell == "PowerShell" else "posix"
             review = policycli._run_one(
-                self._policies[machine], machine, shell, {"command": program}, None, None
+                self._policies[machine], machine, shell, {"command": command}, None, None
             )
             tags = frozenset(t for a in review.actions for t in a.risk_tags)
             gray = not review.actions or any(a.gray for a in review.actions)
             self._seen[key] = (tags, gray)
         return self._seen[key]
+
+
+_PLAIN_WORD: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+_SUBCOMMAND_CODE: Final = "(a command it is given, a package's, the repository's files)"
+
+
+def _probe_line(shell: str, program: str, sub: str) -> str:
+    """``program sub`` as one line of ``shell``: a subcommand that is not a plain word is quoted,
+    so that it stays one word."""
+    if _PLAIN_WORD.fullmatch(sub):
+        return f"{program} {sub}"
+    if shell == "PowerShell":
+        return f"{program} '" + sub.replace("'", "''") + "'"
+    return f"{program} {shlex.quote(sub)}"
+
+
+def _runs_code_by_subcommand(
+    program: str,
+    subcommands: tuple[str, ...] | None,
+    shells: Sequence[str],
+    probe: ProgramProbe | None,
+) -> str | None:
+    """Why an allow for ``program`` (not one that runs the repository's code) with these
+    ``subcommand`` values (None: every subcommand) lets code run through a subcommand, or None
+    (revision 47, review O-1). The table is the normalizer's; the probe asks the normalizer about
+    ``program sub`` itself."""
+    table = EXEC_SUBCOMMANDS.get(canonical_name(program).lower(), frozenset())
+    if subcommands is None:
+        if not table:
+            return None
+        return (
+            f"every {program} subcommand is allowed, and {', '.join(sorted(table))} run code "
+            f"{_SUBCOMMAND_CODE}: list the subcommands it may run in subcommand"
+        )
+    folded = {s.casefold() for s in table}
+    listed = [s for s in subcommands if s.casefold() in folded]
+    if listed:
+        verb = "runs" if len(listed) == 1 else "run"
+        return f"{program} {', '.join(listed)} {verb} code {_SUBCOMMAND_CODE}"
+    if probe is None:
+        return None
+    for sub in subcommands:
+        for shell in shells:
+            seen = probe.look(shell, _probe_line(shell, program, sub))
+            if seen is not None and "exec" in seen[0]:
+                return f"boundkeep's parser marks {program} {sub} ({shell}) as running code"
+    return None
 
 
 def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) -> None:
@@ -298,6 +355,10 @@ def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) ->
                 )
         if folded in RUNS_REPO_CODE_FOLDED:
             repo[program] = None
+        elif program not in runs:
+            why = _runs_code_by_subcommand(program, match.subcommand, shells or ["Bash"], probe)
+            if why is not None:
+                runs[program] = why
     for program, why in runs.items():
         report.add("refuse", "allow-runs-code", f"rule '{rule.id}' allows {program}: {why}")
     scoped = any(getattr(match, name) for name in SCOPE_FIELDS)
@@ -376,14 +437,22 @@ def check(
     try:
         first_text = writer.merge_text(policy_text, proposal.rules, proposal.tests, note=note)
         candidate = Judge(first_text)
-    except (writer.MergeError, PolicyError) as exc:
+    except writer.MergeError as exc:
         report.add("refuse", "merge", str(exc))
+        return report
+    except PolicyError as exc:  # revision 46 (review O-2): say whose text does not load
+        report.add(
+            "refuse",
+            "merge",
+            f"with the proposal added, the policy does not load (your file is unchanged): {exc}",
+        )
         return report
     new_rules = candidate.policies["windows"].rules[len(old.policies["windows"].rules) :]
     new_ids = frozenset(r.id for r in new_rules)
     probe = ProgramProbe(ps_ready)
     for rule in new_rules:
         _syntactic(rule, report, probe)
+    _companions(candidate.policies["windows"].rules, new_ids, report)
     say("running the policy's tests")
     report.old_tests = len(old.policies["windows"].tests)
     _run_tests(old, candidate, report.old_tests, new_ids, ps_ready, report)
@@ -540,27 +609,52 @@ def _run_tests(
     for run in report.runs:
         if run.outcome == "corrected":
             (looser if RANK[run.got] < RANK[run.expect] else tighter).append(run)
-    for run in looser[:5]:
+    ran_on = Counter(r.index for r in report.runs if r.outcome != "skipped")
+    looser_once = _once_per_test(looser, ran_on)
+    for run, where in looser_once[:5]:
         report.add(
             "warn",
             "test-expect-looser",
-            f"proposed test #{run.index - old_count} on {run.machine} ({run.shown}): the "
-            f"proposer expected {run.expect}, the policy gives {run.got}, which is looser, and "
-            "no new rule decides it: if the new rules were meant to cover this case, they do "
-            "not; written with the real verdict",
+            f"proposed test #{run.index - old_count}{where} ({run.shown}): the proposer "
+            f"expected {run.expect}, the policy gives {run.got}, which is looser, and no new "
+            "rule decides it: if the new rules were meant to cover this case, they do not; "
+            "written with the real verdict",
         )
-    if len(looser) > 5:
-        report.add("warn", "test-expect-looser", f"and {len(looser) - 5} more such tests")
-    for run in tighter[:5]:
+    unshown = _more_tests(looser_once)
+    if unshown:
+        report.add("warn", "test-expect-looser", f"and {unshown} more such tests")
+    tighter_once = _once_per_test(tighter, ran_on)
+    for run, where in tighter_once[:5]:
         report.add(
             "note",
             "test-expect",
-            f"proposed test #{run.index - old_count} on {run.machine} ({run.shown}): the "
-            f"proposer expected {run.expect}, the policy gives {run.got} (no new rule decides "
-            "it); written with the real verdict",
+            f"proposed test #{run.index - old_count}{where} ({run.shown}): the proposer "
+            f"expected {run.expect}, the policy gives {run.got} (no new rule decides it); "
+            "written with the real verdict",
         )
-    if len(tighter) > 5:
-        report.add("note", "test-expect", f"and {len(tighter) - 5} more such tests")
+    unshown = _more_tests(tighter_once)
+    if unshown:
+        report.add("note", "test-expect", f"and {unshown} more such tests")
+
+
+def _once_per_test(runs: Sequence[Run], ran_on: Mapping[int, int]) -> list[tuple[Run, str]]:
+    """Revision 46 (review R45-5): each test once, in test order, as ``(run, where)``: ``where``
+    is empty when every fake machine the test ran on is in ``runs`` with the same verdict, else
+    `` on <machines>``."""
+    groups: dict[tuple[int, str], list[Run]] = {}
+    for run in runs:
+        groups.setdefault((run.index, run.got), []).append(run)
+    out: list[tuple[Run, str]] = []
+    for (index, _got), same in sorted(groups.items(), key=lambda pair: pair[0][0]):
+        where = "" if len(same) == ran_on[index] else " on " + ", ".join(r.machine for r in same)
+        out.append((same[0], where))
+    return out
+
+
+def _more_tests(shown_once: Sequence[tuple[Run, str]]) -> int:
+    """How many tests ``shown_once`` holds beyond the first five lines."""
+    first = {run.index for run, _ in shown_once[:5]}
+    return len({run.index for run, _ in shown_once[5:]} - first)
 
 
 def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
@@ -569,6 +663,10 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
     for run in runs:
         by_test.setdefault(run.index, []).append(run)
     actions: dict[str, str] = {r.id: r.action for r in new_rules}
+    # revision 46: an allow overruled by its own companion rules (check 11) is what those rules
+    # are for, not a shadowed rule; a companion is judged by its role, not by no-change / shadowed
+    own = report.companion_ids
+    companion_ids = frozenset(c for found in own.values() for c in found)
     for rule in new_rules:
         hits = {i for i, rs in by_test.items() if any(rule.id in r.fired for r in rs)}
         misses = {i for i, rs in by_test.items() if all(rule.id not in r.fired for r in rs)}
@@ -581,7 +679,14 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                 "misses: another flag, a neighbouring path, a similar host)",
             )
         fired = [r for r in runs if rule.id in r.fired]
-        if fired:
+        mine = own.get(rule.id, frozenset())
+        by_own = [
+            r
+            for r in fired
+            if RANK[r.got] > RANK[rule.action] and r.deciding and set(r.deciding) <= mine
+        ]
+        fired = [r for r in fired if r not in by_own]
+        if fired and rule.id not in companion_ids:
             stricter = [r for r in fired if RANK[r.got] > RANK[rule.action]]
             if len(stricter) == len(fired):
                 by = sorted({i for r in stricter for i in r.deciding} - set(actions))
@@ -598,7 +703,8 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                     "warn",
                     "shadowed",
                     f"rule '{rule.id}' ({rule.action}) is overruled by a stricter rule on "
-                    f"{len(stricter)} of the {len(fired)} test runs it matches",
+                    f"{len(stricter)} of the {len(fired)} test runs it matches"
+                    + (" (not counting its companion rules)" if by_own else ""),
                 )
             elif all(r.old == r.got for r in fired):
                 report.add(
@@ -608,12 +714,17 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                     "policy already gives the same verdicts",
                 )
     for run in runs:
-        acts = {actions[i] for i in run.fired}
+        fired_ids = set(run.fired)
+        for allow, found in own.items():
+            if allow in fired_ids:
+                fired_ids -= found
+        acts = {actions[i] for i in fired_ids}
         if len(acts) > 1:
             report.add(
                 "warn",
                 "conflict",
-                f"new rules {', '.join(run.fired)} disagree ({', '.join(sorted(acts))}) on "
+                f"new rules {', '.join(i for i in run.fired if i in fired_ids)} disagree "
+                f"({', '.join(sorted(acts))}) on "
                 f"{run.shown} ({run.machine})",
             )
             break
@@ -638,13 +749,139 @@ _UNTRUSTED_SESSIONS: Final = (
 )
 
 
+# path_glob's qualifiers: a companion that has path_glob repeats them (revision 46)
+_GLOB_QUALIFIERS: Final = ("access", "except_session_tool_results", "except_project_memory")
+_SUPERSET_FIELDS: Final = frozenset({"program", "subcommand"})  # OR lists a companion may widen
+
+
+def _tool_gap(companion: tuple[str, ...] | None, allow: tuple[str, ...] | None) -> str | None:
+    """None when the companion's ``tool`` filter takes every tool the allow's takes; else one the
+    allow takes that it does not."""
+    if companion is None:
+        return None
+    if allow is None:
+        return "every tool (the allow lists none)"
+    for name in allow:
+        if name.endswith("*"):
+            if not any(c.endswith("*") and name[:-1].startswith(c[:-1]) for c in companion):
+                return name
+        elif not _covers(companion, name):
+            return name
+    return None
+
+
+def _match_gap(companion: Match, allow: Match, session_field: str) -> str | None:
+    """None when ``companion``'s match, without ``session_field``, takes every action ``allow``'s
+    takes (fields are ANDed: one the companion leaves out narrows nothing); else why not."""
+    for name in Match.model_fields:
+        if name == session_field or name in _GLOB_QUALIFIERS:
+            continue
+        mine = getattr(companion, name)
+        if mine is None:
+            continue
+        theirs = getattr(allow, name)
+        if theirs is None:
+            return f"it also needs {name}, which the allow does not"
+        if isinstance(mine, tuple) and isinstance(theirs, tuple):
+            if name in _SUPERSET_FIELDS:
+                left_out = [v for v in theirs if v not in mine]
+                if left_out:
+                    return f"its {name} leaves out {left_out[0]}"
+            elif set(mine) != set(theirs):
+                return f"its {name} is not the allow's"
+        elif mine != theirs:
+            return f"its {name} is not the allow's"
+    if companion.path_glob is not None:
+        for name in _GLOB_QUALIFIERS:
+            if getattr(companion, name) != getattr(allow, name):
+                return f"its {name} is not the allow's"
+    return None
+
+
+def _companion_gap(companion: Rule, allow: Rule, session_field: str) -> str | None:
+    """None when ``companion`` takes over from ``allow`` once ``session_field`` holds: an ask or
+    deny rule with that condition that matches every action the allow matches."""
+    if companion.action not in ("ask", "deny") or getattr(companion.match, session_field) is None:
+        return f"it is not an ask or deny rule with {session_field}: true"
+    tool = _tool_gap(companion.tool, allow.tool)
+    if tool is not None:
+        return f"its tool does not take {tool}"
+    if companion.platform is not None:
+        if allow.platform is None:
+            return "its platform is narrower than the allow's (which has none)"
+        left_out = [p for p in allow.platform if p not in companion.platform]
+        if left_out:
+            return f"its platform leaves out {left_out[0]}"
+    return _match_gap(companion.match, allow.match, session_field)
+
+
+def _companions(rules: Sequence[Rule], new_ids: frozenset[str], report: Report) -> None:
+    """Revision 46 (check 11, from the rules' text): for each of the two untrusted situations an
+    allow for a program that runs the repository's code needs an ask or deny rule, new or already
+    in the policy, that takes every action the allow takes once that situation holds. The tests
+    alone missed a companion narrower than the allow (Bash only while the allow also takes
+    PowerShell; ``npm test`` while the allow takes all of ``npm``) when no test showed the
+    difference (review R45-1)."""
+    by_id = {r.id: r for r in rules}
+    for rule_id, programs in report.repo_code_rules.items():
+        allow = by_id[rule_id]
+        found: dict[str, str] = {}
+        every: set[str] = set()
+        for label, _tainted, _marked, field_name, default_rule in _UNTRUSTED_SESSIONS:
+            near: list[tuple[bool, str, str]] = []  # (not new, id, why not) for the hint
+            taking_over: list[str] = []
+            for rule in rules:
+                if rule.id == rule_id or getattr(rule.match, field_name) is None:
+                    continue
+                gap = _companion_gap(rule, allow, field_name)
+                if gap is None:
+                    taking_over.append(rule.id)
+                elif rule.action in ("ask", "deny") and set(rule.match.program or ()) & set(
+                    allow.match.program or ()
+                ):
+                    near.append((rule.id not in new_ids, rule.id, gap))
+            if taking_over:
+                # every one of them is a companion (none is warned about as redundant); the
+                # proposal's own is named first, since the user sees it among the rules to add
+                every.update(taking_over)
+                found[field_name] = min(taking_over, key=lambda i: i not in new_ids)
+                continue
+            hint = ""
+            if near:
+                _, near_id, why = min(near, key=lambda n: n[0])
+                hint = f"; '{near_id}' has {field_name} but does not take over: {why}"
+            report.add(
+                "refuse",
+                "allow-after-untrusted",
+                f"rule '{rule_id}' allows {', '.join(programs)}, which runs the repository's "
+                f"code, and no ask or deny rule takes over from it in {label}: add an ask rule "
+                f"with the same tool, platform and match plus {field_name}: true, as the default "
+                f"policy does for its dev tools ({default_rule}){hint}",
+            )
+        report.companions[rule_id] = found
+        report.companion_ids[rule_id] = frozenset(every)
+        if len(found) == len(_UNTRUSTED_SESSIONS):
+            said = [
+                f"'{found[f]}'" + ("" if found[f] in new_ids else " (already in the policy)")
+                + f" in {label}"
+                for label, _t, _m, f, _d in _UNTRUSTED_SESSIONS
+            ]  # fmt: skip
+            report.add(
+                "note",
+                "companion",
+                f"rule '{rule_id}' does not allow after untrusted content: " + ", ".join(said),
+            )
+
+
 def _after_untrusted(candidate: Judge, report: Report) -> None:
     """Revision 45 (check 11): a new allow for a program that runs the repository's code must not
     allow after untrusted content. The default policy asks again for its own dev tools in a
     session that read untrusted content and in a project such a session wrote to (the
     write-a-test-then-run-it chain); those ask rules name only their programs, so an allow for
     another such program would get around them. Each proposed test the rule allows is judged again
-    with that session condition added, everything else as the test says."""
+    with that session condition added, everything else as the test says: the second line behind
+    ``_companions`` (revision 46), done only where a companion was found (one refusal per
+    situation)."""
     for rule_id, programs in report.repo_code_rules.items():
         allowed = [r for r in report.runs if r.new and r.got == "allow" and rule_id in r.fired]
         if not allowed:  # nothing to judge again: tests that are all overruled would hide it
@@ -659,6 +896,9 @@ def _after_untrusted(candidate: Judge, report: Report) -> None:
             )
             continue
         for label, tainted, marked, field_name, default_rule in _UNTRUSTED_SESSIONS:
+            companion = report.companions.get(rule_id, {}).get(field_name)
+            if companion is None:  # already refused by _companions
+                continue
             for run in allowed:
                 case = candidate.policies[run.machine].tests[run.index - 1]
                 verdict = candidate.verdict(
@@ -679,9 +919,10 @@ def _after_untrusted(candidate: Judge, report: Report) -> None:
                     "allow-after-untrusted",
                     f"rule '{rule_id}' allows {', '.join(programs)}, which runs the "
                     f"repository's code, also in {label} (proposed test "
-                    f"#{run.index - report.old_tests} on {run.machine}, {run.shown}): add an ask "
-                    f"rule with the same conditions and {field_name}: true, as the default "
-                    f"policy does for its dev tools ({default_rule})",
+                    f"#{run.index - report.old_tests} on {run.machine}, {run.shown}), although "
+                    f"rule '{companion}' should take over there: add an ask rule with the same "
+                    f"conditions and {field_name}: true, as the default policy does for its dev "
+                    f"tools ({default_rule})",
                 )
                 break
 

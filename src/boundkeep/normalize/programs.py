@@ -24,6 +24,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
+from types import MappingProxyType
 from urllib.parse import unquote
 
 from boundkeep.normalize.model import Access, Redirect, RiskTag, Shell, Word
@@ -3141,6 +3142,8 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
         a.gray.append("git-exec-option")
     pos = sc.pos
     sub2 = pos[0].text if pos else None
+    if sub == "bisect" and sub2 == "run":
+        a.exec_hint = True  # ``git bisect run CMD`` runs CMD at every step (revision 47, O-1)
     if sub == "remote":
         if sub2 in _GIT_REMOTE_NET:
             a.network = True
@@ -3396,11 +3399,13 @@ _PKG: dict[str, PkgSpec] = {
         write_subs=_fs("add del upgrade"),
         spec_subs=_fs("add del fetch"),
     ),
+    # revision 47 (review O-1): ``brew bundle`` installs what the Brewfile (Ruby) says and
+    # ``brew bundle exec CMD`` runs CMD; ``brew sh``, ``brew ruby`` and ``brew irb`` run code
     "brew": PkgSpec(
         opts=_NOOPTS,
-        net=_fs("install update upgrade reinstall fetch tap search cask"),
-        exec_subs=_fs("install upgrade reinstall"),
-        write_subs=_fs("install upgrade reinstall uninstall remove tap untap"),
+        net=_fs("install update upgrade reinstall fetch tap search cask bundle"),
+        exec_subs=_fs("install upgrade reinstall bundle sh ruby irb"),
+        write_subs=_fs("install upgrade reinstall uninstall remove tap untap bundle"),
         spec_subs=_fs("install reinstall fetch tap"),
     ),
     "gem": PkgSpec(
@@ -3614,6 +3619,21 @@ _DOCKER_NET = _fs(
     "pull push run create build login search up import manifest scout install watch bake imagetools"
 )
 _DOCKER_EXEC = _fs("run exec create build up start watch bake")
+
+# Public for the policy compiler (revision 47, review O-1): programs that run code through some of
+# their subcommands (a command they are given, a package's, the repository's files), and those
+# subcommands. ``git bisect`` is here because ``git bisect run CMD`` is, ``podman machine``
+# because ``podman machine ssh VM CMD`` is: the one-word subcommand a rule matches cannot tell
+# them from ``git bisect start`` or ``podman machine list``. §8.1 check 5 refuses an allow rule
+# for one of these programs that names none of its subcommands, or names one of these.
+EXEC_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "git": _GIT_EXEC_SUBS | {"bisect"},
+        "docker": _DOCKER_EXEC,
+        "podman": _DOCKER_EXEC | {"machine"},
+        **{name: spec.exec_subs for name, spec in _PKG.items() if spec.exec_subs},
+    }
+)
 _DOCKER_RUN_OPTS = _opts(
     short="v=vol e=x p=x w=x u=x h=x l=x a=x m=x c=x",
     long="volume=vol mount=mount env=x env-file=r publish=x workdir=x user=x name=x network=x "
@@ -3697,6 +3717,9 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
     if "--volumes-from" in sc.flags:
         a.gray.append("docker-volumes-from")  # mounts whatever host paths another container has
     pos = sc.pos
+    if a.prog == "podman" and sub == "machine" and pos and pos[0].text == "ssh":
+        # runs a command in the machine's VM, which mounts the user's home on Windows and macOS
+        a.exec_hint = True  # (revision 47, review O-1)
     if sub in ("pull", "push", "login", "search", "tag") or (group == "manifest"):
         for w in pos:
             if sub == "login":

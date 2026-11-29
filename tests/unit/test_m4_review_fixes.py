@@ -67,9 +67,12 @@ def test_a_program_that_runs_code_or_is_unknown_cannot_be_allowed(program: str) 
     assert "allow-runs-code" in _syntax(_allow(program, ["Bash"]))
 
 
-@pytest.mark.parametrize("program", ["git", "rg", "jq", "ls"])
+@pytest.mark.parametrize("program", ["rg", "jq", "ls"])
 def test_known_programs_that_run_no_code_pass_the_program_check(program: str) -> None:
     assert _syntax(_allow(program, ["Bash"])) == set()
+    # revision 47 (review O-1): the whole of git is refused (git difftool, git bisect run code);
+    # naming subcommands that run none passes
+    assert _syntax(_allow("git", ["Bash"], subcommand=["status", "log"])) == set()
 
 
 @pytest.mark.parametrize("program", ["make", "npm", "pytest", "cargo"])

@@ -111,6 +111,11 @@ def merge_text(
     try:
         _, root = read_strict_mapping(text, limit=MAX_POLICY_BYTES)
     except PolicyError as exc:
+        if expect_updates:  # revision 46 (review O-2): boundkeep's text, not the user's file
+            raise MergeError(
+                f"the policy with the rewritten expect values cannot be read ({exc}); your file "
+                "is unchanged"
+            ) from None
         raise MergeError(f"the policy file cannot be read ({exc})") from None
     comment = f"# {_clean_note(note)}"
     lines = text.splitlines(keepends=True)
@@ -184,6 +189,14 @@ def _replace_expects(text: str, updates: Mapping[int, str], *, note: str = "") -
         value = _top_value(item, "expect") if isinstance(item, yaml.MappingNode) else None
         if not isinstance(value, yaml.ScalarNode):
             raise MergeError(f"test #{index + 1} has no expect value to update")
+        if value.style in ("|", ">"):
+            # revision 46 (review O-2): a block scalar's text runs on to the next lines and its
+            # end takes the line break with it; replacing it in place joined the next key to it
+            raise MergeError(
+                f"existing test #{index + 1} writes its expect as a block scalar ('{value.style}' "
+                f"and the value on the next line): write it on one line, as 'expect: "
+                f"{value.value.strip()}', and check the proposal again; nothing was written"
+            )
         start, end = int(value.start_mark.index), int(value.end_mark.index)
         spans.append((start, end, verdict))
         # at most one comment per line: only the last item on a line has nothing after it
@@ -311,9 +324,10 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _now() -> tuple[str, str]:
-    """(an ISO timestamp, a backup file name), unique to the millisecond."""
-    t = time.time()
+def _now(when: float | None = None) -> tuple[str, str]:
+    """(an ISO timestamp, a backup file name), unique to the millisecond; of ``when`` (seconds
+    since the epoch) when given, else of now."""
+    t = time.time() if when is None else when
     stamp = time.strftime("%Y%m%dT%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
     iso = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
     return iso, f"policy-{stamp}.yaml"
@@ -418,17 +432,19 @@ def apply(
     rule_ids: Sequence[str],
     tests: int,
     home: str | None = None,
+    when: float | None = None,
 ) -> Entry:
     """Back up the current file, replace it with ``new_text`` and record the write.
 
     ``expected_before`` is what the checks ran on: a file that changed since is not replaced
-    (``MergeError``), so nothing the user did in between is lost."""
+    (``MergeError``), so nothing the user did in between is lost. ``when`` is the time the new
+    text's comments give (revision 46: the history says the same); default now."""
     data, _, _ = current_bytes(policy_path)
     if data != expected_before:
         raise MergeError("the policy file changed while the proposal was being checked; run again")
     directory = history_dir(home)
     _ensure_private_dir(directory)
-    ts, name = _now()
+    ts, name = _now(when)
     backup = os.path.join(directory, name)
     _atomic_write(backup, data)
     with contextlib.suppress(OSError):

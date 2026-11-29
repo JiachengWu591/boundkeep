@@ -19,7 +19,9 @@ from boundkeep.audit.prompt import SystemPrompt
 from boundkeep.policy.schema import PolicyTest, Rule
 
 PROMPT_PATH: Final = Path(__file__).with_name("prompts") / "propose.md"
-PROMPT_VERSION: Final = "2"  # revision 45: the two ask rules an allow for a build tool needs
+# revision 45 (2): the two ask rules an allow for a build tool needs; revision 47 (3): the allow
+# rules check 5 refuses for a subcommand that runs code
+PROMPT_VERSION: Final = "3"
 
 OFFLINE_HEADER: Final = (
     "Paste everything below this line into the LLM tool of your choice. Save its answer (the YAML "

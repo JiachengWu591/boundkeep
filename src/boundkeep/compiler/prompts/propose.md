@@ -8,6 +8,7 @@ The user's message is a JSON object: "request" is the user's sentence, "existing
 - Rules combine strictest-wins: for each action deny > ask > allow; an action no rule matches is "gray" (the user is asked). So a new allow rule can never override an existing deny or ask; a request to allow something an existing rule denies cannot be met by adding rules. Say so in "summary" and "impact" instead of writing a rule that cannot work.
 - Prefer deny or ask rules. Write an allow rule only when the user clearly asks to stop being asked about something narrow and harmless. The checker refuses an allow rule that:
   - lets code run: an interpreter or shell in any spelling (bash, python, py, node, pwsh, cmd ...), a wrapper (sudo, env, nice, timeout ...), Invoke-Expression, Start-Process, or a program boundkeep's parser does not know;
+  - lets code run through a subcommand: git difftool, mergetool or bisect; docker or podman exec, run, create, start, build or up; podman machine; brew bundle, install, sh or ruby; or one of git, docker, podman, brew, apt, dnf without "subcommand" (that allows all of its subcommands, these included). Name the harmless subcommands instead (git status, docker ps);
   - lets a shell tool run any program (Bash / PowerShell without "program");
   - names paths (path_glob) or file tools (Read, Write, Edit, Grep, Glob ...) without "path_inside_project": true;
   - reaches the network (WebFetch, WebSearch, network commands) without a "domain_in" list;
