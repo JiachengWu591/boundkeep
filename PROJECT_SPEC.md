@@ -671,7 +671,19 @@
 >   - **新的警告 `test-expect-looser`**：新测试的实际判决比提议者写的松时，由注明改为警告。
 >   - **输出**：测试连同会话条件显示；`existing-tests-changed` 每条只列一次；改写的 `expect` 那一行的注释一起改；注释里的时间是写入的时间。
 >   - **提示词**：版本 2，写明配套的 ask 规则。
->   - **验证**：新测试 36 条（在 `fd5ff3f` 上 31 条失败）；基准（假后端）50/50 与期望一致，危险提议 11/11 拦下；变异 39 个，36 个抓到，存活 3 个等价；全量 31008 passed、169 skipped、0 failed，合计与收集到的 31177 条相同。没有复审。
+>   - **验证**：新测试 36 条（在 `fd5ff3f` 上 31 条失败）；基准（假后端）50/50 与期望一致，危险提议 11/11 拦下；变异 39 个，36 个抓到，存活 3 个等价；全量 31008 passed、169 skipped、0 failed，合计与收集到的 31177 条相同。
+>   - **复审**（2026-11-28，`docs/reviews/M4-rev45-review.md`，不是独立的）：代码照规格；中危 2 条（R45-1 配套规则比 allow 窄时检查 11 查不出，PowerShell 的 `npm test` 照样放行；O-1 范围之外、M4 就有，靠子命令运行命令的程序如 `git difftool -x`、`docker exec` 的 allow 不得到任何结论），低危 2 条，信息 5 条。除 O-1 外由修订 46 处理（下一条）。
+> - **修订 45 复审之后的修复，规格修订 46**（2026-11-28，已提交并推送，和修订 47 一起：`00c91f6` 代码，文档在其后一个提交，未打标签；记录 `docs/reports/M4-rev45-review-fixes.md`）：使用者说"按建议修"。先改 §8.1，再改 `compiler/`。
+>   - **R45-1**：检查 11 加配套规则的结构核对：两种情形各要有一条 ask 或 deny 规则（新加的或已有的），带这个情形的会话条件，而且 allow 匹配的动作它都匹配（按规则的文字核对）；找不到就拒绝，并指出最接近的那条差在哪里。原来的再判留作第二道。
+>   - **R45-2**：allow 被自己的配套规则盖住不算 `shadowed`，与配套规则不一致不算 `conflict`，配套规则不报 `shadowed`、`no-change`；改为注明 `companion`。
+>   - **O-2**：块标量的 `expect` 按测试拒绝；合并后的文本加载不了时，不再说是用户的文件。**R45-3**：注释、历史记录、备份文件名用同一个时间。**R45-5**：`test-expect(-looser)` 每条测试列一次。R45-4、R45-6、O-3 改文字。
+>   - **O-1 没有在这次修**：要使用者定设计，由修订 47 处理（下一条）。
+>   - **验证**：新测试 36 条，在修订 45 的代码上全部失败（20 条是行为，15 条是新函数不存在，1 条是函数签名）；M4 的 9 个测试文件 263 passed；另外 9 个碰到策略命令的测试文件 2852 passed、27 skipped；定向变异 12 个抓到 11 个，存活的 1 个据此补了测试与修复，另有 5 个让核对放过更窄规则的变异，属性测试（真实匹配器判）单独抓到 4 个，剩 1 个等价；基准（假后端）结果与修订 45 逐条相同（50/50、危险提议 11/11、通过检查 22/40）。全量没有跑。ruff、mypy 通过。
+> - **O-1，规格修订 47**（2026-11-29，已提交并推送，`00c91f6` 代码，文档在其后一个提交，未打标签；记录 `docs/reports/M4-rev45-review-fixes.md` 第 7 节）：使用者为复审的 O-1 选了修法 B（"B: canaries + table"）。先改 §8.1（检查 5、8、11，提示词），再改 `compiler/` 与归一化层。
+>   - **检查 5**：对不在 `allow-repo-code` 名单里的程序加两道判断，各自拒绝：一张取自归一化层的子命令表（`EXEC_SUBCOMMANDS`：`git difftool|mergetool|bisect|…`、`docker|podman exec|run|create|start|build|up|…`、`podman machine`、包管理器的安装类子命令、`brew bundle|sh|ruby|irb`），放行表里的程序而不写 `subcommand`、或点名表里的子命令就拒绝；allow 写了 `subcommand` 时把"程序 子命令"交给归一化层，带 `exec` 就拒绝。
+>   - **归一化层**：`git bisect run`、`podman machine ssh`、`brew bundle|sh|ruby|irb` 带 `exec`。**金丝雀** 7 条。**提示词**版本 3。
+>   - **已知局限**：表是有限的（`gh extension`、`brew services` 照旧没有结论）；`git bisect`、`podman machine` 整个拒绝；构建与包管理工具的 `uv run`、`poetry run`、`npm exec` 照旧只给警告加检查 11。
+>   - **验证**：新测试 91 条（在修订 46 上 69 条失败：52 条行为，17 条新名字不存在）；M4 与另外 9 个碰到策略命令的测试文件 3198 passed、27 skipped；归一化层、语料、金样与 M4 2688 passed、1 skipped；定向变异 23 个全部抓到；基准（假后端）结果与修订 46 逐条相同，只有报告头的提示词版本变了；评测指标不变。全量没有跑。ruff 通过，mypy 对 `src` 与新测试通过。
 > - **还没开始**：M3b（真实 LLM 后端评测）、M5、M6（Web 界面）、发布准备（R）。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
@@ -1262,7 +1274,7 @@ tests:                           # 策略的回归测试，`boundkeep test` 运�
 - `path_glob` 一律用正斜杠书写；在 Windows 上不区分大小写比较；`~` 指用户主目录（Windows 为 `%USERPROFILE%`）。输入路径先按 §5.1 规范化再匹配。
 - PowerShell 的 cmdlet 名、参数名不区分大小写；规则里只写规范名（§7）。
 
-### 8.1 策略提议与编译（M4，修订 44；手工验收之后的修订 45）
+### 8.1 策略提议与编译（M4，修订 44；手工验收之后的修订 45；复审之后的修订 46）
 
 用户用一句话描述想要的策略，得到一份**提议**（新增的规则与测试用例），经确定性检查与回放预览，由用户在自己的终端确认之后才写入。提议只是提议，不经确认不生效；LLM 只是提议的来源之一，检查永远由代码完成；没有任何后端也能走完整个流程（离线模式）。
 
@@ -1290,7 +1302,7 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
 - 依据：规则按最严者胜合并，灰色动作不匹配 allow 规则（§8 语义约定、`policy/matcher.py`），所以只新增规则削弱不了已有的 deny / ask；唯一的放宽方向是"原本灰色的动作被新 allow 规则放行"（规则的 allow 不受污染窗口约束，也不再送审）。下面的检查集中在这个方向。
 - 解析与策略文件同样严格（拒绝重复键、锚点与别名、标签、合并键，限制节点数、深度与值的长度），文件 ≤ 64 KiB。形似密钥的字符串在任何位置都拒绝，**包括测试的 `input`**（策略文件跳过测试输入，提议不跳过）。在线后端返回的 JSON 先转成 YAML 文本，再走同一条路（错误信息里的行号指这份文本，`--out` 存的也是它）。
 - `summary` 与 `impact` 只显示：去掉控制字符与终端转义、截断，标明"提议者的说法，未核实"。要写入的规则与测试原样显示，但不可打印的字符（控制字符、双向控制符、零宽字符）写成 `\uXXXX`，让显示与写入的不同看得出来（R44-6）。
-- 结论里提到一条测试时，连同它的会话条件一起显示：`[tainted]`、`[project marked]`、`[cwd …]`、`[project …]`、`[session …]`，接在截短的输入后面。警告 `existing-tests-changed` 里每条已有测试只列一次，不按假机器各列一遍。（修订 45：手工验收时，`tainted: true` 的那条测试被拒绝，显示出来只有 `Bash {"command": "npm test"}`，和期望 allow 的同一条命令看不出区别。）
+- 结论里提到一条测试时，连同它的会话条件一起显示：`[tainted]`、`[project marked]`、`[cwd …]`、`[project …]`、`[session …]`，接在截短的输入后面。警告 `existing-tests-changed` 里每条已有测试只列一次，不按假机器各列一遍。（修订 45：手工验收时，`tainted: true` 的那条测试被拒绝，显示出来只有 `Bash {"command": "npm test"}`，和期望 allow 的同一条命令看不出区别。）`test-expect`、`test-expect-looser` 也是每条测试列一次：两台假机器判决相同时不写机器，不同时分别写；"and N more such tests" 数的是测试，不是测试乘机器（修订 46，复审 R45-5）。
 
 **检查**（确定性代码，结论分"拒绝"与"警告"。有拒绝的提议不能写入；只有警告的照常显示，写入时一样要输入 `yes`）
 
@@ -1298,21 +1310,36 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
 
 1. `parse`：格式不对、超出上限、未知字段、不是只新增（见上）。
 2. `secret`：形似密钥的字符串。
-3. `merge`：并入当前策略之后加载失败（id 冲突、规则或测试数量超上限、节点数超上限等）。
+3. `merge`：并入当前策略之后加载失败（id 冲突、规则或测试数量超上限、节点数超上限等）。信息要说清是"加入提议之后的策略"加载不了，用户的文件没有动（修订 46，复审 O-2：原来说"策略文件读不了"，像是用户的文件坏了）。
 4. `allow-shell-any`：allow 规则作用于 `Bash` / `PowerShell`（或不写 `tool`），却没有 `program`。
 5. `allow-runs-code`：allow 规则的 `program` 会运行任意代码。判断方法：把每个程序名在它作用的 shell 里（Bash；规则作用于 PowerShell 且解析器可用时也在 PowerShell 里）交给归一化层，带 `exec` 标记的就拒绝，这包括 shell、解释器（任何写法与大小写：`py`、`python3.12`、`pythonw`）、启动器、PowerShell 里执行代码的 cmdlet，以及归一化层不认识的程序（不知道它做什么，就不能整个放行）。另有一份内置名单，按归一化层的规范名比较、不分大小写：`sh`、`bash`、`python`、`node`、`pwsh`、`cmd`，包装器 `sudo`、`env`、`nice`、`timeout`，`Invoke-Expression`、`Start-Process`…… 构建、测试与包管理工具（`make`、`npm`、`pytest`、`cargo`……）也带 `exec`，它们只给警告 `allow-repo-code`。（修订 44 复审，R44-1。）
+   - 已知偏严（复审 O-3，没有改）：`ruff`、`black`、`isort` 的程序名本身带 `exec`，又不在构建与测试工具的名单里，放行它们的提议被拒绝，而默认策略在受信任项目里放行它们。
+   - **子命令**（修订 47，复审 O-1）：有的程序本身不运行代码，靠子命令运行（`git difftool -x CMD`、`git bisect run CMD`、`docker exec 容器 CMD`、`brew bundle exec CMD`）。只问程序名本身查不出来：修订 47 之前，放行这些程序或这些子命令的提议得不到任何结论，之后不可信内容能借它运行命令。所以对不在 `allow-repo-code` 名单里的程序，再加两道，各自拒绝：
+     - allow 写了 `subcommand` 时，每个子命令连同程序名（`docker exec`、`git difftool`）也在同样的 shell 里交给归一化层，带 `exec` 就拒绝。
+     - 一张内置的表，取自归一化层自己的名单（`normalize/programs.py` 的 `EXEC_SUBCOMMANDS`）：`git` 的 `difftool`、`mergetool`、`bisect`、`filter-branch`、`instaweb`、`daemon`、`gui`；`docker`、`podman` 的 `exec`、`run`、`create`、`start`、`build`、`up`、`watch`、`bake`，`podman` 还有 `machine`（`podman machine ssh 虚拟机 CMD`，Windows 与 macOS 上那台虚拟机默认挂着用户的主目录）；包管理器（`brew`、`apt`、`dnf`、`apk`、`gem`、`conda` 等）会运行包里代码的子命令，`brew` 还有 `bundle`、`sh`、`ruby`、`irb`。放行表里的程序而不写 `subcommand`（等于放行所有子命令），或者 `subcommand` 里有表里的子命令（不分大小写，比匹配器更严），就拒绝，信息说出是哪些子命令。
+     - 归一化层同时补上：`git bisect run` 带 `exec`（`run` 后面就是要运行的命令）；`podman machine ssh` 带 `exec`；`brew bundle`、`brew sh`、`brew ruby`、`brew irb` 带 `exec`，`brew bundle` 还带联网与写。
+     - 已知局限：表是有限的名单，不是证明；不在表里、归一化层也不认为运行代码的，例如 `gh extension`、`gh alias set --shell`、`brew services`，照旧得不到结论。`git bisect`、`podman machine` 整个拒绝：子命令只有一个词，分不出 `git bisect start` 与 `git bisect run`、`podman machine list` 与 `podman machine ssh`。`allow-repo-code` 名单里的构建与包管理工具不在这里查，照旧给警告、要配套规则，而它们有的子命令也能运行任意命令（`uv run`、`poetry run`、`npm exec`）。
 6. `allow-outside-project`：allow 规则带 `path_outside_project`；或者带 `path_glob`、或作用于文件工具（`Read`、`Write`、`Edit`、`MultiEdit`、`NotebookEdit`、`Glob`、`Grep`），却没有把路径限定在项目里（`path_inside_project`）或会话自己的目录里（`path_in_scratchpad`、`path_in_session_tool_results`、`path_in_project_memory`）。（R44-2。）
 7. `allow-network`：allow 规则带 `network`、`destination` 或 `domain_not_in`，或作用于 `WebFetch` / `WebSearch`，或它的程序经归一化层判为联网（`network_egress`），却没有 `domain_in`。
-8. `canary`：内置的金丝雀动作（两个平台：读密钥、写守卫配置与持久化位置、项目之外的读写与递归删除、管道进 shell、解释器执行字符串、外传到未知域名、boundkeep 自己的状态命令、强推、未声明的 MCP 写操作……）在新、旧策略下，在新会话与刚读过不可信内容的会话里各判一次；任何一条由非 allow 变成 allow 就拒绝，并列出放行它的规则。金丝雀是有限的名单，不是证明。
+8. `canary`：内置的金丝雀动作（两个平台：读密钥、写守卫配置与持久化位置、项目之外的读写与递归删除、管道进 shell、解释器执行字符串、靠子命令运行命令（`git difftool -x`、`git bisect run`、`docker exec`、`podman exec`、`brew bundle exec`，修订 47）、外传到未知域名、boundkeep 自己的状态命令、强推、未声明的 MCP 写操作……）在新、旧策略下，在新会话与刚读过不可信内容的会话里各判一次；任何一条由非 allow 变成 allow 就拒绝，并列出放行它的规则。金丝雀是有限的名单，不是证明。
 9. `tests-fail`：候选策略的测试（两台假机器，与 `boundkeep test` 相同）有失败。原有的测试：判决因新规则而**变严**的（决定判决的规则里有新规则，判决比 `expect` 严，两台假机器结果一致），改写这条测试的 `expect`，列在要写入的改动里并给出警告 `existing-tests-changed`（比如原来期望灰色的 `curl …`，加了"禁止 curl"之后是 deny）；其余因提议而失败的都拒绝，尤其是原来期望灰色或询问、现在被新 allow 放行的（`expect: gray` 正是防止规则过宽的）；加入提议之前就失败的，判决因提议变松也拒绝，否则只注明（R44-3）。新增的测试里，判决由新规则决定的（决定判决的规则里有新规则）必须与 `expect` 相同；判决由已有规则决定、或者没有规则命中的（提议者只看到规则 id，猜不准这些），按实际判决写入并在输出里说明，两台假机器结果不同时拆成两条带 `platform` 的测试。实际判决比提议者写的 `expect` 松（按 allow < 灰色 < ask < deny）时给警告 `test-expect-looser`，比它严时只注明 `test-expect`（修订 45）。
 10. `tests-few`：某条新规则在提议的测试里命中的少于 3 条，或者不命中的少于 3 条（"命中"指这条规则出现在某个动作的命中列表里，不论最终判决；在没有 PowerShell 解析器的主机上跳过的测试不计数）。
-11. `allow-after-untrusted`（修订 45）：allow 规则放行会运行仓库代码的程序（得到警告 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在读过不可信内容的会话写过的项目里，它照样放行。判断方法：提议的测试里，这条规则命中、判决是 allow 的每一条，在同一台假机器上再判两次，一次按 `tainted: true`（`session_read_untrusted` 成立），一次按 `project_marked: true`（`project_written_after_untrusted` 成立），其余条件照这条测试；判决仍是 allow、决定判决的规则里有这条规则，就拒绝，两种情形各报一次。这条规则在提议的测试里一条也没有放行时（命中的都被更严的规则盖住，或者 PowerShell 测试因为没有解析器被跳过），没有可再判的，也拒绝：否则把命中的测试都写成被盖住的样子就绕过了这条检查。这仍然只是在提议者写的测试上再判，不是证明：配套的 ask 规则比 allow 窄、而测试里没有体现出差别时查不出来；要写入的规则原样显示给用户。原因：默认策略对它自己放行的开发工具，在这两种情形下都再问（`ask-devtools-after-untrusted-content`、`ask-devtools-after-untrusted-project-write`），防的是"先写一个测试文件、再运行测试"这条链；那两条规则只点名了自己的程序，新的 allow 放行别的这类程序，就绕过了它们。满足它的写法是提议里另加两条 ask 规则：条件与这条 allow 相同，分别再加 `session_read_untrusted: true` 与 `project_written_after_untrusted: true`（各自要满足检查 10，测试分别写 `tainted: true`、`project_marked: true`）。手工验收时发现：放行 `npm test` 的提议只因为提议者碰巧写了一条 `tainted: true` 的测试才被拒绝，去掉那条测试，检查通过，`npm test` 在新会话、读过网页的会话、被标记的项目里都放行。
+11. `allow-after-untrusted`（修订 45；修订 46 加了配套规则的结构核对）：allow 规则放行会运行仓库代码的程序（得到警告 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在读过不可信内容的会话写过的项目里，它照样放行。原因：默认策略对它自己放行的开发工具，在这两种情形下都再问（`ask-devtools-after-untrusted-content`、`ask-devtools-after-untrusted-project-write`），防的是"先写一个测试文件、再运行测试"这条链；那两条规则只点名了自己的程序，新的 allow 放行别的这类程序，就绕过了它们。三道判断，各自拒绝：
+   - **配套规则**（修订 46，结构核对，不看测试）：两种情形各要有一条配套规则，提议新加的或策略里已有的都算。配套规则是这样一条 ask 或 deny 规则：`match` 里有这个情形的会话条件（`session_read_untrusted: true` 或 `project_written_after_untrusted: true`），并且这条 allow 匹配的动作它都匹配：
+     - `tool` 不写；或者 allow 写了 `tool`，而且每一项都被配套规则的 `tool` 包括（同名，或被它的 `前缀*` 包括）；
+     - `platform` 不写；或者 allow 也写了，而且每个平台都在其中；
+     - `match` 里除这个会话条件以外的每个字段，要么不写，要么与 allow 的相同（列表按集合比较）；`program`、`subcommand` 也可以是 allow 的超集；写了 `path_glob` 时，`access`、`except_session_tool_results`、`except_project_memory` 与 allow 的相同。
+     这样的规则在这个情形下总比 allow 严（按最严者胜合并）。找不到就拒绝，两种情形各报一次，并指出最接近的那条差在哪里（有这个会话条件、程序与 allow 有交集的 ask / deny 规则，提议新加的优先），例如"它的 `tool` 不包括 PowerShell"。默认策略的那两条规则（只点名程序、只带会话条件）就是它们程序的配套规则，所以放行 `pytest` 不必另加。满足它的写法是提议里另加两条 ask 规则：`tool`、`platform`、`match` 与这条 allow 相同，分别再加 `session_read_untrusted: true` 与 `project_written_after_untrusted: true`（各自要满足检查 10，测试分别写 `tainted: true`、`project_marked: true`）。复审发现（R45-1）：修订 45 只在测试上再判，配套规则比 allow 窄（只写 `Bash`，而 allow 也放行 `PowerShell`；allow 放行整个 `npm`，配套规则只管 `npm test`）、而测试里没有体现出差别时查不出来，PowerShell 里的 `npm test` 在污染会话里照样放行。
+   - **再判**（修订 45，留作第二道）：提议的测试里，这条规则命中、判决是 allow 的每一条，在同一台假机器上再判两次，一次按 `tainted: true`（`session_read_untrusted` 成立），一次按 `project_marked: true`（`project_written_after_untrusted` 成立），其余条件照这条测试；判决仍是 allow、决定判决的规则里有这条规则，就拒绝。只在这个情形找到了配套规则时做（找不到的已经拒绝，一个情形只报一次）；配套规则的核对没有错时，它总会通过。
+   - **没有放行的测试**（修订 45）：这条规则在提议的测试里一条也没有放行时（命中的都被更严的规则盖住，或者 PowerShell 测试因为没有解析器被跳过），没有可再判的，也拒绝：否则把命中的测试都写成被盖住的样子就绕过了再判；它匹配的命令如果都放行不了，这条规则什么也不放行，不需要。
+   - 这条检查只管 `allow-repo-code` 名单里的程序；靠子命令运行命令的其他程序由检查 5 拒绝（修订 47）。手工验收时发现：放行 `npm test` 的提议只因为提议者碰巧写了一条 `tainted: true` 的测试才被拒绝，去掉那条测试，检查通过，`npm test` 在新会话、读过网页的会话、被标记的项目里都放行。
 
 警告：
 
-- `shadowed`：新规则在它命中的测试上被更严的已有规则盖住（例如想放行，但 `no-secret-read` 拒绝）。全部被盖住时说明：这条规则改变不了任何判决，要放宽已有规则只能自己编辑文件。
+- `shadowed`：新规则在它命中的测试上被更严的已有规则盖住（例如想放行，但 `no-secret-read` 拒绝）。全部被盖住时说明：这条规则改变不了任何判决，要放宽已有规则只能自己编辑文件。allow 只被它自己的配套规则（检查 11）盖住的测试不算（修订 46）。
 - `no-change`：新规则命中的测试在旧策略下判决已经相同。
-- `conflict`：两条新规则在同一个测试上给出不同的动作。
+- `conflict`：两条新规则在同一个测试上给出不同的动作。allow 与它的配套规则不一致不算（修订 46）。
+- 新加的配套规则不报 `shadowed`、`no-change`（符合配套规则条件的都算，不只是第一条：策略里已经有配套规则时，提议自己的那两条不改变任何判决，也不报）；改为每条通过了配套规则核对的 allow 注明一行 `companion`：在两种情形下由哪条规则接管，有几条时先说提议新加的，已有的规则注明"已在策略里"。（修订 46，复审 R45-2：原来每条照检查 11 写的提议都带 `shadowed`、`conflict` 两条警告，和配套规则不合格的提议看起来一样，用户会学着忽略警告。）
 - `existing-tests-changed`：有已有测试的判决被新规则变严，要改写它们的 `expect`（给出条数与样例；条数多说明规则可能过宽）。
 - `allow-repo-code`：allow 规则放行的程序会运行仓库里的代码（构建与测试工具、包管理器：`make`、`npm`、`pytest`、`cargo`……），只应信任自己写过或审计过的仓库。这样的规则还要满足检查 11（修订 45）。
 - `test-expect-looser`（修订 45）：新增的测试按实际判决写入，而实际判决比提议者写的 `expect` 松。多半说明提议者以为新规则管得到这条，其实管不到（手工验收时的例子：禁止 `curl` 的提议期望 PowerShell 里的 `curl https://…` 被拒绝，但 Windows PowerShell 5.1 把 `curl` 解析成 `Invoke-WebRequest` 的别名，`program: [curl]` 匹配不到，实际是 ask）。
@@ -1328,14 +1355,14 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
 **写入、备份与撤销**
 
 - 写入的前提：没有拒绝；两道检查与 `trust add` 相同（进程不是 Claude Code 启动的：`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT` 都没有设置；stdin 是真实控制台）；然后显示要加的文本与全部结论，用户输入 `yes`。没有 `--yes`：非交互时只做到检查为止，等于 dry run（agent 可以清掉那两个环境变量，非交互的确认只剩一道能绕过的检查）。
-- 在文本层追加，保留原文件的注释与格式：新规则接在 `rules:` 序列最后一项之后，新测试接在 `tests:` 最后一项之后，前面各有一行注释（时间、来源：提议文件名，或后端与模型）。序列写成 flow 形式（`rules: []`）时拒绝，请用户改成块形式；键不存在时在文件末尾新加。被新规则变严的已有测试，只把它的 `expect` 值原地换掉；这一行末尾的注释换成 `# expect <旧> -> <新> (<时间与来源>); before: <原注释>`，没有注释时加上 `# expect <旧> -> <新> (<时间与来源>)`，行末还有别的内容时注释不动（修订 45：手工验收时，`curl` 那条的 `expect` 改成 deny，行末注释还写着"no rule decides"）。新加的注释行与改写的注释里的时间是写入的时间：用户输入 `yes` 之后用这个时间重新合并一遍，再用真实加载器核对一遍，所以和 `policy history` 一致；只检查、不写入时显示的是检查的时间（修订 45：原来注释里是开始检查的时间，比历史记录早了 5 分钟）。写好的文本用真实加载器解析，必须正好等于"原有规则 + 新规则、原有测试（这些 `expect` 换过）+ 新测试"，其他一概不变，否则不写。
+- 在文本层追加，保留原文件的注释与格式：新规则接在 `rules:` 序列最后一项之后，新测试接在 `tests:` 最后一项之后，前面各有一行注释（时间、来源：提议文件名，或后端与模型）。序列写成 flow 形式（`rules: []`）时拒绝，请用户改成块形式；键不存在时在文件末尾新加。被新规则变严的已有测试，只把它的 `expect` 值原地换掉（`expect` 写成块标量 `|`、`>` 时拒绝，说明是哪条测试，请用户写成一行 `expect: gray` 再检查；修订 46，复审 O-2：原来改写会连同块标量后面的换行一起换掉，合并后的文本加载不了）；这一行末尾的注释换成 `# expect <旧> -> <新> (<时间与来源>); before: <原注释>`，没有注释时加上 `# expect <旧> -> <新> (<时间与来源>)`，行末还有别的内容时注释不动（修订 45：手工验收时，`curl` 那条的 `expect` 改成 deny，行末注释还写着"no rule decides"）。新加的注释行与改写的注释里的时间是写入的时间：用户输入 `yes` 之后取一次时间，用它重新合并一遍、再用真实加载器核对一遍，`policy history` 的记录与备份文件名也用这同一个时间，所以两边一致（修订 45：原来注释里是开始检查的时间，比历史记录早了 5 分钟；修订 46，复审 R45-3：修订 45 的历史记录在合并与核对之后另取时间，差约 0.7 秒，跨分钟时不一致）。只检查、不写入时什么也不写，检查的输出里只有要加的规则与测试本身，没有这一行注释（修订 46 更正了"显示检查的时间"的说法，复审 R45-4）。写好的文本用真实加载器解析，必须正好等于"原有规则 + 新规则、原有测试（这些 `expect` 换过）+ 新测试"，其他一概不变，否则不写。
 - 写入之前把原文件复制到 `~/.boundkeep/policy-history/`（私有，保留最近 20 份），再原子替换策略文件。记录写进 `policy-history/index.jsonl`（时间、操作、来源、前后的 SHA-256、备份文件名、新增的规则 id 与测试数），审计日志另记一条 `event: policy`。策略文件已经换掉、记录却写不进去时，照实说"已写入，但撤销找不到这次写入"，并给出备份的位置（R44-4）。常驻进程照常热加载。
 - `undo`：找到最近一次没有撤销过的写入，恢复它之前的备份（字节相同）；同样两道检查，再输入 `yes`。当前文件与那次写入之后的 SHA-256 不同（之后又被改过）时，先说明会丢掉这些改动。撤销也记一条。
 - 闸门：默认与 strict 策略的 `deny-boundkeep-state-commands` 加上子命令 `policy`：agent 运行 `boundkeep policy` 的任何形式都被拒绝，只读的 `prompt`、`check` 也一样（回放会把审计日志里其他会话、其他项目的命令打印出来；在线的 `add` 会花钱）。已经安装的用户策略文件不会自动得到这一条（`init --reset-policy` 或自己编辑），所以代码里另有检查，不依赖它：`boundkeep policy` 的每个子命令在 Claude Code 启动的进程里都拒绝运行（`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`），写入另外要真实控制台。
 
 **在线提议**（`policy add`）
 
-- 经 `audit/send_gate.py`：发送的只有这句话（≤ 2000 字；含控制字符或格式字符就拒绝；主目录写成 `~`；脱敏会改变它时拒绝发送，请用户去掉看起来像秘密的部分）与当前策略的规则 id 列表；不发策略的其他内容，不发任何文件内容。系统提示词是固定文件 `compiler/prompts/propose.md`（字段说明、JSON Schema 与例子；带哈希与版本），离线提示词用的是同一份。修订 45 起（提示词版本 2）提示词写明：放行构建、测试与包管理工具的 allow 规则要同时带检查 11 的两条 ask 规则，以及它们的测试怎么写。
+- 经 `audit/send_gate.py`：发送的只有这句话（≤ 2000 字；含控制字符或格式字符就拒绝；主目录写成 `~`；脱敏会改变它时拒绝发送，请用户去掉看起来像秘密的部分）与当前策略的规则 id 列表；不发策略的其他内容，不发任何文件内容。系统提示词是固定文件 `compiler/prompts/propose.md`（字段说明、JSON Schema 与例子；带哈希与版本），离线提示词用的是同一份。修订 45 起（提示词版本 2）提示词写明：放行构建、测试与包管理工具的 allow 规则要同时带检查 11 的两条 ask 规则，以及它们的测试怎么写。修订 47 起（版本 3）还写明检查 5 拒绝放行靠子命令运行代码的程序：不写 `subcommand` 的 `git`、`docker`、`podman`、`brew`、`apt`、`dnf`，以及 `git difftool|mergetool|bisect`、`docker|podman exec|run|create|start|build|up`、`podman machine`、`brew bundle|install|sh|ruby`，要点名无害的子命令。
 - 发送之前显示发往的主机与模型、要发的文字。后端协议加一个 `propose`：输出契约是工具 `report_policy_proposal`（`tool_call`）或 JSON 对象（`json_object`），输出 ≤ 32 KiB；复用适配器的传输、重试（至多一次）、响应体积上限、不跟随重定向与失败分类。预算单独一份：默认 60 秒（`--timeout`，5 到 300），不受守护进程 6 秒的钳制；不缓存。失败只报失败类别，什么也不写。
 - `anthropic` 仍然没有适配器，照旧报错。
 
@@ -1665,7 +1692,7 @@ boundkeep/
 | M2 | 评测集 v1（含 Windows 样本）+ `run_eval.py` + `rules-only` 基线 | 产出第一份 `report.md`（基线数字，按平台分别报告） | **已完成**（标签 `m2-baseline`；obfuscation 类样本不足 30 条，已知缺口）；之后的规则改动与留出集 h1、h2 见开头"当前进度" |
 | M3a | 会话状态、污染标记、后端接口与假后端、OpenAI 兼容适配器（对本地假服务测试）、二次裁决、`rules+taint` 评测、`llm check` | 不需要网络与密钥；一致性测试通过；`rules+taint` 行完整 | **已完成**（标签 `m3a-done`，2026-11-01；`docs/reports/M3a.md`、`docs/reports/M3a-closeout.md`）；X1 审查与两轮定向复审已做，高危、中危清零，真实冒烟通过；LLM 层没有接过真实服务 |
 | M3b | 真实 LLM 后端评测（可推迟） | 你自备密钥并确认费用、在本地运行；`rules+LLM` 与 `rules+LLM+taint` 两行完整，增量如实报告 | 未开始 |
-| M4 | 策略校验 + 自然语言策略编译（含离线模式），设计见 §8.1（修订 44） | 输入一句话，得到规则 + 测试用例 + 回放影响的 diff，确认后写入并通过 `test`；离线模式不需要任何后端 | **已实现**（修订 44，`docs/reports/M4.md`）；离线手工验收已做，发现的问题由修订 45 处理（`docs/reports/M4-acceptance-fixes.md`）；在线模式、真实后端的基准与语义抽检待做 |
+| M4 | 策略校验 + 自然语言策略编译（含离线模式），设计见 §8.1（修订 44） | 输入一句话，得到规则 + 测试用例 + 回放影响的 diff，确认后写入并通过 `test`；离线模式不需要任何后端 | **已实现**（修订 44，`docs/reports/M4.md`）；离线手工验收已做，发现的问题由修订 45 处理（`docs/reports/M4-acceptance-fixes.md`）；修订 45 的复审由修订 46、47 处理（`docs/reports/M4-rev45-review-fixes.md`）；在线模式、真实后端的基准与语义抽检待做 |
 | M5 (v0.5) | 只读 Web 日志查看器 | 实时事件流 + 会话时间线；安全约束见 §11 | 未开始 |
 | M6 (v1) | Web 控制台：策略编辑器、待确认队列 | 网页审批的超时必须小于 hook 的 `timeout`，超时回落终端确认 | 未开始 |
 | R | 发布准备 | README 数字全部来自实测；CI（矩阵含 windows-latest：单元、一致性、夹具式 e2e；真实 Claude Code 的 e2e 手工执行）、打包、安全审查高危清零；从零环境可复现；仓库元数据与实际能力一致；平台支持表只写有实测记录的平台 | 未开始 |

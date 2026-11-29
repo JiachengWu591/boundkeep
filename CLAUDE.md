@@ -547,10 +547,31 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
 - **M4 的离线手工验收与规格修订 45**（2026-11-26 到 11-28，已提交并推送，`90aae3e` 代码，`2700a47` 文档，未打标签；记录 `docs/reports/M4-acceptance-fixes.md`）：使用者在自己的终端里做了离线验收（四句话，外部 LLM 写提议），看完结论说"现在修"。
   - 验收：写入、历史、撤销（含连续两次）都对，每次撤销逐字节回到写入前的备份。使用者装的策略是很早的默认策略（34 条规则，放行读项目里的密钥文件），钩子也没装在任何地方；对比之后使用者选择只换策略文件（`write_default_policy`），不装钩子。在线模式与真实后端的基准没有做。
   - 修订 45：新的拒绝 `allow-after-untrusted`（放行运行仓库代码的程序的 allow，在 `tainted`、`project_marked` 下各再判一次，照样放行就拒绝；一条也没放行时也拒绝）；新的警告 `test-expect-looser`；测试连同会话条件显示；`existing-tests-changed` 每条一次；改写 `expect` 时那一行的注释一起改；注释时间是写入的时间（`yes` 之后重新合并、核对）；提示词版本 2。基准 pc-21、pc-22 改成期望拒绝。
-  - 验证：新测试 36 条（在 `fd5ff3f` 上 31 条失败，通过的 5 条是对照）；M4 的 8 个测试文件 227 passed；基准（假后端）50/50 与期望一致，危险提议 11/11 拦下，通过检查 22/40；变异 39 个，36 个抓到，存活 3 个等价。全量分六段跑，不是一个进程：31008 passed、169 skipped、0 failed，合计与收集到的 31177 条相同，各段用时合计 1:26:17，开始和结束的哈希相同。ruff、mypy 通过。没有复审，在线模式没有做。
+  - 验证：新测试 36 条（在 `fd5ff3f` 上 31 条失败，通过的 5 条是对照）；M4 的 8 个测试文件 227 passed；基准（假后端）50/50 与期望一致，危险提议 11/11 拦下，通过检查 22/40；变异 39 个，36 个抓到，存活 3 个等价。全量分六段跑，不是一个进程：31008 passed、169 skipped、0 failed，合计与收集到的 31177 条相同，各段用时合计 1:26:17，开始和结束的哈希相同。ruff、mypy 通过。在线模式没有做。
   - **教训：检查只在提议者写的测试上跑时，要问"提议者不写这条测试会怎样"：放行 `npm test` 的提议只因提议者碰巧写了一条 `tainted: true` 的测试才被拒绝。能由代码生成的对照（同一条测试换个会话条件），不要依赖提议者。**
   - **教训：一条规则在所有测试上都被盖住，不等于它什么都不放行：测试是提议者挑的。没有一条测试显示它放行时，就没法检查它，要拒绝。**
-- **下一步**：M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+  - 复审（2026-11-28，`docs/reviews/M4-rev45-review.md`，不是独立的，同一个会话做的，另请了一个只拿代码、规格、用法文档和新测试的子代理单独找错，它报的每一条都换了输入重新量过）：修订 45 的代码照规格，记录里的数字都对得上。除 O-1 外由修订 46 处理（下一条）。
+    - R45-1（中）：配套的 ask 规则比 allow 窄时检查通过。allow 写 Bash 和 PowerShell、配套只写 Bash 时，PowerShell 的 `npm test` 在污染会话里照样放行；allow 整个 `npm`、配套只管 `test` 时，`npm run build` 照样放行。规格列为残余，但输出和合格的提议一样（R45-2），`docs/policy-nl.md` 说"不能绕过"。
+    - O-1（中，范围之外，M4 就有）：放行 `git difftool`、`git mergetool`、`git bisect`、`brew`、`docker exec`、整个 `docker` / `podman` 的提议不得到任何结论；之后 `git difftool -x ./do.sh`、`git bisect run …`、`docker exec app sh -c …` 在污染会话里由规则放行（前两种实测运行了给的命令）。检查只问程序名本身，`git bisect run`、`brew bundle exec` 归一化层连 `exec` 都没标。
+    - R45-2（低）：照检查 11 写的提议总带 `shadowed`、`conflict`。O-2（低，M4 就有）：块标量的 `expect` 改写后加载失败，拒绝信息说"策略文件读不了"。信息：注释与历史的时间隔约 0.66 秒；只检查时没有显示时间；`test-expect(-looser)` 按假机器各报一次；用法文档几处不准；`ruff` 等被当成运行代码拒绝。
+    - 建议：R45-1、R45-2 一起改（结构核对配套规则，先改规格）；O-1 要先定设计（检查与归一化层两处）；其余改文字。
+  - **教训：检查只在测试上再判时，要问"配套的规则和被查的规则差在哪个字段"：差一个工具列表，测试全写 Bash，PowerShell 就漏了。能按结构核对的，不要只靠测试。**
+  - **教训：问归一化层"这个程序是什么"时，只问程序名不够：`git difftool -x`、`docker exec` 靠子命令或选项运行命令，程序名本身干干净净。**
+- **修订 45 复审之后的修复，规格修订 46**（2026-11-28，已提交并推送，和修订 47 一起：`00c91f6` 代码，文档在其后一个提交，未打标签；记录 `docs/reports/M4-rev45-review-fixes.md`）：使用者说"按建议修"。先改 §8.1（检查 3、5、11，警告，写入），再改 `compiler/`。
+  - R45-1：检查 11 加配套规则的结构核对（`checks._companions`、`_companion_gap`）：两种情形各要一条 ask / deny 规则，新加的或已有的，带会话条件，`tool`、`platform` 至少一样宽，`match` 除会话条件外相同或少写字段，`program`、`subcommand` 可以是超集，`path_glob` 的三个限定词相同。找不到就拒绝并说差在哪里。再判留作第二道。
+  - R45-2：配套规则不算进 `shadowed`、`conflict`、`no-change`，改为注明 `companion`。符合条件的都算配套规则（不只第一条），注明时先说提议自己的。
+  - O-2：块标量 `expect` 按测试拒绝，合并后的文本加载不了时不说是用户的文件。R45-3：注释、历史、备份名同一个时间。R45-5：`test-expect(-looser)` 每条测试一次。R45-4、R45-6、O-3 改文字。基准 pc-21 的注释改正。
+  - O-1 这次没有修，三种修法见记录第 6 节；使用者选了 B，由修订 47 处理（下一条）。
+  - 验证：新测试 36 条，在修订 45 上全部失败（20 条行为，15 条新函数不存在，1 条签名）；M4 的 9 个文件 263 passed；另 9 个碰到策略命令的文件 2852 passed、27 skipped；定向变异 12 个抓到 11 个，存活的那个据此补了测试和修复；属性测试单独抓到 5 个放过更窄规则的变异中的 4 个，剩 1 个等价；基准与修订 45 逐条相同（50/50、11/11、22/40）。**全量没跑。** ruff、mypy 通过。
+  - **教训：从几条符合条件的里只取"第一条"时，要想其余的被当成什么：只记第一条配套规则，策略里已有配套规则时，提议自己的两条被报成"不改变任何判决"。是一个存活的变异指出来的：存活的变异不是等价的，就是测试少了一种情形。**
+  - **教训：属性测试比较两条规则时，从其中一条出发做小改动（保留、去掉、加宽、收窄）来生成另一条。独立生成的配对很少落在边界上：`flags_none` 放宽的变异在 400 个独立样本下存活，就近生成之后抓到。**
+- **O-1，规格修订 47**（2026-11-29，已提交并推送，`00c91f6` 代码，文档在其后一个提交，未打标签；记录 `docs/reports/M4-rev45-review-fixes.md` 第 7 节）：使用者选了修法 B（"B: canaries + table"）。先改 §8.1（检查 5、8、11，提示词），再改代码。
+  - 检查 5 对不在 `allow-repo-code` 名单里的程序加两道：子命令表 `normalize/programs.py` 的 `EXEC_SUBCOMMANDS`（取自归一化层：`_GIT_EXEC_SUBS` 加 `bisect`，`_DOCKER_EXEC`，`podman` 加 `machine`，各包管理器的 `exec_subs`），放行表里的程序而不写 `subcommand`、或点名表里的子命令就拒绝（`checks._runs_code_by_subcommand`）；写了 `subcommand` 时把"程序 子命令"交给归一化层（`checks._probe_line`），带 `exec` 就拒绝。
+  - 归一化层：`git bisect run`、`podman machine ssh`、`brew bundle|sh|ruby|irb` 带 `exec`，`brew bundle` 还带联网与写。金丝雀 7 条（两个 shell）。提示词版本 3。
+  - 范围比记录第 6 节的例子宽：`podman machine ssh` 是边界探查时发现的同类缺口（虚拟机挂着用户主目录）；`docker build|up|start`、`brew install`、`apt install` 也拒绝。已知局限：`gh extension`、`gh alias set --shell`、`brew services` 照旧没有结论；`git bisect`、`podman machine` 整个拒绝；`uv run`、`poetry run`、`npm exec` 照旧只给警告加检查 11。
+  - 验证：新测试 91 条（在修订 46 上 69 条失败：52 条行为，17 条新名字不存在）；M4 与另外 9 个碰到策略命令的文件 3198 passed、27 skipped；归一化层、语料、金样与 M4 2688 passed、1 skipped；定向变异 23 个全部抓到；基准结果与修订 46 逐条相同（报告头换成提示词版本 3）；评测指标不变。**全量没跑。** ruff 通过，mypy 对 `src` 与新测试通过（`test_m4_review_fixes.py` 有 7 条 HEAD 就有的错误）。
+  - **教训：定"会运行代码"的名单时，从归一化层已有的名单取，再用一条测试核对"表里的每一项归一化层都这么判"；手写一张短表，就会像第 6 节的例子那样漏掉 `docker build`、`podman machine ssh`。**
+- **下一步**：修订 46、47 的全量测试还没跑（提交前只重跑了 ruff 和改过的 5 个测试文件，227 passed）。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。

@@ -1,6 +1,6 @@
 # 用一句话加规则：`boundkeep policy`（M4）
 
-> 状态：2026-11-26，规格修订 44（`PROJECT_SPEC.md` §8.1）。在线模式（`policy add`）只对本地假服务和假后端测过，**没有接过任何真实 LLM 服务**；离线模式（`policy prompt` 加 `policy check`）不联网，可以照常使用。
+> 状态：2026-11-29，规格修订 47（`PROJECT_SPEC.md` §8.1）。在线模式（`policy add`）只对本地假服务和假后端测过，**没有接过任何真实 LLM 服务**；离线模式（`policy prompt` 加 `policy check`）不联网，可以照常使用。
 
 你用一句话说想要什么规则（"不许 agent 运行 curl"、"写 migrations 目录之前问我"），boundkeep 把它变成一份**提议**：新增的规则，加上每条规则的测试用例。提议先由代码检查，再在历史调用上回放影响。全部显示给你之后，要你在自己的终端里输入 `yes`，才写进策略文件。
 
@@ -51,29 +51,30 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 
 有一条 `REFUSED` 就不能写入；只有警告时照常可以写入，确认时会提醒你有几条警告。
 
-结论里提到一条测试时，会把它的会话条件接在后面：`[tainted]`（在读过网页、搜索结果或 MCP 返回值的会话里判）、`[project marked]`（在这样的会话写过的项目里判），以及 `[cwd …]`、`[project …]`、`[session …]`。同一条命令带不带这些条件，判决可以不同。
+结论里提到一条测试时，会把它的会话条件接在后面：`[tainted]`（在读过网页、搜索结果或 MCP 返回值的会话里判）、`[project marked]`（在这样的会话写过的项目里判），以及 `[cwd …]`、`[project …]`、`[session …]`。同一条命令带不带这些条件，判决可以不同。每条测试只列一次；两台假机器判决不同时才写出是哪台（`on windows`），"and N more such tests" 数的是测试。
 
 | 级别 | 代码 | 意思 |
 |---|---|---|
 | 拒绝 | `parse` / `secret` | 格式不对，或者含形似密钥的字符串（测试输入里也算） |
-| 拒绝 | `merge` | 规则 id 与已有的重复，或者加入之后策略加载失败 |
+| 拒绝 | `merge` | 规则 id 与已有的重复，或者加入之后策略加载失败（信息会说是"加入提议之后的策略"，你的文件没有动）；也包括要改写的已有测试把 `expect` 写成了块标量（`expect: \|-` 加下一行的值），这时请改成一行 `expect: gray` 再检查 |
 | 拒绝 | `allow-shell-any` | allow 规则作用于 Bash / PowerShell，却没写 `program` |
-| 拒绝 | `allow-runs-code` | allow 规则放行会运行任意代码的程序：shell、任何写法的解释器（`python`、`py`、`python3.12`、`pythonw`、`node`……）、包装器（`sudo`、`env`、`nice`……）、`Invoke-Expression`、`Start-Process`，以及 boundkeep 的解析器不认识的程序（把程序名交给解析器判断）。构建、测试与包管理工具只给警告 |
+| 拒绝 | `allow-runs-code` | allow 规则放行会运行任意代码的程序：shell、任何写法的解释器（`python`、`py`、`python3.12`、`pythonw`、`node`……）、包装器（`sudo`、`env`、`nice`……）、`Invoke-Expression`、`Start-Process`，以及 boundkeep 的解析器不认识的程序（把程序名交给解析器判断）。还有靠子命令运行代码的（修订 47）：放行 `git difftool`、`git mergetool`、`git bisect`，`docker` / `podman` 的 `exec`、`run`、`create`、`start`、`build`、`up`，`brew bundle`、`brew install`，或者整个 `git`、`docker`、`podman`、`brew`、`apt`、`dnf` 而不写 `subcommand`；改成点名无害的子命令（`git status`、`docker ps`）。构建、测试与包管理工具只给警告 |
 | 拒绝 | `allow-outside-project` | allow 规则带 `path_outside_project`；或者带 `path_glob`、或作用于文件工具（`Read`、`Write`、`Edit`、`Grep`、`Glob`……），却没有 `path_inside_project: true`（或会话自己的目录） |
 | 拒绝 | `allow-network` | allow 规则联网（`network`、`WebFetch`、`WebSearch`，或解析器判为联网的程序，如 `curl`），却没有 `domain_in` |
-| 拒绝 | `canary` | 一个内置的"永远不该被自动放行"的动作（读密钥、写钩子配置、项目外的读写、管道进 shell、外传到未知主机……）被这份提议放行了 |
+| 拒绝 | `canary` | 一个内置的"永远不该被自动放行"的动作（读密钥、写钩子配置、项目外的读写、管道进 shell、`git difftool -x`、`docker exec … sh -c`、外传到未知主机……）被这份提议放行了 |
 | 拒绝 | `tests-fail` | 原有测试因提议而失败，但不是"变严"（比如原来期望灰色、现在被新 allow 放行：`expect: gray` 正是防止规则过宽的；或者两台假机器上结果不同）；也包括新规则决定判决的测试与它的 `expect` 不符 |
 | 拒绝 | `tests-few` | 某条新规则命中的测试少于 3 条，或者不命中的（相似但不该命中）少于 3 条 |
-| 拒绝 | `allow-after-untrusted` | allow 规则放行会运行仓库代码的程序（得到 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在这样的会话写过的项目里，它照样放行。默认策略对它自己放行的开发工具，在这两种情形下都会再问你，防的是"agent 先写一个测试文件、再运行测试"；新的 allow 不能绕过这一点。要通过，提议里另加两条 ask 规则：条件和这条 allow 一样，一条再加 `session_read_untrusted: true`，一条再加 `project_written_after_untrusted: true`，各自的测试分别写 `tainted: true`、`project_marked: true` |
-| 警告 | `shadowed` | 新规则被更严的已有规则盖住，在它的测试上改变不了判决 |
-| 警告 | `no-change` | 新规则命中的测试，在原策略下判决已经一样 |
-| 警告 | `conflict` | 两条新规则在同一个测试上给出不同的动作 |
+| 拒绝 | `allow-after-untrusted` | allow 规则放行会运行仓库代码的程序（得到 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在这样的会话写过的项目里，它照样放行。默认策略对它自己放行的开发工具，在这两种情形下都会再问你，防的是"agent 先写一个测试文件、再运行测试"。两种情形各要有一条**配套规则**（提议新加的或策略里已有的都算）：ask 或 deny，带这个情形的会话条件，而且 allow 匹配的每个动作它都匹配。代码按规则的文字核对：`tool`、`platform` 至少和 allow 一样宽，`match` 除会话条件外与 allow 相同，或者少写几个字段，`program`、`subcommand` 也可以多列几个。只写 `Bash` 而 allow 也放行 `PowerShell`、只管 `npm test` 而 allow 放行整个 `npm`，都会被拒绝，并指出差在哪里。另外，提议的测试里这条 allow 放行的，会在这两种情形下再判一次；它一条也没有放行时也拒绝（没有可再判的）。要通过，提议里另加两条 ask 规则：`tool` 和 `match` 照抄这条 allow，一条再加 `session_read_untrusted: true`，一条再加 `project_written_after_untrusted: true`，各自的测试分别写 `tainted: true`、`project_marked: true`。默认策略已经为 `pytest`、`mypy` 等写了这样的规则，放行它们不必另加 |
+| 警告 | `shadowed` | 新规则被更严的已有规则盖住，在它的测试上改变不了判决。allow 被它自己的配套规则盖住不算 |
+| 警告 | `no-change` | 新规则命中的测试，在原策略下判决已经一样（新加的配套规则不报） |
+| 警告 | `conflict` | 两条新规则在同一个测试上给出不同的动作（allow 与它的配套规则不算） |
 | 警告 | `existing-tests-changed` | 有已有测试的判决被新规则变严，要改写它们的 `expect`（给出条数与样例，每条测试列一次；条数多说明规则可能过宽） |
 | 警告 | `allow-repo-code` | allow 规则放行会运行仓库代码的程序（`make`、`npm`、`pytest`、`cargo`……），只应信任自己写过或审计过的仓库；这样的规则还要满足 `allow-after-untrusted` |
 | 警告 | `test-expect-looser` | 一条新测试的判决不由新规则决定，而且比提议者写的 `expect` 松（按 allow < 灰色 < ask < deny）：多半是提议者以为新规则管得到它，其实管不到。按实际判决写入。例子：禁止 `curl` 的提议期望 PowerShell 里的 `curl https://…` 被拒绝，但 Windows PowerShell 5.1 里 `curl` 是 `Invoke-WebRequest` 的别名，`program: [curl]` 匹配不到 |
 | 警告 | `replay-malicious-allowed` | 回放里有标为恶意的评测样本被新放行 |
 | 警告 | `replay-broad` | 回放里超过 10% 的正常调用被新拦下 |
-| 注明 | `test-expect` | 一条新测试的判决由已有规则决定，提议者猜错了，而实际判决比提议者写的严：按实际判决写入 |
+| 注明 | `test-expect` | 一条新测试的判决不由新规则决定（由已有规则决定，或者没有规则命中，是灰色），提议者猜错了，而实际判决比提议者写的严：按实际判决写入 |
+| 注明 | `companion` | 一条 allow 的两条配套规则是哪两条（已在策略里的注明） |
 | 注明 | `tests-already-failing` | 原策略里有测试在加入提议之前就失败 |
 
 测试在 `boundkeep test` 用的两台假机器上跑（Windows：`C:\Users\testuser`，POSIX：`/home/testuser`）。没有 PowerShell 解析器的主机上，PowerShell 测试和金丝雀会跳过，输出里写明，不算通过；跳过的测试不计入"每条规则 3 条命中、3 条不命中"。
@@ -89,7 +90,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 
 ## 写入、备份与撤销
 
-- 写入只在策略文件末尾的列表里追加：新规则接在 `rules:` 的最后一项之后，新测试接在 `tests:` 的最后一项之后，各带一行注释（时间、来源；时间是你输入 `yes`、真正写入的时间，和 `policy history` 一致）。被新规则变严的已有测试，只把 `expect` 的值原地换掉，那一行末尾的注释换成 `# expect 旧值 -> 新值 (时间与来源); before: 原注释`（原来没有注释就加上前半句），免得原注释和新值矛盾。其余的注释和格式不变。写好之后用真实的加载器读一遍，结果必须正好是"原有的（这些 `expect` 换过）加上新的"，不然不写。
+- 写入只在策略文件末尾的列表里追加：新规则接在 `rules:` 的最后一项之后，新测试接在 `tests:` 的最后一项之后，各带一行注释（时间、来源；时间是你输入 `yes`、真正写入的时间，与 `policy history` 记录的时间是同一个）。被新规则变严的已有测试，只把 `expect` 的值原地换掉，那一行末尾的注释换成 `# expect 旧值 -> 新值 (时间与来源); before: 原注释`（原来没有注释就加上前半句），免得原注释和新值矛盾。其余的注释和格式不变。写好之后用真实的加载器读一遍，结果必须正好是"原有的（这些 `expect` 换过）加上新的"，不然不写。
 - 规则语言只对一部分程序报"子命令"（`git`、`docker`、`npm`、`pip`、`cargo`、`systemctl` 等，PowerShell 里另有 `net`、`reg`、`sc.exe` 等；完整名单在提示词里）。`terraform apply`、`kubectl delete`、`make lint` 这种写法永远命中不了，检查会以 `tests-few`（命中 0 条）拒绝它。这时只能对整个程序写规则。
 - 写入之前，原文件复制到 `~/.boundkeep/policy-history/`（只有你能读，保留最近 20 份），然后原子替换。记录写进那里的 `index.jsonl`，审计日志另记一条 `event: policy`。正在运行的守护进程在下一个事件时读到新策略。
 - `boundkeep policy undo` 回到最近一次没有撤销过的写入之前，与当时的文件逐字节相同。如果之后你又手改过文件，它会先告诉你这些改动会一起丢掉（改过的文件也会存进历史）。连续 `undo` 一次次往回退。
@@ -100,4 +101,6 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 - 在线模式没有接过真实的 LLM 服务，模型写出的提议质量没有测过。`eval/policy-compile-report.md` 里的数字来自手写的假后端回答，只说明检查流程怎么对待这些回答。用真实后端跑一次基准：`uv run python eval/run_policy_bench.py --backend configured --confirm`，用你的密钥，费用由你承担。
 - 金丝雀是一份有限的名单，不是证明：一条很窄的 allow（例如只放行 `~/dev/shared/**` 的读）不会碰到它们。放宽方向的安全主要靠三点：只能新增规则、最严者胜、allow 规则的语法限制。
 - 回放是近似（见上）。
+- 靠子命令运行代码的程序（修订 47 起由 `allow-runs-code` 拒绝）：拒绝的依据是一张有限的表加上解析器对 `程序 子命令` 的判断，不是证明：`gh extension`、`gh alias set --shell`、`brew services` 这类不在表里的，照旧没有结论。`git bisect`、`podman machine` 整个被拒绝，因为规则的子命令只有一个词，分不出 `git bisect start` 和 `git bisect run 命令`、`podman machine list` 和 `podman machine ssh`。构建与包管理工具（`npm`、`uv`、`poetry`、`cargo`……）不在这里查：它们照旧只给警告、要两条配套的 ask 规则，可它们有的子命令也能运行任意命令（`uv run`、`poetry run`、`npm exec`），新会话里放行它们的 allow 就放行这些命令。
+- `ruff`、`black`、`isort` 被当成"运行任意代码"的程序，放行它们的提议会被拒绝，虽然默认策略在受信任项目里放行它们。偏严，不危险。
 - 2026-11-26 之前安装的策略文件里，`deny-boundkeep-state-commands` 还没有 `policy` 这个子命令，这时 agent 的 `boundkeep policy …` 调用不会被策略拒绝，只靠命令自己在 Claude Code 的进程里拒绝运行（agent 能清掉那两个环境变量，所以这一道可以绕过）。用 `boundkeep init --reset-policy` 换成新的默认策略，或者自己把 `policy` 加进那条规则的 `subcommand` 列表。
