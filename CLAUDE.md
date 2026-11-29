@@ -577,7 +577,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 建议：R46-1 按展开之前的原文比；R47-1、R47-2 要使用者先定设计（报告第 5 节，推荐修在归一化层）。
   - **教训：检查在"假机器"上比较两条规则时，要问哪些值是加载时才定下来的（`~`、环境变量）：在假机器上相同，不等于在用户的机器上相同。**
   - **教训：建议用户"改成点名无害的子命令"之前，要先量点名之后还能做什么：子命令之前的选项（`-c`、`-C`、不认识的全局选项）能让同一个子命令做别的事。拿归一化层自己的标记当测试的标准，看不到归一化层漏判的。**
-- **修订 46、47 复审之后的修复，规格修订 48**（2026-11-29，已提交，未推送：代码 `0aa5efe`，文档在其后一个提交；记录 `docs/reports/M4-rev46-47-review-fixes.md`）：使用者说"按建议修"，R47-1、R47-2 用修法 A（改归一化层）。先改 §8.1（检查 5、7、11，警告，显示），再改代码。
+- **修订 46、47 复审之后的修复，规格修订 48**（2026-11-29，已提交并推送：代码 `0aa5efe`，文档 `3a68f31`，未打标签；记录 `docs/reports/M4-rev46-47-review-fixes.md`）：使用者说"按建议修"，R47-1、R47-2 用修法 A（改归一化层）。先改 §8.1（检查 5、7、11，警告，显示），再改代码。
   - 归一化层（`normalize/programs.py`）：`_scan` 记下不认识又不带 `=值` 的选项（`_Scan.unknown`）；`docker`、`podman`（含组名之后一层）和 `_h_pkg` 的程序，子命令之前有这样的选项就判灰色（`unknown-option-before-subcommand:<选项>`），两种读法的标记都算。`git -c` / `--config-env` / `clone -c`：会点名程序的键（`_GIT_EXEC_CONFIG` 加 `_GIT_EXEC_CONFIG_SHAPES`）带 `exec`、灰色；无害名单（`_GIT_PLAIN_CONFIG`、`_GIT_PLAIN_CONFIG_SECTIONS`）不变；其余灰色（`git-config-unlisted`）。`git -C`、`--git-dir`、`--work-tree` 灰色（`git-other-repository`）。`git grep -O`、会运行命令的长选项的任何前缀（`_abbreviates`）按运行命令判。近亲进了名单（`_DOCKER_EXEC`、`_DOCKER_GROUP_EXEC`、`_PODMAN_EXEC`、`_PKG` 的 `apt`、`dnf`、`brew`），`EXEC_SUBCOMMANDS` 跟着变；新的 `NETWORK_SUBCOMMANDS`。
   - `session/sources.py`：`brew bundle` 和新带联网的子命令算搬运代码；子命令之前有不认识的选项时按后面那个词判（`_next_word_after_subcommand`）。
   - `compiler/checks.py`：配套规则在 `_unguessable_homes` 的两个随机主目录下各比一遍（R46-1）；`_network_by_subcommand`（O-4）；`_companion_notes` 在再判之后（R46-2）；两个平台都列出等于不限（R46-3）；配套规则全被盖住时照常报 `shadowed`（R46-4）；`_first_tests` 代替 `_more_tests`（R46-5）。提示词没有改，仍是版本 3。
@@ -586,7 +586,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 验证：新测试 344 条（343 条在 `52b78b8` 上 246 条失败、68 条通过）；改了 15 条旧测试；定向变异 40 个全部抓到；复审的脚本重跑，当时放行的命令都不再放行；基准 50/50（pc-30 的期望改为 `refused:allow-network`，通过检查 21/40），报告换了；评测指标不变。全量 31478 passed、169 skipped、0 failed（合计 31647，与收集到的条数相同；六段一次跑完，1 小时 30 分，开始和结束时的树相同）。
   - **教训：给"名单里的 `None`"加新含义之前，先查它已有的含义：`_MOVES_CODE` 里 `None` 表示"没有子命令"，新加的"后面那个词"在没有词时也返回 `None`，`npm view` 就成了搬运代码。新测试和 13 条旧测试当场抓到。**
   - **教训：把一类写法判成灰色之前，先看默认策略有没有放行它：这次的每一类（`-c`、`-C`、子命令前的选项）默认策略都已经用 `flags_none` 排除或根本没放行，所以评测上一条判决都不变；否则就是把正常使用变成询问。**
-- **下一步**：修订 48 的推送（等你说）；修订 48 没有复审。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **下一步**：修订 48 已推送，没有复审。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
