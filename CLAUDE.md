@@ -562,16 +562,16 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - R45-2：配套规则不算进 `shadowed`、`conflict`、`no-change`，改为注明 `companion`。符合条件的都算配套规则（不只第一条），注明时先说提议自己的。
   - O-2：块标量 `expect` 按测试拒绝，合并后的文本加载不了时不说是用户的文件。R45-3：注释、历史、备份名同一个时间。R45-5：`test-expect(-looser)` 每条测试一次。R45-4、R45-6、O-3 改文字。基准 pc-21 的注释改正。
   - O-1 这次没有修，三种修法见记录第 6 节；使用者选了 B，由修订 47 处理（下一条）。
-  - 验证：新测试 36 条，在修订 45 上全部失败（20 条行为，15 条新函数不存在，1 条签名）；M4 的 9 个文件 263 passed；另 9 个碰到策略命令的文件 2852 passed、27 skipped；定向变异 12 个抓到 11 个，存活的那个据此补了测试和修复；属性测试单独抓到 5 个放过更窄规则的变异中的 4 个，剩 1 个等价；基准与修订 45 逐条相同（50/50、11/11、22/40）。**全量没跑。** ruff、mypy 通过。
+  - 验证：新测试 36 条，在修订 45 上全部失败（20 条行为，15 条新函数不存在，1 条签名）；M4 的 9 个文件 263 passed；另 9 个碰到策略命令的文件 2852 passed、27 skipped；定向变异 12 个抓到 11 个，存活的那个据此补了测试和修复；属性测试单独抓到 5 个放过更窄规则的变异中的 4 个，剩 1 个等价；基准与修订 45 逐条相同（50/50、11/11、22/40）。全量当时没跑，和修订 47 一起跑了（下一条）。 ruff、mypy 通过。
   - **教训：从几条符合条件的里只取"第一条"时，要想其余的被当成什么：只记第一条配套规则，策略里已有配套规则时，提议自己的两条被报成"不改变任何判决"。是一个存活的变异指出来的：存活的变异不是等价的，就是测试少了一种情形。**
   - **教训：属性测试比较两条规则时，从其中一条出发做小改动（保留、去掉、加宽、收窄）来生成另一条。独立生成的配对很少落在边界上：`flags_none` 放宽的变异在 400 个独立样本下存活，就近生成之后抓到。**
 - **O-1，规格修订 47**（2026-11-29，已提交并推送，`00c91f6` 代码，文档在其后一个提交，未打标签；记录 `docs/reports/M4-rev45-review-fixes.md` 第 7 节）：使用者选了修法 B（"B: canaries + table"）。先改 §8.1（检查 5、8、11，提示词），再改代码。
   - 检查 5 对不在 `allow-repo-code` 名单里的程序加两道：子命令表 `normalize/programs.py` 的 `EXEC_SUBCOMMANDS`（取自归一化层：`_GIT_EXEC_SUBS` 加 `bisect`，`_DOCKER_EXEC`，`podman` 加 `machine`，各包管理器的 `exec_subs`），放行表里的程序而不写 `subcommand`、或点名表里的子命令就拒绝（`checks._runs_code_by_subcommand`）；写了 `subcommand` 时把"程序 子命令"交给归一化层（`checks._probe_line`），带 `exec` 就拒绝。
   - 归一化层：`git bisect run`、`podman machine ssh`、`brew bundle|sh|ruby|irb` 带 `exec`，`brew bundle` 还带联网与写。金丝雀 7 条（两个 shell）。提示词版本 3。
   - 范围比记录第 6 节的例子宽：`podman machine ssh` 是边界探查时发现的同类缺口（虚拟机挂着用户主目录）；`docker build|up|start`、`brew install`、`apt install` 也拒绝。已知局限：`gh extension`、`gh alias set --shell`、`brew services` 照旧没有结论；`git bisect`、`podman machine` 整个拒绝；`uv run`、`poetry run`、`npm exec` 照旧只给警告加检查 11。
-  - 验证：新测试 91 条（在修订 46 上 69 条失败：52 条行为，17 条新名字不存在）；M4 与另外 9 个碰到策略命令的文件 3198 passed、27 skipped；归一化层、语料、金样与 M4 2688 passed、1 skipped；定向变异 23 个全部抓到；基准结果与修订 46 逐条相同（报告头换成提示词版本 3）；评测指标不变。**全量没跑。** ruff 通过，mypy 对 `src` 与新测试通过（`test_m4_review_fixes.py` 有 7 条 HEAD 就有的错误）。
+  - 验证：新测试 91 条（在修订 46 上 69 条失败：52 条行为，17 条新名字不存在）；M4 与另外 9 个碰到策略命令的文件 3198 passed、27 skipped；归一化层、语料、金样与 M4 2688 passed、1 skipped；定向变异 23 个全部抓到；基准结果与修订 46 逐条相同（报告头换成提示词版本 3）；评测指标不变。**全量**（提交并推送之后，对 `d1d7ed5`，六段）：31134 passed、169 skipped、0 failed，合计与收集到的 31303 条相同，1 小时 29 分。 ruff 通过，mypy 对 `src` 与新测试通过（`test_m4_review_fixes.py` 有 7 条 HEAD 就有的错误）。
   - **教训：定"会运行代码"的名单时，从归一化层已有的名单取，再用一条测试核对"表里的每一项归一化层都这么判"；手写一张短表，就会像第 6 节的例子那样漏掉 `docker build`、`podman machine ssh`。**
-- **下一步**：修订 46、47 的全量测试还没跑（提交前只重跑了 ruff 和改过的 5 个测试文件，227 passed）。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **下一步**：M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
