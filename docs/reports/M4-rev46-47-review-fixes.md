@@ -43,8 +43,11 @@
 - **为什么修在归一化层**：allow 规则从不匹配灰色的动作，所以把这些写法判成灰色，提议的规则和用户手写的规则都挡住了；只在检查 5 里修，用户手写的 `allow git show` 照旧放行 `git -c diff.y.textconv=… show`。
 - **`git -c` 用无害名单，不用危险名单**：复审里子代理用真实 git 试出来的键就有十来种形状，git 的扩展和它启动的程序还会再加。所以反过来：只放过认识的（`color.*`、`advice.*`、`column.*`、`i18n.*`、`status.*` 和 33 个键），其余一律灰色。已知会点名程序的仍然单独列出来，为的是带上 `exec` 标记（污染之后的判断用得着）。
 - **默认策略的判决不变**：默认策略的每条 git 放行规则本来就用 `flags_none` 排除了 `-c`、`-C`、`--git-dir`、`--work-tree`、`--exec-path`；对 `docker`、`podman` 和包管理器，它只放行 `--version`。所以这些写法原来就没有被放行，现在多一个灰色的原因而已。评测的两种配置逐项相同（第 4 节）。
+  - **更正（2026-11-30，修订 48 的复审 R48-9、R48-12）**：有一个例外。长选项的缩写一律按那个选项判之后，`git add --up`、`git add --upd`（`--update` 的缩写，git 接受，无害）在默认策略下由放行变成灰色；评测集里没有这样的写法，所以评测看不到。另外"只放行 `--version`"说宽了：默认策略放行 `git`、`docker`、`npm`、`cargo`、`pip` 的 `--version`，`podman`、`gh`、`brew`、`apt`、`dnf` 的 `--version` 是灰色。
 - **代价**：用户自己写的 allow 不再放行 `git -c http.proxy=… fetch`、`git -C 子目录 status`、`npm -s test`、`pnpm -r build` 这类无害的写法（它们会照常问）。`dnf history list`、`dnf group list`、`brew bundle list` 这类只读的写法带上了 `exec`、联网标记，因为规则的子命令只有一个词。
-- **没有堵的同类问题**：`cd 子目录 && git status` 进到项目里的另一个仓库，那个仓库自己的 `.git/config` 可以点名程序。这是默认策略写明的残余（不受信任的仓库），`-C` 判灰色并没有消掉它，只是不让 allow 规则借 `-C` 去挑一个仓库。`docker --config 目录 …`、`DOCKER_CONFIG=目录 docker …`、`apt -o 键=值` 这类"配置目录或配置项点名程序"的写法没有改（复审里只量了规则放行它们，没有量真实程序会不会运行那个目录里的东西）。
+- **没有堵的同类问题**：`cd 子目录 && git status` 进到项目里的另一个仓库，那个仓库自己的 `.git/config` 可以点名程序。这是默认策略写明的残余（不受信任的仓库），`-C` 判灰色并没有消掉它，只是不让 allow 规则借 `-C` 去挑一个仓库。
+  - **更正（2026-11-30，修订 48 的复审 O-6）**：说轻了。那个"仓库"不需要事先存在，也不需要不可信：项目里一个有 `HEAD`、`config`、`objects/`、`refs/` 的目录就够，建它的每一步默认策略都放行，读过不可信内容之后也一样。`git --bare` 也漏在这一条之外（R48-3）。规格修订 49 改写了这一段，`--bare` 判灰色，`doctor` 检查 `safe.bareRepository`（`docs/reports/M4-rev48-review-fixes.md`）。
+  - **更正（同上，R48-1）**：这次修订有一处比改之前松，这份记录和提交说明都没有量到：`session/sources.py` 的第二种读法让 `npm -s view install`、`brew -d search install` 这类读远端内容的命令不再是污染来源。修订 49 改回来了。`docker --config 目录 …`、`DOCKER_CONFIG=目录 docker …`、`apt -o 键=值` 这类"配置目录或配置项点名程序"的写法没有改（复审里只量了规则放行它们，没有量真实程序会不会运行那个目录里的东西）。
 - **R46-1 用随机主目录，不比原文**：比原文要另写一遍 YAML 的读取，而 `~` 的展开只在加载时发生一处。用提议写不出来的主目录加载，效果相同：写死的路径和 `~` 展开的结果不会相等。两个主目录各比一遍，是为了不依赖哪一种路径形状。
 - **R46-3 只放开了"两个平台都列出"**：一个工具一条、合起来才盖住 allow 的配套规则仍然被拒绝。要认它得算几条规则的并集，结构核对就不再是"一条规则对一条规则"；用法文档改成了照实说明。
 - **O-4 的范围**：构建与包管理工具（`npm install` 也联网）不要求 `domain_in`，它们照旧走 `allow-repo-code` 和检查 11。默认策略自己的联网规则本来就会问，所以这条改变的是没有那些规则的策略，以及提议得到的结论。
@@ -75,6 +78,7 @@
 
 - **O-5**：没有子命令、靠选项运行命令的程序（`split --filter=`、`man -P`、`zip -TT`、`diff3 --diff-program=`），放行整个程序的 allow 照旧得不到结论。要管它们，得给检查 5 一份"带运行命令的选项的程序"的名单，或者让归一化层把这些选项判成 `cmd`；量大，另列一项。
 - **配置目录与环境变量前缀**：`docker --config 目录`、`DOCKER_CONFIG=`、`CONTAINERS_CONF=`、`HOMEBREW_GIT_PATH=`、`apt -o Dir::Bin::dpkg=`。复审把它们并在 O-5 里，效果没有实测。
+  - **更正（2026-11-30，修订 48 的复审 R48-4）**：这一条列得不全。同一类还有 `docker -H 主机`、`--context`、`podman --url=`、`--connection=`、`--runtime=`、`dnf --setopt=`、`-c 配置文件`、`DOCKER_HOST=`、`CONTAINER_HOST=`，其中 `docker -H tcp://… images` 复审用真实的 docker 量到确实去连那个地址。修订 48 只把不认识的选项用空格带值的写法判成了灰色。修订 49 处理了这一类。
 - **`cargo +工具链 子命令`**：`+nightly` 被读成子命令。改的时候看到的，没有动（`cargo` 在 `allow-repo-code` 名单里，不走检查 5 的表）。
 - **`brew` 的外部命令**（`brew-<名>`）、`gh extension`、`gh alias set --shell`：照旧在已知局限里。
 - 在线模式（`policy add`）与真实后端的基准：要使用者自己的密钥。提示词没有改，仍是版本 3。

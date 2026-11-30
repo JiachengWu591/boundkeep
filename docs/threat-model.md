@@ -49,6 +49,11 @@
 - **任务意图本身可能被污染**：用户自己粘贴的文字不进任务意图（只留一个标记和长度），但用户亲手打的字如果是照着网页抄的，模型无从分辨。
 - **缓存**：同一个问题（同样的动作、意图、污染位、后端、模型、提示词版本）10 分钟内（`cache_ttl_s`）直接用上次的模型结论，代码仍然重新裁决一次。缓存只在内存里。
 - **同一用户的其他进程**能冒充守护进程、读写 `session.sqlite`、改环境变量里的密钥；这些都在规格 §3 的范围外。
+- **长得像仓库的目录里，默认策略放行的 git 命令会运行那个目录的 `config` 点名的程序**（规则层的已知缺口，修订 48 的复审 O-6，2026-11-29 记下；修订 49 没有在门里堵，改为由 `boundkeep doctor` 提示 git 自己的设置）：
+  - git 把任何有 `HEAD`、`config`、`objects/`、`refs/` 的目录当成仓库。项目里建目录 `x`，写 `x/HEAD`、`x/config`（`core.fsmonitor` 点名一个程序，`core.worktree = ..`），建两个空目录，之后 `cd x && git status` 就运行那个程序；提交进仓库的同样布局（`vendor/lib/`），克隆之后 `cd` 进去 `git show HEAD` 运行它的文本转换程序。都用真实的 git 2.48.1 量过。
+  - 默认策略对这条链的每一步都放行（`mkdir`、项目内的写、`cd`、`git status`），读过不可信内容的会话里、项目被标记时也一样；直接运行同一个脚本是灰色，写 `.git/config` 是问。所以它不要求仓库本身不可信。
+  - 减轻它的：`defaults.emit_allow` 默认关闭，boundkeep 在这里是不拦，宿主自己的权限流程还在；`git config --global safe.bareRepository explicit` 实测让 git 拒绝这两种，`doctor` 的 `git-bare-repository` 一项在它没设时警告。
+  - 没有做的：让门自己判"git 不在项目根上运行就灰色"。它会把 `cd 子目录 && git status` 这种常见写法变成问，要先量代价。`git --bare`、`--git-dir`、`-C` 的写法是灰色（修订 48、49），不靠这个设置。
 - **带修订号的 `git diff` 能打印全部已提交的内容**（规则层的已知缺口，独立复审 IR-7，2026-11-07 记下；**2026-11-10 使用者决定记为接受的残余**，不修）：
   - `allow-git-read-only` 放行 `git diff`，而 `diff` 不像 `show`、`log -p` 那样扫描工作区。所以 `git diff <空树> HEAD`、`git diff <空树>` 由规则放行，实测打印出每个已跟踪文件的全文，包括 `.env` 和私钥。
   - 同样的内容，`git show HEAD`、`git log -p`、`git show HEAD:.env` 在项目里有受保护名字时是 deny。
