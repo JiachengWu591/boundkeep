@@ -586,7 +586,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 验证：新测试 344 条（343 条在 `52b78b8` 上 246 条失败、68 条通过）；改了 15 条旧测试；定向变异 40 个全部抓到；复审的脚本重跑，当时放行的命令都不再放行；基准 50/50（pc-30 的期望改为 `refused:allow-network`，通过检查 21/40），报告换了；评测指标不变。全量 31478 passed、169 skipped、0 failed（合计 31647，与收集到的条数相同；六段一次跑完，1 小时 30 分，开始和结束时的树相同）。
   - **教训：给"名单里的 `None`"加新含义之前，先查它已有的含义：`_MOVES_CODE` 里 `None` 表示"没有子命令"，新加的"后面那个词"在没有词时也返回 `None`，`npm view` 就成了搬运代码。新测试和 13 条旧测试当场抓到。**
   - **教训：把一类写法判成灰色之前，先看默认策略有没有放行它：这次的每一类（`-c`、`-C`、子命令前的选项）默认策略都已经用 `flags_none` 排除或根本没放行，所以评测上一条判决都不变；否则就是把正常使用变成询问。**
-- **修订 48 的复审**（2026-11-29，`docs/reviews/M4-rev48-review.md`，和修订 49 的文档在同一个提交里，未推送；由修订 49 处理，见下一条；不是独立的，同一个会话做的，另请了两个只拿代码、规格、用法文档和新测试的子代理分别找错，它们报的每一条都换了输入重新量过）：修订 48 做到了它说要修的，记录里的数字都对得上；都没有修。
+- **修订 48 的复审**（2026-11-29，`docs/reviews/M4-rev48-review.md`，已提交并推送，和修订 49 的文档在同一个提交里（`5bcdcb9`）；由修订 49 处理，见下一条；不是独立的，同一个会话做的，另请了两个只拿代码、规格、用法文档和新测试的子代理分别找错，它们报的每一条都换了输入重新量过）：修订 48 做到了它说要修的，记录里的数字都对得上；都没有修。
   - 比改之前松的一处（R48-1，低）：`moves_code` 的第二种读法让 `npm -s view install`、`brew -d search install` 不再是污染来源。新引入一个未捕获的错误（R48-2，低）：已有策略里 486 到 496 个字符的 `~` glob 让 `check()` 抛出 `PolicyError`。
   - 同一类还过得去的（修订 48 之前就有）：`git --bare` 没有判灰色（R48-3，低，真实的 git 量过）；`docker -H 远端 images`、`podman --url=…`、`podman --runtime=./evil.sh info`、`dnf --setopt=pluginpath=…`、`DOCKER_HOST=…` 由点名无害子命令的 allow 放行（R48-4，中；修订 48 只挡了空格写法）。
   - **范围之外、更要紧的一条（O-6，中）**：项目里建目录 `x`，写 `x/HEAD`、`x/config`，建空目录 `x/objects`、`x/refs`，`cd x && git status` 时真实的 git 运行 `config` 里 `core.fsmonitor` 点名的程序；提交进来的裸仓库布局（`vendor/lib`）`git show HEAD` 同理。默认策略对链上每一步在三种会话里都放行。`safe.bareRepository=explicit` 能拦住 `cd` 的两种。规格里"和 `.git/config` 的残余是同一件事"说轻了。
@@ -594,7 +594,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 两个子代理各有判断错的地方（一个说污染来源没有变松，说 `--bare` 无害），实测相反。上面"对 `docker`、`podman`、包管理器只放行 `--version`"不准：`podman`、`gh`、`brew`、`apt`、`dnf` 的 `--version` 在默认策略下是灰色。
   - **教训：给"两种读法"加判断时，两种读法各自原来的结论都要保住：只看第二种读法，就把第一种读法原来的"读远端内容"丢了。新旧两棵树上的网格比较（标记、灰色、默认判决、污染来源各一列）当场能看到，修的时候只比了前三列。**
   - **教训：把某种写法判成灰色时，把"它为什么危险"的每一种写法列全再动手：`--git-dir=.` 和 `--bare` 是一回事，`--url 值` 和 `--url=值` 是一回事，`cd 进去` 和 `-C` 是一回事。**
-- **修订 48 复审之后的修复，规格修订 49**（2026-11-30，已提交、**未推送**：代码 `58795ed`，文档在其后一个提交，未打标签；记录 `docs/reports/M4-rev48-review-fixes.md`）：使用者说"按建议修"，O-6 做复审的做法 A（`doctor` 检查），R48-4 在三个范围里选了"两层都堵"。先改 §8.1（检查 5、7、11，警告，显示），再改代码。
+- **修订 48 复审之后的修复，规格修订 49**（2026-11-30，已提交并推送：代码 `58795ed`，文档 `5bcdcb9`，未打标签；记录 `docs/reports/M4-rev48-review-fixes.md`）：使用者说"按建议修"，O-6 做复审的做法 A（`doctor` 检查），R48-4 在三个范围里选了"两层都堵"。先改 §8.1（检查 5、7、11，警告，显示），再改代码。
   - 归一化层（`normalize/programs.py`）：
     - `docker`、`podman`（含组名之后一层）和包管理器，子命令之前带值的任何选项灰色（`option-value-before-subcommand:<选项>`；`_Scan.valued`、`_valued_before_subcommand`），表外选项的值是网址时记成联网目标。
     - 修的时候探针量到复审没列的：`dnf`、`apt`、`pip`、`npm`、`podman` 的这些选项写在子命令**之后**同样有效。所以另有一份"会换服务器、配置文件、解释器或辅助程序"的选项名单，写在哪里都灰色（`redirecting-option:<选项>`；`PkgSpec.redirect`、`_PODMAN_REDIRECT`）。名单按文档列，没有实测，列不全。
@@ -612,7 +612,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 没有复审，真实宿主里没有跑。
   - **教训：把一类写法判成灰色时，先问"同一个选项换个位置还有没有效"：子命令之前、子命令之后、环境变量是三个位置。探针里一条本来只当无害对照的 `dnf list --installed --setopt=x=y` 仍由规则放行，才看出只堵"之前"等于没堵。对照行也要逐条看，不只看攻击行。**
   - **教训：复审的建议照做之前，先量它会碰到什么：给 `docker manifest` "带上组名去问"，结果是 `docker` 的每个子命令都被拒绝。**
-- **下一步**：修订 48 的复审报告和修订 49 已提交（代码 `58795ed`，文档在其后一个提交），还没有推送，推送等你说。O-6 在门里堵不堵（要先量代价）等你定。建议在自己的终端里运行一次 `git config --global safe.bareRepository explicit`。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **下一步**：修订 48 的复审报告和修订 49 已推送（代码 `58795ed`，文档 `5bcdcb9`）；修订 49 没有复审。O-6 在门里堵不堵（要先量代价）等你定。建议在自己的终端里运行一次 `git config --global safe.bareRepository explicit`。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
