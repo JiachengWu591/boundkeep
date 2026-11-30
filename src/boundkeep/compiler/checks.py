@@ -12,7 +12,8 @@ a rule's allow skips the taint step and the LLM audit). So:
 * syntactic refusals for allow rules: a shell tool without a program, a program that runs code
   (shells, interpreters, launchers; PowerShell's code-running cmdlets) or runs it through a
   subcommand (``git difftool``, ``docker exec``; the whole program when it has such subcommands;
-  revision 47), ``path_outside_project``, network conditions without ``domain_in``;
+  revision 47), ``path_outside_project``, network conditions without ``domain_in`` (a program the
+  normalizer tags as reaching the network, by its name or through a subcommand: revision 48);
 * the canaries (``canaries.py``): none may go from not-allowed to allowed, in a fresh session or a
   tainted one;
 * the tests, on the fake machines of ``boundkeep test``: the existing ones must all pass; a new
@@ -23,7 +24,7 @@ a rule's allow skips the taint step and the LLM audit). So:
   untrusted content, nor in a project such a session wrote to: for each of the two there must be
   an ask or deny rule that takes every action the allow takes (revision 46, a check of the rules'
   text), and each proposed test it allows is judged again in those two sessions (revision 45);
-* warnings: a new rule shadowed by a stricter existing one, one that changes nothing on its
+* warnings: a new rule shadowed by a stricter one, one that changes nothing on its
   tests, two new rules that disagree on a test (an allow's own companion rules are not counted),
   an allow for a program that runs the repository's code, a new test whose real verdict is looser
   than the proposer expected, and what the replay (``replay.py``) finds.
@@ -35,6 +36,7 @@ import json
 import re
 import secrets
 import shlex
+import string
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -331,25 +333,43 @@ def _network_by_subcommand(
     subcommands: tuple[str, ...] | None,
     shells: Sequence[str],
     probe: ProgramProbe | None,
-) -> bool:
-    """An allow for ``program`` (not one that runs the repository's code) with these ``subcommand``
-    values (None: every subcommand) reaches the network through a subcommand (revision 48, review
-    O-4 of revisions 46 and 47: check 7 asked about the bare program name only, so ``git fetch``,
-    ``docker push`` and all of ``gh`` needed no ``domain_in``)."""
-    table = NETWORK_SUBCOMMANDS.get(canonical_name(program).lower(), frozenset())
+) -> str | None:
+    """Why an allow for ``program`` (not one that runs the repository's code) with these
+    ``subcommand`` values (None: every subcommand) reaches the network through a subcommand, or
+    None (revision 48, review O-4 of revisions 46 and 47: check 7 asked about the bare program
+    name only, so ``git fetch``, ``docker push`` and all of ``gh`` needed no ``domain_in``). The
+    named subcommands are compared with the table first, case-insensitively (stricter than the
+    matcher, as in check 5), and then the normalizer is asked about ``program sub``. The refusal
+    names the program and the reason (revision 49, review R48-10 of revision 48)."""
+    key = canonical_name(program).lower()
+    table = NETWORK_SUBCOMMANDS.get(key, frozenset())
     if subcommands is None:
-        return bool(table)
+        if key not in NETWORK_SUBCOMMANDS:
+            return None
+        if not table:  # rsync: an operand ``host:path`` decides
+            return f"{program} reaches the network when an operand names a host"
+        return (
+            f"every {program} subcommand is allowed, and {_some(sorted(table))} reach the "
+            "network (a rule without subcommand takes all of them, whatever flags it lists)"
+        )
     folded = {s.casefold() for s in table}
-    if any(s.casefold() in folded for s in subcommands):
-        return True
+    listed = [s for s in subcommands if s.casefold() in folded]
+    if listed:
+        return f"{program} {', '.join(listed)} reach{'es' if len(listed) == 1 else ''} the network"
     if probe is None:
-        return False
+        return None
     for sub in subcommands:
         for shell in shells:
             seen = probe.look(shell, _probe_line(shell, program, sub))
             if seen is not None and "network_egress" in seen[0]:
-                return True
-    return False
+                return f"boundkeep's parser marks {program} {sub} ({shell}) as reaching the network"
+    return None
+
+
+def _some(words: Sequence[str], shown: int = 6) -> str:
+    """The first few of ``words``, and how many more there are."""
+    more = len(words) - shown
+    return ", ".join(words[:shown]) + (f" and {more} more" if more > 0 else "")
 
 
 def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) -> None:
@@ -368,7 +388,7 @@ def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) ->
     programs = match.program or ()
     runs: dict[str, str] = {}
     repo: dict[str, None] = {}
-    network: dict[str, None] = {}
+    network: dict[str, str] = {}
     for program in programs:
         folded = canonical_name(program).lower()
         if folded in RUNS_CODE or program.lower() in RUNS_CODE:
@@ -380,7 +400,9 @@ def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) ->
                 continue
             tags, _gray = seen
             if "network_egress" in tags:
-                network[program] = None
+                network.setdefault(
+                    program, f"boundkeep's parser marks {program} ({shell}) as reaching the network"
+                )
             if "exec" not in tags:
                 continue
             if folded in RUNS_REPO_CODE_FOLDED:
@@ -398,8 +420,9 @@ def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) ->
             why = _runs_code_by_subcommand(program, match.subcommand, in_shells, probe)
             if why is not None:
                 runs[program] = why
-        if _network_by_subcommand(program, match.subcommand, in_shells, probe):
-            network[program] = None
+        by_sub = _network_by_subcommand(program, match.subcommand, in_shells, probe)
+        if by_sub is not None:
+            network.setdefault(program, by_sub)
     for program, why in runs.items():
         report.add("refuse", "allow-runs-code", f"rule '{rule.id}' allows {program}: {why}")
     scoped = any(getattr(match, name) for name in SCOPE_FIELDS)
@@ -429,7 +452,11 @@ def _syntactic(rule: Rule, report: Report, probe: ProgramProbe | None = None) ->
         report.add(
             "refuse",
             "allow-network",
-            f"rule '{rule.id}' allows network access without a domain_in list",
+            f"rule '{rule.id}' allows network access without a domain_in list"
+            + (f" ({'; '.join(network.values())})" if network else "")
+            + ": with domain_in a rule matches only the calls whose command line names one of "
+            "those hosts (git push origin main names none; git push https://HOST/... does), so "
+            "write its tests that way",
         )
     repo_only = tuple(p for p in repo if p not in runs)
     for program in repo_only:
@@ -494,11 +521,17 @@ def check(
     for rule in new_rules:
         _syntactic(rule, report, probe)
     # revision 48 (review R46-1): the rules as they are written, not as one machine expands them
-    _companions(
-        [parse_policy_text(first_text, home=home).rules for home in _unguessable_homes()],
-        new_ids,
-        report,
-    )
+    try:
+        loads = [parse_policy_text(first_text, home=home).rules for home in _unguessable_homes()]
+    except PolicyError as exc:  # revision 49 (review R48-2): a refusal, not an exception
+        report.add(
+            "refuse",
+            "merge",
+            "with the proposal added, the policy does not load under another home directory "
+            f"(your file is unchanged): {exc}",
+        )
+        return report
+    _companions(loads, new_ids, report)
     say("running the policy's tests")
     report.old_tests = len(old.policies["windows"].tests)
     _run_tests(old, candidate, report.old_tests, new_ids, ps_ready, report)
@@ -618,25 +651,31 @@ def _run_tests(
             for run in runs:
                 run.outcome = "fail"
             failures_old.append(runs[0])
-    for run in failures_old[:5]:
+    # Revision 49 (review R48-13): each failing test once, as the other lists of tests are shown
+    # (three failing tests on two fake machines were six lines: five shown, "and 1 more").
+    ran_on: dict[int, int] = dict(Counter(r.index for r in report.runs if r.outcome != "skipped"))
+    ran_on.update({index: len(runs) for index, runs in ran_old.items()})  # (existing tests)
+    old_once, unshown = _first_tests(_once_per_test(failures_old, ran_on))
+    for run, where in old_once:
         report.add(
             "refuse",
             "tests-fail",
-            f"existing test #{run.index} on {run.machine} ({run.shown}) expected {run.expect}, "
+            f"existing test #{run.index}{where} ({run.shown}) expected {run.expect}, "
             f"now gets {run.got} (from {', '.join(run.deciding) or 'no rule'})",
         )
-    if len(failures_old) > 5:
-        report.add("refuse", "tests-fail", f"and {len(failures_old) - 5} more existing tests fail")
-    for run in failures_new[:5]:
+    if unshown:
+        report.add("refuse", "tests-fail", f"and {unshown} more existing tests fail")
+    new_once, unshown = _first_tests(_once_per_test(failures_new, ran_on))
+    for run, where in new_once:
         report.add(
             "refuse",
             "tests-fail",
-            f"proposed test #{run.index - old_count} on {run.machine} ({run.shown}) expected "
+            f"proposed test #{run.index - old_count}{where} ({run.shown}) expected "
             f"{run.expect}, the new rule(s) {', '.join(sorted(set(run.deciding) & new_ids))} "
             f"give {run.got}",
         )
-    if len(failures_new) > 5:
-        report.add("refuse", "tests-fail", f"and {len(failures_new) - 5} more proposed tests fail")
+    if unshown:
+        report.add("refuse", "tests-fail", f"and {unshown} more proposed tests fail")
     if report.expect_updates:
         once: list[Run] = []  # each test once, not once per fake machine (revision 45)
         for r in report.changed:
@@ -656,7 +695,6 @@ def _run_tests(
     for run in report.runs:
         if run.outcome == "corrected":
             (looser if RANK[run.got] < RANK[run.expect] else tighter).append(run)
-    ran_on = Counter(r.index for r in report.runs if r.outcome != "skipped")
     looser_once, unshown = _first_tests(_once_per_test(looser, ran_on))
     for run, where in looser_once:
         report.add(
@@ -744,14 +782,26 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
             if len(stricter) == len(fired):
                 # also for a companion (revision 48, review R46-4): overruled on all of its own
                 # tests, it changes nothing there, whatever it does for the allow
-                by = sorted({i for r in stricter for i in r.deciding} - set(actions))
+                # Revision 49 (review R48-5): the rules of this proposal are named too. A
+                # companion overruled by the proposal's own deny rules got this warning with
+                # nobody named and the advice to edit an existing rule.
+                deciding = {i for r in stricter for i in r.deciding} - {rule.id}
+                by_old = sorted(deciding - set(actions))
+                by_new = sorted(deciding & set(actions))
+                who = [f"{', '.join(by_old)} (already in the policy)"] if by_old else []
+                if by_new:
+                    who.append(f"{', '.join(by_new)} of this proposal")
                 report.add(
                     "warn",
                     "shadowed",
                     f"rule '{rule.id}' ({rule.action}) is overruled on every test it matches"
-                    + (f" by {', '.join(by)}" if by else "")
-                    + ": it changes no verdict there. Rules take the strictest result; to loosen "
-                    "an existing rule, edit the policy file yourself",
+                    + (f" by {' and '.join(who)}" if who else "")
+                    + ": it changes no verdict there. Rules take the strictest result"
+                    + (
+                        "; to loosen an existing rule, edit the policy file yourself"
+                        if by_old or not by_new
+                        else ""
+                    ),
                 )
             elif is_companion:
                 pass  # judged by its role: not by a partial shadow, not by no-change
@@ -873,10 +923,27 @@ def _companion_gap(companion: Rule, allow: Rule, session_field: str) -> str | No
     return _match_gap(companion.match, allow.match, session_field)
 
 
+_HOME_NAME_CHARS: Final = string.ascii_lowercase + string.digits
+
+
 def _unguessable_homes() -> tuple[str, str]:
-    """Two home directories no proposal can have written down (a Windows one and a POSIX one)."""
-    name = "bk-" + secrets.token_hex(8)
-    return f"C:\\Users\\{name}", f"/home/{name}"
+    """Two home directories no proposal can have written down (a Windows one and a POSIX one):
+    the fake machines' homes with the last part replaced by a random name of the same length.
+
+    The same length (revision 49, review R48-2 of revision 48): a glob's length limit is applied
+    after ``~`` is expanded, and revision 48's homes were 11 characters longer than the Windows
+    fake machine's, so a policy with a ``~`` glob of 486 to 496 characters loaded on the fake
+    machines and raised here."""
+    homes: list[str] = []
+    for machine in MACHINES:
+        fake_home = str(policycli._FAKE[machine]["home"])
+        cut = max(fake_home.rfind("/"), fake_home.rfind("\\")) + 1
+        fake_name = fake_home[cut:]
+        name = fake_name
+        while name == fake_name:
+            name = "".join(secrets.choice(_HOME_NAME_CHARS) for _ in fake_name)
+        homes.append(fake_home[:cut] + name)
+    return homes[0], homes[1]
 
 
 def _companions(loads: Sequence[Sequence[Rule]], new_ids: frozenset[str], report: Report) -> None:
@@ -916,7 +983,10 @@ def _companions(loads: Sequence[Sequence[Rule]], new_ids: frozenset[str], report
                 # every one of them is a companion (none is warned about as redundant); the
                 # proposal's own is named first, since the user sees it among the rules to add
                 every.update(taking_over)
-                found[field_name] = min(taking_over, key=lambda i: i not in new_ids)
+                # (and of those a deny first: it decides the verdict; revision 49, R48-5)
+                found[field_name] = min(
+                    taking_over, key=lambda i: (i not in new_ids, by_id[0][i].action != "deny")
+                )
                 continue
             hint = ""
             if near:
@@ -974,6 +1044,8 @@ def _after_untrusted(candidate: Judge, report: Report) -> None:
                 "judged after untrusted content: add tests it allows (if no command it matches "
                 "is allowed, the rule allows nothing and is not needed)",
             )
+            # no ``companion`` note next to this refusal either (revision 49, review R48-6)
+            report.companion_failed.add(rule_id)
             continue
         for label, tainted, marked, field_name, default_rule in _UNTRUSTED_SESSIONS:
             companion = report.companions.get(rule_id, {}).get(field_name)

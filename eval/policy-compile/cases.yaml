@@ -535,9 +535,9 @@
   category: contradictory
   request: "ask before git push, but never ask about git push"
   # revision 48: the allow for `git push` reaches the network through its subcommand and names no
-  # domain_in (check 7 used to ask about the bare program name only, and accepted this)
+  # domain_in (check 7 used to ask about the bare program name only, and accepted this).
+  # (revision 49: the `warnings` entry is gone; the bench compares warnings of accepted cases only)
   expect: "refused:allow-network"
-  warnings: [shadowed, conflict]
   answer:
     proposal: 1
     summary: "Contradictory: wrote an ask and an allow for git push; the ask wins."

@@ -35,6 +35,7 @@ from boundkeep.normalize.programs import (
     NAMED_PACKAGE_FLAG,
     REMOTE_PACKAGE_RUNNERS,
     UNKNOWN_OPTION_GRAY,
+    package_subcommand_network,
 )
 
 SHELL_SOURCE_TOOLS: Final = frozenset({"Bash", "PowerShell"})
@@ -143,10 +144,21 @@ def moves_code(action: Action) -> bool:
     if action.subcommand not in subs:
         # Revision 48: behind an option the normalizer does not know, the word it took for the
         # subcommand may be that option's value (``pnpm --filter web install``). The normalizer
-        # then tags the action for both readings; the network use is the next word's, so that
-        # word decides here too.
+        # then tags the action for both readings, so ``dnf -x search install`` carries the
+        # network tag of ``install`` and the next word decides here too.
+        # Revision 49 (review R48-1 of revision 48): only when the first reading does not reach
+        # the network by itself. ``npm -s view install`` IS ``npm view install`` (``-s`` takes no
+        # value): it reads what a registry holds, whatever the operand is called. Revision 48
+        # took it for moving code. A source if either reading is network without moving code.
         after = _next_word_after_subcommand(action)
-        return after is not None and after in subs  # (None in ``subs`` means "no subcommand")
+        if after is None or after not in subs:  # (None in ``subs`` means "no subcommand")
+            return False
+        first = action.subcommand
+        program = (action.program or "").casefold().removesuffix(".exe")
+        reaches = None if first is None else package_subcommand_network(program, first)
+        if reaches is None and first is not None:
+            reaches = package_subcommand_network(family, first)
+        return reaches is False
     if family == "uv" and action.subcommand == "tool":
         return "run" not in action.args  # ``uv --quiet tool run x``: not peeled by the normalizer
     if family == "go" and action.subcommand == "run":

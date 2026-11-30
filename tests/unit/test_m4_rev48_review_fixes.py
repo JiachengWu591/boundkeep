@@ -144,6 +144,8 @@ def test_an_unknown_option_before_the_subcommand_is_gray_and_tagged_for_both_rea
     ],
 )
 def test_known_options_and_those_that_take_no_value_stay_plain(command: str) -> None:
+    # "plain" for THIS reason: which word is the subcommand is not in doubt. Revision 49 makes the
+    # ones that carry a value gray for another reason (the value itself, review R48-4).
     assert not any(r.startswith(UNKNOWN) for r in _gray(command))
 
 
@@ -700,9 +702,11 @@ def test_companions_with_the_allows_own_glob_take_over_under_every_home() -> Non
 def test_the_homes_the_rules_are_compared_under_differ_from_run_to_run() -> None:
     first, second = checks._unguessable_homes(), checks._unguessable_homes()
     assert first != second
-    assert first[0].startswith("C:\\Users\\bk-")
-    assert first[1].startswith("/home/bk-")
-    assert "testuser" not in "".join(first)
+    # (revision 49: the fake machines' homes with another last part of the same length; that
+    # check() really loads under them is pinned in test_m4_rev49_review_fixes.py)
+    assert first[0].startswith("C:\\Users\\")
+    assert first[1].startswith("/home/")
+    assert not {first[0], first[1]} & {"C:\\Users\\testuser", "/home/testuser"}
 
 
 # ------------------------------------------------- R46-2 to R46-5
@@ -804,12 +808,15 @@ def test_a_companion_overruled_on_all_of_its_tests_is_still_reported() -> None:
 
 
 def test_companions_that_only_repeat_the_policy_are_still_not_warned_about() -> None:
-    # (revision 46) the proposal's own companions next to the default policy's: no no-change
+    # (revision 46) the proposal's own companions next to the default policy's: no no-change.
+    # Revision 49 (review R48-7): with ``-q`` this proposal was refused by tests-fail (the default
+    # policy's own tests expect ``pytest -q`` to be gray), so the test only showed that a refused
+    # proposal has neither warning. ``--co`` has no such test: the proposal is accepted.
     allow = {
         "id": "allow-pytest",
         "tool": ["Bash"],
         "action": "allow",
-        "match": {"program": "pytest", "flags_any": ["-q"]},
+        "match": {"program": "pytest", "flags_any": ["--co"]},
     }
     companions = [
         {
@@ -817,11 +824,11 @@ def test_companions_that_only_repeat_the_policy_are_still_not_warned_about() -> 
             "tool": ["Bash"],
             "action": "ask",
             "reason": "r",
-            "match": {"program": "pytest", "flags_any": ["-q"], field: True},
+            "match": {"program": "pytest", "flags_any": ["--co"], field: True},
         }
         for field, tag in ((T, "t"), (M, "m"))
     ]
-    commands = ["pytest -q", "pytest -q tests", "pytest -q -x"]
+    commands = ["pytest --co", "pytest --co tests", "pytest --co -x"]
     tests = (
         [bash(c, "allow") for c in commands]
         + [bash(c, "gray") for c in ("echo hi", "true", "podman ps")]
@@ -829,6 +836,8 @@ def test_companions_that_only_repeat_the_policy_are_still_not_warned_about() -> 
         + [bash(c, "ask", project_marked=True) for c in commands]
     )
     report = shared_run([allow, *companions], tests, policy=default_policy_text())
+    assert not report.refused, [f.message for f in report.findings if f.level == "refuse"]
+    assert "companion" in codes(report, "note")
     assert not {"no-change", "shadowed"} & codes(report, "warn"), [
         f.message for f in report.findings if f.level == "warn"
     ]

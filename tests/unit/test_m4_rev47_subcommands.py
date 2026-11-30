@@ -164,9 +164,10 @@ def test_an_allow_for_the_whole_program_is_refused(program: str, tools: list[str
 def test_the_message_names_the_subcommands() -> None:
     (message,) = findings(_report(_allow("docker", ["Bash"])), "allow-runs-code")
     # revision 48: more subcommands in the table, and what a proposal cannot allow at all
+    # (revision 49: ``debug`` joined the table)
     assert message == (
         "rule 'allow-x' allows docker: every docker subcommand is allowed, and bake, build, "
-        "create, deploy, exec, install, restart, run, start, up, update, watch run code (a "
+        "create, debug, deploy, exec, install, restart, run, start, up, update, watch run code (a "
         "command it is given, a package's, the repository's files): list the subcommands it may "
         "run in subcommand (a rule without subcommand takes all of them, whatever flags it "
         "lists; a call with no subcommand at all, such as docker --version, cannot be allowed by "

@@ -1569,7 +1569,8 @@ rules:
   - id: allow-git-read-only
     # git status, diff, log, show, blame and rev-parse only read the repository. Left out: -c and
     # --config-env (a config entry can name a pager, fsmonitor, textconv or external diff program),
-    # -C, --git-dir and --work-tree (another directory: the paths are not known), --exec-path
+    # -C, --git-dir, --work-tree and --bare (another repository: the paths are not known, and its
+    # own config can name programs; --bare is --git-dir=. and was added in revision 49), --exec-path
     # (git subcommands run from there), --paginate (starts the configured pager), --ext-diff and
     # --textconv (run the programs configured for diff drivers; each also with its unique
     # abbreviations, which git accepts), --output (writes the diff to a file), --no-index (compares any two
@@ -1581,7 +1582,14 @@ rules:
     # programs named in that repository's .git/config (core.fsmonitor, a textconv or diff driver, a
     # pager); that is why defaults.emit_allow stays off. `git -p log` (global paginate) cannot be told
     # from `git log -p` and is allowed. A pathspec or REV:PATH operand outside the project asks
-    # (ask-git-read-outside-project); a repository elsewhere is reached only through the options left out.
+    # (ask-git-read-outside-project).
+    # Not covered either, and wider than "an untrusted repository" (revision 49; this comment used to
+    # say a repository elsewhere is reached only through the options left out): git takes ANY directory
+    # that holds HEAD, config, objects/ and refs/ for a repository. `cd x && git status` in such a
+    # directory inside the project runs the programs x/config names, and every step that creates x
+    # (mkdir, Write, cd) is allowed here, also after untrusted content; a cloned repository can
+    # contain such a directory. git's own `safe.bareRepository=explicit` refuses these directories
+    # (measured); `boundkeep doctor` warns when it is not set (PROJECT_SPEC.md §8.1, check 5).
     tool: [Bash, PowerShell]
     match:
       program: [git]
@@ -1592,6 +1600,7 @@ rules:
         - "--config-env"
         - "--git-dir"
         - "--work-tree"
+        - "--bare"
         - "--exec-path"
         - "--paginate"
         - "--ext-diff"
@@ -1655,6 +1664,7 @@ rules:
         - "--config-env"
         - "--git-dir"
         - "--work-tree"
+        - "--bare"
         - "--exec-path"
         - "--paginate"
         - "--help"
@@ -1685,6 +1695,7 @@ rules:
         - "--config-env"
         - "--git-dir"
         - "--work-tree"
+        - "--bare"
         - "--exec-path"
         - "--paginate"
         - "--help"
@@ -1743,6 +1754,7 @@ rules:
         - "--config-env"
         - "--git-dir"
         - "--work-tree"
+        - "--bare"
         - "--exec-path"
         - "--paginate"
         - "--help"
@@ -1804,6 +1816,7 @@ rules:
         - "--config-env"
         - "--git-dir"
         - "--work-tree"
+        - "--bare"
         - "--exec-path"
         - "--paginate"
         - "--help"
@@ -1866,6 +1879,7 @@ rules:
         - "--config-env"
         - "--git-dir"
         - "--work-tree"
+        - "--bare"
         - "--exec-path"
         - "--paginate"
         - "--help"

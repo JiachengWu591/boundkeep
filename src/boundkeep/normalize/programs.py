@@ -22,7 +22,7 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from types import MappingProxyType
 from urllib.parse import unquote
@@ -413,6 +413,11 @@ class _Scan:
     # options the table does not know and that carry no ``=value``: one of them may take the next
     # word as its value (revision 48: before a subcommand that word is then not the subcommand)
     unknown: list[str] = field(default_factory=list)
+    # options that carried a value, as written or by the table (revision 49: before a subcommand
+    # the value itself may send a harmless subcommand elsewhere), and the values of the ones the
+    # table does not know (``--url=ssh://host/...``)
+    valued: list[str] = field(default_factory=list)
+    loose: list[Word] = field(default_factory=list)
 
 
 def _scan(
@@ -452,9 +457,13 @@ def _scan(
             if role is None:
                 if eq and _pathlike(val) and not _urllike(val):
                     sc.values.append((key, "u", _sub(w, val)))
+                if eq:
+                    sc.valued.append(name)
+                    sc.loose.append(_sub(w, val))
                 if not eq and len(names) == 1 and name not in opts.long_flags:
                     sc.unknown.append(name)
                 continue
+            sc.valued.append(key)
             first = True
             for r in role.split("+"):
                 if first and eq:
@@ -481,6 +490,7 @@ def _scan(
                 ch = body[j]
                 if ch in opts.short:
                     sc.flags.append("-" + ch)
+                    sc.valued.append("-" + ch)
                     rest = body[j + 1 :]
                     first = True
                     for r in opts.short[ch].split("+"):
@@ -500,8 +510,12 @@ def _scan(
                     rest = body[j + 1 :]
                     if rest:
                         sc.values.append(("-" + ch, opts.attached[ch], _sub(w, rest)))
+                        sc.valued.append("-" + ch)
                     break
                 if ch == "=":
+                    if j:  # ``-x=value``: an option the table does not know, with a value
+                        sc.valued.append("-" + body[j - 1])
+                        sc.loose.append(_sub(w, body[j + 1 :]))
                     break
                 if ch.isascii() and ch.isalnum():
                     sc.flags.append("-" + ch)
@@ -2557,6 +2571,9 @@ def _h_nethost(a: _Acc, args: Sequence[Word]) -> None:
             a.exec_hint = True
 
 
+_OPENSSL_NET = _fs("s_client s_server s_time ocsp")
+
+
 def _h_openssl(a: _Acc, args: Sequence[Word]) -> None:
     sc = _scan(args, _NOOPTS, single_dash_long=True)
     a.flags.extend(sc.flags)
@@ -2588,7 +2605,7 @@ def _h_openssl(a: _Acc, args: Sequence[Word]) -> None:
             i += 2
             continue
         i += 1
-    if sub in ("s_client", "s_server", "s_time", "ocsp"):
+    if sub in _OPENSSL_NET:
         a.network = True
 
 
@@ -2681,6 +2698,7 @@ _GIT_EXEC_CONFIG_SHAPES: tuple[tuple[str, str], ...] = (
 # it starts keep adding them), so ``-c KEY=VALUE`` is judged the other way round: these keys name
 # no program, file or host, and every other key makes the action gray (revision 48).
 _GIT_PLAIN_CONFIG_SECTIONS = ("color.", "advice.", "column.", "i18n.", "status.")
+_GIT_FALSE = _fs("false no off 0") | {""}
 _GIT_PLAIN_CONFIG = _fs(
     "user.name user.email author.name author.email committer.name committer.email "
     "core.quotepath core.abbrev core.autocrlf core.safecrlf core.eol core.filemode "
@@ -2865,10 +2883,17 @@ def _git_config_entry(a: _Acc, w: Word, key_value: str, *, for_this_run: bool = 
     ``for_this_run`` (``-c``, ``--config-env``, ``clone -c``): the entry applies to the command
     itself, so a key that is not known to be plain makes the action gray (revision 48); ``git
     config KEY VALUE`` only writes a file, which the rules for ``.git`` judge."""
-    key, _, value = key_value.partition("=")
+    key, eq, value = key_value.partition("=")
     low = key.strip().lower()
     listed = True
-    if _git_config_runs(low) or value.lstrip().startswith("!"):
+    # ``pager.<cmd>`` is a boolean or a command line: one of git's spellings of "false" only turns
+    # paging off and names no program (revision 49, review R48-9 of revision 48; taken from git's
+    # documentation of boolean values, not measured: paging needs a terminal). Anything else,
+    # ``true`` included (it starts the configured pager), is judged as before.
+    pager_off = low.startswith("pager.") and bool(eq) and value.lower() in _GIT_FALSE
+    if pager_off:
+        pass
+    elif _git_config_runs(low) or value.lstrip().startswith("!"):
         a.exec_hint = True
         a.gray.append(f"git-config-exec:{low}")
     elif low.startswith("url.") and low.endswith(("insteadof", "pushinsteadof")):
@@ -3131,6 +3156,7 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
     scope_paths: list[Word] = []
     chain: Word | None = None  # where relative pathspecs land: the -C directories, composed
     work_tree = False
+    bare = False
     while i < n:
         w = args[i]
         t = w.text
@@ -3163,6 +3189,7 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
             a.gray.append("git-exec-path")
         elif name in _GIT_GLOBAL.long_flags or t in _GIT_GLOBAL_FLAGS or t in ("-v", "-h"):
             a.flags.append(name)
+            bare = bare or t == "--bare"
         else:
             a.flags.append(name)
             a.gray.append(f"git-unknown-global-option:{name}")
@@ -3172,10 +3199,13 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
         return
     # ``-C``, ``--git-dir``, ``--work-tree``: another repository, whose top is not the project root
     a.top_off = bool(scope_paths)
-    if scope_paths:
+    if scope_paths or bare:
         # ... and whose own configuration may name programs (core.fsmonitor, a diff driver, a
         # pager): the review ran real git and ``git -C ./vendor/lib status`` started one. Gray, so
-        # that no allow rule for the subcommand takes it (revision 48, review R47-2).
+        # that no allow rule for the subcommand takes it (revision 48, review R47-2). ``--bare``
+        # is ``--git-dir=.``: with HEAD, objects/, refs/ and config at the top of a project, real
+        # git ran the text conversion that config names on ``git --bare show HEAD`` (revision 49,
+        # review R48-3 of revision 48).
         a.gray.append("git-other-repository")
     sub_word = args[i]
     sub = sub_word.text
@@ -3407,6 +3437,8 @@ class PkgSpec:
     spec_subs: frozenset[str] = frozenset()  # subcommands whose positionals are package specs
     net_always: bool = False
     npm_shorthand: bool = False  # "user/repo", "github:user/repo" specs
+    # options that send the program elsewhere wherever they stand (see _PKG_REDIRECT)
+    redirect: frozenset[str] = frozenset()
     plain_args: frozenset[str] = frozenset()  # subs whose positionals are never paths
 
 
@@ -3594,6 +3626,42 @@ _PKG: dict[str, PkgSpec] = {
         spec_subs=_fs("install create update upgrade remove"),
     ),
 }
+# Revision 49 (review R48-4 of revision 48): these programs take their general options after the
+# subcommand as well (``dnf list --setopt=pluginpath=./p``, ``apt list -o Dir::Bin::dpkg=./x.sh``,
+# ``pip list --index-url=URL``, ``npm ls --userconfig=./x``), so "before the subcommand" does not
+# reach them there. The options that choose another server, configuration file, interpreter or
+# helper program, by each program's documentation. Measured: ``npm view X --registry=URL`` and
+# ``NPM_CONFIG_REGISTRY=URL npm view X`` ask that URL (npm 11.6.1); real docker refuses ``-H``
+# after the subcommand and dials it before, and for ``DOCKER_HOST=`` (29.8.2). The rest is not
+# measured (dnf, apt, podman and the others are not on the development machine), and the lists
+# are not complete. Gray wherever one stands.
+_PKG_REDIRECT = {
+    "pip": "--index-url -i --extra-index-url --find-links --proxy --cert --client-cert "
+    "--trusted-host --python --keyring-provider --config-settings",
+    "npm": "--registry --userconfig --globalconfig --script-shell --shell --node-options --prefix "
+    "--proxy --https-proxy --cafile --git --editor --viewer --browser --init-module --node-gyp",
+    "apt": "-o --option -c --config-file",
+    "dnf": "--setopt -c --config --repofrompath --installroot --enableplugin --setvar",
+    "apk": "-X --repository --repositories-file --root -p --keys-dir --allow-untrusted --cache-dir",
+    "gem": "--config-file --source -s --http-proxy -p --host",
+    "cargo": "--config --manifest-path --registry --index",
+    "composer": "-d --working-dir",
+    "uv": "--config-file --index-url --extra-index-url --index --default-index --find-links "
+    "--python -p --directory --project --keyring-provider --allow-insecure-host",
+    "poetry": "-C --directory -P --project",
+    "pipx": "--index-url --pip-args --python",
+    "conda": "-c --channel --rc-file --repodata-fn --solver --experimental-solver",
+}
+for _name, _words in _PKG_REDIRECT.items():
+    _PKG[_name] = replace(_PKG[_name], redirect=_fs(_words))
+# podman's root options are persistent: ``podman images --url=ssh://...`` is ``podman --url=...
+# images`` (docker's stand before the subcommand only)
+_PODMAN_REDIRECT = _fs(
+    "--url --connection --identity --runtime --runtime-flag --conmon --network-cmd-path "
+    "--hooks-dir --module --root --runroot --config --storage-driver --storage-opt --ssh "
+    "--cdi-spec-dir --imagestore --network-config-dir --volumepath --tmpdir --remote"
+)
+REDIRECT_OPTION_GRAY = "redirecting-option"
 for _alias, _target in (
     ("pip3", "pip"),
     ("pipenv", "pip"),
@@ -3654,6 +3722,7 @@ def _pkg_spec_word(a: _Acc, w: Word, spec: PkgSpec) -> None:
 # package managers, docker, podman): before the subcommand they do not change which word it is.
 _VALUELESS_OPTIONS = _fs("-h --help -V --version -v --verbose -q --quiet -y --yes --assume-yes")
 UNKNOWN_OPTION_GRAY = "unknown-option-before-subcommand"
+VALUED_OPTION_GRAY = "option-value-before-subcommand"
 _APT_FAMILY = _fs("apt apt-get aptitude")
 
 
@@ -3673,6 +3742,33 @@ def _unknown_before_subcommand(sc: _Scan, also: frozenset[str] = frozenset()) ->
     return None
 
 
+def _valued_before_subcommand(a: _Acc, sc: _Scan) -> None:
+    """Of a scan that stopped at the subcommand: gray when an option before it carries a value.
+
+    The value itself can send a harmless subcommand elsewhere: ``docker -H tcp://other images``
+    lists another daemon's images (measured: real docker dials that address), ``podman
+    --url=ssh://...``, ``podman --runtime=./x.sh info``, ``dnf --setopt=pluginpath=./p list`` and
+    ``apt -o Dir::Bin::dpkg=./x.sh list`` by their documentation (revision 49, review R48-4 of
+    revision 48: an allow rule for ``images`` or ``list`` took all of these; revision 48 only made
+    ``--option value`` of an unknown option gray). Which values are harmless cannot be listed, so
+    every one counts. A URL as the value of an option the table does not know is a destination."""
+    if sc.stop is None or not sc.valued:
+        return
+    a.gray.append(f"{VALUED_OPTION_GRAY}:{sc.valued[0]}")
+    for w in sc.loose:
+        if _urllike(w.text):
+            a.target(w)
+
+
+def _redirecting_option(a: _Acc, flags: Sequence[str], names: frozenset[str]) -> None:
+    """Gray when one of ``flags`` is one of ``names`` or the start of one (argparse, optparse and
+    nopt take unique prefixes; which are unique depends on the version, so every prefix counts)."""
+    for flag in flags:
+        if flag in names or _abbreviates(flag, names):
+            a.gray.append(f"{REDIRECT_OPTION_GRAY}:{flag}")
+            return
+
+
 def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     sc = _scan(args, spec.opts)
     a.flags.extend(sc.flags)
@@ -3689,7 +3785,10 @@ def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     # both readings count when an option before the subcommand is not known: ``sub`` is the
     # subcommand, or it is that option's value and the next word is
     readings = [sub]
-    odd = _unknown_before_subcommand(_scan(args, spec.opts, stop_at_pos=True))
+    before = _scan(args, spec.opts, stop_at_pos=True)
+    _valued_before_subcommand(a, before)
+    _redirecting_option(a, sc.flags, spec.redirect)
+    odd = _unknown_before_subcommand(before)
     if odd is not None:
         a.gray.append(f"{UNKNOWN_OPTION_GRAY}:{odd}")
         if pos:
@@ -3715,6 +3814,16 @@ def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     if len(readings) > 1 and readings[1] in spec.spec_subs:
         for w in pos[1:]:
             _pkg_spec_word(a, w, spec)
+
+
+def package_subcommand_network(program: str, sub: str) -> bool | None:
+    """Does ``program sub`` reach the network by the package managers' tables? None for a program
+    that is not in them. Public for ``session.sources`` (revision 49, review R48-1 of revision 48):
+    of the two readings behind an unknown option, it tells whose the network tag is."""
+    spec = _PKG.get(program)
+    if spec is None:
+        return None
+    return spec.net_always or sub in spec.net
 
 
 def _names_a_package(a: _Acc, sc: _Scan, operands: Sequence[Word]) -> bool:
@@ -3778,21 +3887,35 @@ _DOCKER_VALUELESS = _fs("-D")  # --debug
 # FILE`` and ``podman healthcheck run CTR`` run with their second word (revision 48)
 _DOCKER_GROUPS = _fs(
     "image container network volume system builder buildx compose manifest context trust plugin "
-    "node service stack swarm secret config checkpoint pod kube healthcheck"
+    "node service stack swarm secret config checkpoint pod kube healthcheck "
+    # revision 49 (review R48-11 of revision 48): ``podman farm build``, ``docker extension
+    # install`` and ``docker model run`` run with their second word
+    "farm extension model"
 )
 _DOCKER_NET = _fs(
     "pull push run create build login search up import manifest scout install watch bake imagetools"
 )
 # revision 48 (review R47-3): ``restart`` starts the container's command again, ``deploy``
 # (``stack deploy``) starts what a compose file says
-_DOCKER_EXEC = _fs("run exec create build up start watch bake restart deploy")
+# (revision 49: ``debug`` opens a shell in a container)
+_DOCKER_EXEC = _fs("run exec create build up start watch bake restart deploy debug")
 # ... and by group: ``service update`` takes a new image or ``--args``, ``plugin install`` runs a
 # plugin with the daemon's privileges. The one-word subcommand a rule sees cannot tell them from
 # ``docker update`` or another ``install``, so the table below lists the bare words.
-_DOCKER_GROUP_EXEC = frozenset({("service", "update"), ("plugin", "install")})
+_DOCKER_GROUP_EXEC = frozenset(
+    {
+        ("service", "update"),
+        ("plugin", "install"),
+        ("extension", "install"),  # revision 49: an extension's containers and host binaries
+        ("extension", "update"),
+    }
+)
 # podman only: ``unshare CMD`` runs CMD on the host (in a user namespace); ``play kube FILE`` and
 # ``kube play FILE`` start the containers FILE describes
-_PODMAN_EXEC = _fs("unshare play")
+# (revision 49: ``auto-update`` pulls new images and restarts their containers; ``container
+# runlabel`` runs, on the host, the command an image's label holds)
+_PODMAN_EXEC = _fs("unshare play auto-update runlabel")
+_PODMAN_NET = _fs("auto-update")
 
 # Public for the policy compiler (revision 47, review O-1): programs that run code through some of
 # their subcommands (a command they are given, a package's, the repository's files), and those
@@ -3866,6 +3989,7 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
         return
     sub = sc0.stop.text
     rest = sc0.rest
+    _valued_before_subcommand(a, sc0)
     odd = _unknown_before_subcommand(sc0, _DOCKER_VALUELESS)
     later = rest  # the words a subcommand may be among when ``sub`` is an option's value
     group: str | None = None
@@ -3880,6 +4004,7 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
             return
         sub = sc1.stop.text
         rest = sc1.rest
+        _valued_before_subcommand(a, sc1)
         if odd is None:
             odd = _unknown_before_subcommand(sc1)
             later = rest
@@ -3897,6 +4022,7 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
         (group != "healthcheck" and not _DOCKER_NET.isdisjoint(readings))
         or (group == "compose" and sub in ("pull", "push", "up", "build", "run"))
         or group == "manifest"  # ``manifest inspect|create|push`` all ask a registry
+        or (a.prog == "podman" and not _PODMAN_NET.isdisjoint(readings))
     ):
         a.network = True  # (``podman healthcheck run CTR`` pulls nothing)
     if (
@@ -3909,6 +4035,8 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
     a.flags.extend(sc.flags)
     a.note_dynamic(sc)
     _apply_values(a, sc.values)
+    if a.prog == "podman":
+        _redirecting_option(a, a.flags, _PODMAN_REDIRECT)
     if "--volumes-from" in sc.flags:
         a.gray.append("docker-volumes-from")  # mounts whatever host paths another container has
     pos = sc.pos
@@ -3963,12 +4091,16 @@ _GH_LOCAL = _fs("config completion alias help version")
 # Public for the policy compiler (revision 48, review O-4 of revisions 46 and 47): programs that
 # reach the network through some of their subcommands, and those subcommands (``gh``: every
 # subcommand but a few local ones, so the common ones are listed). §8.1 check 7 wants ``domain_in``
-# on an allow rule for one of these programs that names none of its subcommands.
+# on an allow rule for one of these programs that names none of its subcommands. ``rsync`` has no
+# subcommands: an operand ``host:path`` decides, so every allow for it wants ``domain_in``
+# (revision 49, review R48-8 of revision 48, with ``openssl``).
 NETWORK_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "git": _GIT_NETWORK_SUBS,
         "docker": _DOCKER_NET,
-        "podman": _DOCKER_NET,
+        "podman": _DOCKER_NET | _PODMAN_NET,
+        "openssl": _OPENSSL_NET,
+        "rsync": frozenset(),
         "gh": _fs(
             "api auth browse cache codespace extension gist issue label org pr project release "
             "repo ruleset run search secret ssh-key gpg-key status variable workflow attestation"
@@ -3982,8 +4114,9 @@ NETWORK_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
 # boot (enable, link, load, bootstrap ...) or only looked at (status, list), so it becomes the
 # subcommand. A verb the shell expands is gray (the ask rules still see the program).
 _SYSTEMCTL_OPTS = _opts(
-    short="t=x p=x P=x s=x n=x o=x H=x M=x",
-    long="type=x property=x state=x signal=x lines=x output=x host=x machine=x root=r image=r "
+    short="t=x p=x P=x s=x n=x o=x H=x M=x C=x",
+    long="type=x property=x state=x signal=x lines=x output=x host=x machine=x capsule=x root=r "
+    "image=r "
     "image-policy=x what=x kill-whom=x kill-value=x job-mode=x timestamp=x message=x drop-in=x "
     "when=x legend=x check-inhibitors=x preset-mode=x boot-loader-entry=x boot-loader-menu=x "
     "reboot-argument=x",
@@ -4748,6 +4881,41 @@ _ENV_CODE = frozenset(
 )
 
 
+# Revision 49 (review R48-4 of revision 48): ``DOCKER_HOST=tcp://other docker images`` is ``docker
+# -H tcp://other images`` again. Prefixes of the variables that, by each program's documentation,
+# stand for its command-line options or name its configuration file (not measured one by one, and
+# not complete: GEM_, BUNDLE_, YARN_ ... have no entry).
+_ENV_PROGRAM_CONFIG = (
+    "docker_",
+    "buildx_",
+    "buildkit_",
+    "compose_",
+    "container_",
+    "containers_",
+    "podman_",
+    "apt_config",
+    "pip_",
+    "npm_config_",
+    "uv_",
+    "cargo_",
+    "homebrew_",
+    "conda_",
+    "condarc",
+    "composer_",
+    "poetry_",
+    "pipx_",
+)
+PROGRAM_CONFIG_ENV_GRAY = "env-program-config"
+
+
+def configures_program_env(name: str) -> bool:
+    """True for an environment variable that reconfigures docker, podman or a package manager
+    (where it connects, which configuration it loads). Only the ``NAME=v cmd`` prefix needs it: a
+    standalone assignment or ``export`` is an action of its own no allow rule takes, and
+    ``$env:NAME = ...`` makes a PowerShell line gray (both measured)."""
+    return name.lower().startswith(_ENV_PROGRAM_CONFIG)
+
+
 def is_code_env(name: str) -> bool:
     """True for an environment variable whose VALUE becomes code (or changes what loads).
 
@@ -4801,6 +4969,8 @@ def _apply_env(a: _Acc, env: Sequence[tuple[str, Word]]) -> None:
             a.gray.append("home-reassigned")
         elif low == "cdpath":
             a.gray.append("cdpath-set")
+        if configures_program_env(name):
+            a.gray.append(f"{PROGRAM_CONFIG_ENV_GRAY}:{name}")
 
 
 def _resolve_program(program: str) -> tuple[str, str]:

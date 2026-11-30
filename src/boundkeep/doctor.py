@@ -1093,6 +1093,97 @@ def check_claude_code() -> list[Check]:
     return checks
 
 
+_GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
+_SAFE_BARE_SINCE = (2, 38)
+_SAFE_BARE_FIX = (
+    "git config --global safe.bareRepository explicit  (git then refuses such a directory unless "
+    "it is named with --git-dir; in a bare repository of your own, pass --git-dir=.)"
+)
+
+
+def _ask_git(args: list[str]) -> tuple[int, str] | None:
+    """(exit code, stdout) of ``git ARGS`` run in the user's home directory (so that no
+    repository's own configuration is in play); None when git is missing or does not answer."""
+    git = shutil.which("git")
+    if git is None:
+        return None
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
+            [git, *args],
+            capture_output=True,
+            timeout=20,
+            check=False,
+            cwd=os.path.expanduser("~"),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.returncode, result.stdout.decode("utf-8", "replace")
+
+
+def check_git_bare_repository(
+    ask: Callable[[list[str]], tuple[int, str] | None] = _ask_git,
+) -> list[Check]:
+    """Is git told to refuse repositories that are not a ``.git`` directory (spec revision 49)?
+
+    git takes any directory that holds ``HEAD``, ``config``, ``objects/`` and ``refs/`` for a
+    repository, and ``git status`` or ``git show`` run there start the programs its ``config``
+    names (``core.fsmonitor``, a diff driver's text conversion). The default policy allows those
+    git commands, a ``cd`` inside the project and the writes that create such a directory, so after
+    untrusted content this chain runs a script without a question; a cloned repository can also
+    contain such a directory (review O-6 of revision 48, measured with git 2.48.1).
+    ``safe.bareRepository=explicit`` makes git refuse both (measured). It is read from the system
+    and user configuration only: git ignores it in a repository's own. boundkeep does not change
+    git's configuration; it says so here."""
+    name = "git-bare-repository"
+    version = ask(["--version"])
+    if version is None:
+        return [Check(name, INFO, "git was not found or did not answer: nothing to check")]
+    found = _GIT_VERSION.search(version[1])
+    if found is None:
+        return [Check(name, INFO, f"git's version is not readable ({version[1].strip()[:60]!r})")]
+    number = (int(found.group(1)), int(found.group(2)))
+    if number < _SAFE_BARE_SINCE:
+        return [
+            Check(
+                name,
+                INFO,
+                f"git {number[0]}.{number[1]} has no safe.bareRepository setting (git 2.38 and "
+                "later do): a directory that looks like a repository (HEAD, config, objects/, "
+                "refs/) can make the git commands the default policy allows run programs its "
+                "config names",
+            )
+        ]
+    asked = ask(["config", "--show-scope", "--get-all", "safe.bareRepository"])
+    if asked is None or asked[0] not in (0, 1):
+        return [Check(name, INFO, "git did not say what safe.bareRepository is set to")]
+    value = ""
+    for line in asked[1].splitlines():
+        scope, _, text = line.partition("\t")
+        if scope in ("system", "global"):  # the last one wins; git ignores a repository's own
+            value = text.strip()
+    if value.lower() == "explicit":
+        return [
+            Check(
+                name,
+                OK,
+                "safe.bareRepository=explicit: git refuses a directory that only looks like a "
+                "repository",
+            )
+        ]
+    return [
+        Check(
+            name,
+            WARN,
+            f"git's safe.bareRepository is {repr(value) if value else 'not set'}: in any directory "
+            "that holds HEAD, config, objects/ and refs/, the git commands the default policy "
+            "allows (git status, git show ...) run the programs that config names; such a "
+            "directory can be created inside the project with steps the default policy allows, "
+            "and a cloned repository can contain one",
+            _SAFE_BARE_FIX,
+        )
+    ]
+
+
 def check_environment() -> list[Check]:
     checks: list[Check] = []
     if "ANTHROPIC_API_KEY" in os.environ:  # presence only: the value is never read or shown
@@ -1250,6 +1341,7 @@ def run_checks(project_dir: str, home: str | None = None, *, dir_given: bool = T
     checks += _guard("workspace-trust", lambda: check_workspace_trust(project_dir))
     checks += _guard("claude-code", check_claude_code)
     checks += _guard("environment", check_environment)
+    checks += _guard("git-bare-repository", check_git_bare_repository)
     checks += _guard("activity", lambda: check_activity(home, project_dir))
     return checks
 
