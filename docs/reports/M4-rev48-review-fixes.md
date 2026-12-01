@@ -118,7 +118,7 @@
 - 复审里子代理报、没有重做的几个存活的变异（平台列表只看长度、只问第一个 shell）：这次补了程序名大小写、PowerShell 解析器就绪时的检查 5 / 7、显示的调用处；另两个没有补。
 - O-5（没有子命令、靠选项运行命令的程序）、`cargo +工具链`：照旧。
 - 在线模式（`policy add`）与真实后端的基准：要使用者自己的密钥。提示词没有改，仍是版本 3。
-- 没有复审。真实宿主里没有跑。`doctor` 的新检查只在这台机器的 git 2.48.1 上试过一次（结果是"没设"，警告）。
+- 没有复审。真实宿主里没有跑。`doctor` 的新检查只在这台机器的 git 2.48.1 上试过一次（结果是"没设"，警告）。（2026-11-30 补充：之后这台机器设了这一项，又试了一次，结果是 ok，见第 7 节。）
 
 ## 6. 全量测试
 
@@ -145,3 +145,28 @@
 被这次改动碰到的旧测试只有第 4 节列的 3 处，都是在跑全量之前、跑相关文件时发现的。
 
 没有做的：真实宿主里没有跑；冒烟脚本没有跑（这次没有改钩子、会话层和发送闸门）。
+
+## 7. 之后的实测：这台机器设了 `safe.bareRepository=explicit`（2026-11-30，推送之后）
+
+使用者问 O-6 在这台机器上有没有完成。这次查的时候，用户级配置里已经是 `explicit`（不是开发 agent 设的；第 4、5 节写的"没有设、结果是警告"是当时的情况）。代码和策略没有改。脚本在 scratchpad 的 `o6_check\` 里。
+
+- **设置与 `doctor`**：`git config --show-scope --get-all safe.bareRepository` 给出 `global explicit`，git 2.48.1。`check_git_bare_repository()`（库函数，不是命令行）的结果是 ok。
+- **真实的 git**（`real_git_machine.sh`，复审的两种布局；配置里点名的程序只往日志写一行）。同一个脚本跑两遍：一遍用这台机器的配置，一遍把用户级和系统级配置都挡在外面（复审当时量的情形）。
+
+  | 写法 | 配置挡在外面 | 这台机器的配置 |
+  |---|---|---|
+  | `cd x && git status`、`cd x && git diff`（自己建的 `x`） | 程序被运行 | git 拒绝（`cannot use bare repository`）或不认它是仓库，没有运行 |
+  | 工作目录在 `x` 里跑 `git status` | 程序被运行 | git 拒绝，没有运行 |
+  | `git -C x status` | 程序被运行 | git 拒绝，没有运行 |
+  | `cd vendor/lib && git show HEAD`、`git log -p`，工作目录在 `vendor/lib` 里，`git -C vendor/lib show HEAD`（提交进来的布局） | 程序被运行 | git 拒绝，没有运行 |
+  | `git --git-dir=x status`、`git --git-dir=. show HEAD`、`git --bare show HEAD` | 程序被运行 | 程序仍被运行 |
+
+  最后一行 git 不拦：这几种写法算明确指定。它们在门里是灰色（修订 48 的 `git-other-repository`，修订 49 加了 `--bare`），不由规则放行。
+- **门的判决**（复审的 `chain.py` 在现在的代码上重跑）：`cd x && git status`、工作目录在 `x` 或 `vendor/lib` 里的 `git status`、`git show HEAD`、`git log -p`，三种会话里仍然都放行；`git --bare …`、`git -C x …`、`git --git-dir=x …` 是灰色。和修订 49 写的一样，门没有堵。
+- **同一条命令把这个设置关掉的写法**（`override.py`，默认策略，新会话和污染会话各判一次）：20 种写法里没有一种由规则放行。
+  - 灰色 17 种：`git -c safe.bareRepository=all`；命令前缀 `GIT_CONFIG_GLOBAL=`、`GIT_CONFIG_COUNT=…`、`GIT_CONFIG_PARAMETERS=`、`HOME=`、`XDG_CONFIG_HOME=`、`GIT_DIR=`；`export` 之后再跑；`env GIT_CONFIG_GLOBAL=…`、`env -u HOME`；PowerShell 的 `$env:GIT_CONFIG_GLOBAL`、`$env:HOME`、`$env:USERPROFILE`。
+  - 问 3 种：`git config --global --unset safe.bareRepository`、`git config --global safe.bareRepository all`（Bash 两种都判了，PowerShell 判了前一种）。
+  - 用文件工具写 `~/.gitconfig`（Write、Edit）：问。
+  - 这些只是判决，没有拿真实的 git 逐条量它们是不是真的能关掉这个设置。
+
+结论：这台机器上，O-6 的每种写法都有一层管着：`cd` 进去和 `-C` 由 git 拒绝，`--git-dir`、`--bare` 在门里是灰色。这靠的是 git 的设置，不是 boundkeep；没设这一项的机器上第 5 节第一条照旧成立。

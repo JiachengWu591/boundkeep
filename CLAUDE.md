@@ -605,6 +605,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - `doctor.py`：新检查项 `git-bare-repository`，`safe.bareRepository` 在系统级和用户级配置里不是 `explicit` 就警告（O-6）。boundkeep 不改 git 的配置。
   - 默认策略：六条 git 放行规则的 `flags_none` 加 `--bare`；`allow-git-read-only` 的注释改对。规则条数不变。
   - **O-6 没有在门里堵**：没设 `safe.bareRepository=explicit` 的机器上，项目里建一个长得像仓库的目录、`cd` 进去跑 `git status`，默认策略仍然每一步都放行。"git 不在项目根上运行就灰色"要先量代价，没有做。
+  - **这台机器已经设了**（2026-11-30 推送之后查的，记录第 7 节）：用户级配置里 `safe.bareRepository=explicit`，`doctor` 的检查是 ok。真实的 git 实测：`cd x && git status`、工作目录在里面、`git -C x`、`vendor/lib` 的布局都被 git 拒绝，没有程序被运行；`git --git-dir=x`、`git --bare` git 不拦（算明确指定），它们在门里是灰色。同一条命令把这个设置关掉的 20 种写法（`-c`、`GIT_CONFIG_GLOBAL=`、`HOME=`、`git config --global --unset` 等）默认策略都不放行（灰色 17、问 3，只量了判决）。门的判决没有变。
   - 没有照复审做的一处：检查 7 "问归一化层时带上组名"。归一化层对 `docker manifest` 整组打联网标记，带上组名去问，`docker` 的每个子命令都会被判成联网；只列 `manifest` 的子命令又会拒绝点名 `docker inspect` 的 allow。写进了检查 7 的已知局限。
   - 上一条里"对 `docker`、`podman`、包管理器只放行 `--version`"不准：默认策略放行的是 `git`、`docker`、`npm`、`cargo`、`pip` 的 `--version`，`podman`、`gh`、`brew`、`apt`、`dnf` 的是灰色。修订 48 的记录里三处加了更正。
   - 验证：新测试 295 条（在改之前的代码上 239 条失败），改了 3 条旧测试；变异 75 个抓到 74 个，1 个等价（第一轮存活的另外两个补了测试）；新旧两棵树在 26984 条命令的网格上比，变松的只有有意放开的 `git -c pager.<命令>=<假>` 52 条，默认判决由放行变成灰色 20 条（都是 `git --bare`），由灰色变成问 393 条，污染来源只增不减（多 828 条）；复审的用例文件重跑，R48-4 的写法都不再由规则放行；评测两种配置的汇总逐项相同，基准（假后端）50 行逐行相同（50/50、11/11、21/40）；真实的 docker 29.8.2 和 npm 11.6.1 量了选项的位置和环境变量。全量分六段跑，不是一个进程：31775 passed、169 skipped、0 failed，合计与收集到的 31944 条相同；六段都一次跑完，各段用时合计 1:30:48，开始和结束时代码的哈希相同（这之前还有一遍用来找被碰到的旧测试，结果相同，之后改过测试，不算）。ruff、mypy 通过。
@@ -612,7 +613,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 没有复审，真实宿主里没有跑。
   - **教训：把一类写法判成灰色时，先问"同一个选项换个位置还有没有效"：子命令之前、子命令之后、环境变量是三个位置。探针里一条本来只当无害对照的 `dnf list --installed --setopt=x=y` 仍由规则放行，才看出只堵"之前"等于没堵。对照行也要逐条看，不只看攻击行。**
   - **教训：复审的建议照做之前，先量它会碰到什么：给 `docker manifest` "带上组名去问"，结果是 `docker` 的每个子命令都被拒绝。**
-- **下一步**：修订 48 的复审报告和修订 49 已推送（代码 `58795ed`，文档 `5bcdcb9`）；修订 49 没有复审。O-6 在门里堵不堵（要先量代价）等你定。建议在自己的终端里运行一次 `git config --global safe.bareRepository explicit`。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **下一步**：修订 48 的复审报告和修订 49 已推送（代码 `58795ed`，文档 `5bcdcb9`）；修订 49 没有复审。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
