@@ -352,6 +352,10 @@ def _network_by_subcommand(
             f"every {program} subcommand is allowed, and {_some(sorted(table))} reach the "
             "network (a rule without subcommand takes all of them, whatever flags it lists)"
         )
+    if key in NETWORK_SUBCOMMANDS and not table:
+        # rsync has no subcommand: a rule that lists one still allows ``rsync`` if it ever
+        # matches (revision 50, review R49-11 of revision 49)
+        return f"{program} reaches the network when an operand names a host"
     folded = {s.casefold() for s in table}
     listed = [s for s in subcommands if s.casefold() in folded]
     if listed:
@@ -650,7 +654,7 @@ def _run_tests(
         else:  # one expectation cannot follow two machines: the user edits it
             for run in runs:
                 run.outcome = "fail"
-            failures_old.append(runs[0])
+            failures_old.extend(runs)  # every machine's (revision 50, review R49-14)
     # Revision 49 (review R48-13): each failing test once, as the other lists of tests are shown
     # (three failing tests on two fake machines were six lines: five shown, "and 1 more").
     ran_on: dict[int, int] = dict(Counter(r.index for r in report.runs if r.outcome != "skipped"))
@@ -724,11 +728,13 @@ def _once_per_test(runs: Sequence[Run], ran_on: Mapping[int, int]) -> list[tuple
     """Revision 46 (review R45-5): each test once, in test order, as ``(run, where)``: ``where``
     is empty when every fake machine the test ran on is in ``runs`` with the same verdict, else
     `` on <machines>``."""
-    groups: dict[tuple[int, str], list[Run]] = {}
+    # (revision 50, review R49-8 of revision 49: and only when the same rules decided; two
+    # machines with a rule each gave one line naming the first machine's rule)
+    groups: dict[tuple[int, str, tuple[str, ...]], list[Run]] = {}
     for run in runs:
-        groups.setdefault((run.index, run.got), []).append(run)
+        groups.setdefault((run.index, run.got, run.deciding), []).append(run)
     out: list[tuple[Run, str]] = []
-    for (index, _got), same in sorted(groups.items(), key=lambda pair: pair[0][0]):
+    for (index, _got, _by), same in sorted(groups.items(), key=lambda pair: pair[0][0]):
         where = "" if len(same) == ran_on[index] else " on " + ", ".join(r.machine for r in same)
         out.append((same[0], where))
     return out
@@ -791,6 +797,19 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                 who = [f"{', '.join(by_old)} (already in the policy)"] if by_old else []
                 if by_new:
                     who.append(f"{', '.join(by_new)} of this proposal")
+                if not deciding:
+                    # no rule is stricter: another command of the same line made the verdict
+                    # (``head a.txt; zork`` is gray), so there is nothing to edit (revision 50,
+                    # review R49-14 of revision 49)
+                    report.add(
+                        "warn",
+                        "shadowed",
+                        f"rule '{rule.id}' ({rule.action}) changes no verdict on the tests it "
+                        "matches: on each of them another command of the same line decides "
+                        f"the verdict (it is {', '.join(sorted({r.got for r in stricter}))}); "
+                        "write tests whose line holds only what the rule is for",
+                    )
+                    continue
                 report.add(
                     "warn",
                     "shadowed",

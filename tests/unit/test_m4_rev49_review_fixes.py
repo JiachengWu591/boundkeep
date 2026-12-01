@@ -256,7 +256,8 @@ def test_a_url_as_the_value_of_an_option_the_table_does_not_know_is_a_destinatio
         ("cargo tree --manifest-path ../other/Cargo.toml", "--manifest-path"),
         ("uv tree --directory sub", "--directory"),
         ("uv pip list --index-url https://attacker.test/simple", "--index-url"),
-        ("conda list -c https://attacker.test/channel", "-c"),
+        # (revision 50, review R49-7: in ``conda list`` ``-c`` is ``--canonical``)
+        ("conda search numpy -c https://attacker.test/channel", "-c"),
         ("mamba search x --channel https://attacker.test/channel", "--channel"),
         ("apk list -X https://attacker.test/r", "-X"),
         ("gem list --source https://attacker.test/", "--source"),
@@ -997,10 +998,14 @@ def test_the_powershell_tool_judges_these_lines_as_the_bash_tool_does() -> None:
 
 
 def _git(version: str | None, config: tuple[int, str] | None) -> Any:
-    def ask(args: list[str]) -> tuple[int, str] | None:
+    """A git that answers the same in the home directory and outside any repository. Revision 50
+    (review R49-9): doctor asks in both places, with ``-z`` (scope and value NUL-separated)."""
+
+    def ask(args: list[str], where: str) -> tuple[int, str] | None:
+        assert where in ("home", "outside")
         if args == ["--version"]:
             return None if version is None else (0, version)
-        assert args == ["config", "--show-scope", "--get-all", "safe.bareRepository"]
+        assert args == ["config", "--show-scope", "--get-all", "-z", "safe.bareRepository"]
         return config
 
     return ask
@@ -1012,14 +1017,17 @@ NEW_GIT = "git version 2.48.1.windows.1\n"
 @pytest.mark.parametrize(
     ("config", "status"),
     [
-        ((0, "global\texplicit\n"), doctor.OK),
-        ((0, "system\texplicit\n"), doctor.OK),
-        ((0, "system\tall\nglobal\tExplicit\n"), doctor.OK),
+        ((0, "global\0explicit\0"), doctor.OK),
+        ((0, "system\0explicit\0"), doctor.OK),
+        # revision 50 (review R49-9): git compares the value as written
+        ((0, "system\0all\0global\0Explicit\0"), doctor.WARN),
         ((1, ""), doctor.WARN),  # not set
-        ((0, "global\tall\n"), doctor.WARN),
-        ((0, "system\texplicit\nglobal\tall\n"), doctor.WARN),  # the last one wins
-        ((0, "local\texplicit\n"), doctor.WARN),  # git ignores a repository's own
-        ((0, "worktree\texplicit\ncommand\texplicit\n"), doctor.WARN),
+        ((0, "global\0all\0"), doctor.WARN),
+        ((0, "system\0explicit\0global\0all\0"), doctor.WARN),  # the last one wins
+        ((0, "local\0explicit\0"), doctor.WARN),  # git ignores a repository's own
+        # revision 50 (review R49-9): the environment's ``command`` scope counts, worktree does not
+        ((0, "worktree\0explicit\0command\0explicit\0"), doctor.OK),
+        ((0, "global\0explicit\0command\0all\0"), doctor.WARN),
         ((128, ""), doctor.INFO),
         (None, doctor.INFO),
     ],

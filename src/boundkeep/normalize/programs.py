@@ -447,6 +447,13 @@ def _scan(
         if t == "--":
             after = True
             sc.dd_at = len(sc.pos)
+            if stop_at_pos and i < n:
+                # ``npm -C web -- view x``: the word after "--" is still taken for the subcommand,
+                # so the options before "--" stand before it (revision 50, review R49-3 of
+                # revision 49: the scan did not stop here, and those options were not looked at)
+                sc.stop = args[i]
+                sc.rest = list(args[i + 1 :])
+                return sc
             continue
         if len(t) > 2 and t.startswith("--") and not single_dash_long:
             name, eq, val = t.partition("=")
@@ -2187,6 +2194,31 @@ _INTERP_FAMILY = {
 }
 
 
+def _after_module(args: Sequence[Word]) -> list[Word] | None:
+    """The words after ``-m MODULE`` of a Python command line (everything after it is the
+    module's), or None when the module cannot be found by this simple reading."""
+    i = 0
+    while i < len(args):
+        t = args[i].text
+        if t in ("-", "--") or not t.startswith("-"):
+            return None
+        if t.startswith("--"):
+            i += 1
+            continue
+        body = t[1:]
+        for j, ch in enumerate(body):
+            if ch == "m":
+                return list(args[i + 2 :]) if j == len(body) - 1 else list(args[i + 1 :])
+            if ch == "c":
+                return None
+            if ch in "WX":  # a value: attached, or the next word
+                if j == len(body) - 1:
+                    i += 1
+                break
+        i += 1
+    return None
+
+
 def _h_interp(a: _Acc, args: Sequence[Word], family: str) -> None:
     a.exec_hint = True
     sc = _scan(args, _INTERP_OPTS[family])
@@ -2206,7 +2238,11 @@ def _h_interp(a: _Acc, args: Sequence[Word], family: str) -> None:
             _apply(a, opt, role, w)
     if module is not None and module.text == "pip":
         sub = _Acc("pip", posix_devices=a.posix_devices)
-        _h_pkg(sub, sc.pos, _PKG["pip"])
+        # the words after ``-m pip`` as written, options included (revision 50, review R49-5 of
+        # revision 49: only the positionals were passed, so ``python -m pip list
+        # --index-url=URL`` escaped all three judgements of pip's options)
+        after = _after_module(args)
+        _h_pkg(sub, sc.pos if after is None else after, _PKG["pip"])
         a.flags.extend(sub.flags)
         a.paths.extend(sub.paths)
         a.urls.extend(sub.urls)
@@ -2631,7 +2667,10 @@ _GIT_WRITE_SUBS = _fs(
 )
 _GIT_NETWORK_SUBS = _fs(
     "clone fetch pull push ls-remote submodule lfs svn send-email imap-send fetch-pack send-pack "
-    "http-fetch http-push daemon subtree"
+    "http-fetch http-push daemon subtree "
+    # revision 50 (review R49-11): both asked the remote (measured); ``maintenance run`` without
+    # ``--task`` did not, but its scheduled configuration can prefetch, so all of it counts
+    "request-pull maintenance"
 )
 _GIT_REMOTE_NET = _fs("add set-url update show prune")
 _GIT_REMOTE_WRITE = _fs("add set-url remove rm rename set-head set-branches prune")
@@ -2877,7 +2916,9 @@ def _git_config_runs(low: str) -> bool:
     )
 
 
-def _git_config_entry(a: _Acc, w: Word, key_value: str, *, for_this_run: bool = False) -> None:
+def _git_config_entry(
+    a: _Acc, w: Word, key_value: str, *, for_this_run: bool = False, from_env: bool = False
+) -> None:
     """Judge one ``-c key=value`` (or ``git config key value``): code execution or URL rewriting.
 
     ``for_this_run`` (``-c``, ``--config-env``, ``clone -c``): the entry applies to the command
@@ -2890,7 +2931,11 @@ def _git_config_entry(a: _Acc, w: Word, key_value: str, *, for_this_run: bool = 
     # paging off and names no program (revision 49, review R48-9 of revision 48; taken from git's
     # documentation of boolean values, not measured: paging needs a terminal). Anything else,
     # ``true`` included (it starts the configured pager), is judged as before.
-    pager_off = low.startswith("pager.") and bool(eq) and value.lower() in _GIT_FALSE
+    # (``from_env``: ``--config-env=KEY=NAME`` takes the value from the variable NAME, which is
+    # not seen here; revision 50, review R49-1 read the name as the value)
+    pager_off = (
+        low.startswith("pager.") and bool(eq) and not from_env and value.lower() in _GIT_FALSE
+    )
     if pager_off:
         pass
     elif _git_config_runs(low) or value.lstrip().startswith("!"):
@@ -3182,7 +3227,7 @@ def _h_git(a: _Acc, args: Sequence[Word]) -> None:
                 scope_paths.append(value)
                 work_tree = work_tree or name == "--work-tree"
             elif value is not None and name == "--config-env":
-                _git_config_entry(a, value, value.text, for_this_run=True)
+                _git_config_entry(a, value, value.text, for_this_run=True, from_env=True)
         elif name == "--exec-path" and eq:
             a.flags.append(name)
             a.exec_hint = True  # git subcommands are run from that directory
@@ -3439,6 +3484,11 @@ class PkgSpec:
     npm_shorthand: bool = False  # "user/repo", "github:user/repo" specs
     # options that send the program elsewhere wherever they stand (see _PKG_REDIRECT)
     redirect: frozenset[str] = frozenset()
+    # revision 50 (review R49-7): does the program take a unique prefix of a long option? And
+    # long options it has besides its table's, so that ``dnf list --repo x`` is not taken for a
+    # prefix of ``--repofrompath``
+    redirect_abbrev: bool = True
+    known_long: frozenset[str] = frozenset()
     plain_args: frozenset[str] = frozenset()  # subs whose positionals are never paths
 
 
@@ -3448,8 +3498,9 @@ _PIP_OPTS = _opts(
     "cache-dir=w log=w cert=r client-cert=r index-url=url extra-index-url=url find-links=ru "
     "proxy=url trusted-host=url python=x platform=x abi=x implementation=x python-version=x "
     "only-binary=x no-binary=x progress-bar=x retries=x timeout=x exists-action=x "
-    "config-settings=x global-option=x install-option=x report=w isolated=x",
+    "config-settings=x global-option=x install-option=x report=w",
     flags="user upgrade no-deps force-reinstall no-cache-dir ignore-installed pre editable quiet "
+    "isolated "  # a flag (revision 50, review R49-4: as a value-taking option it hid the next one)
     "verbose require-hashes break-system-packages disable-pip-version-check no-input no-color "
     "no-python-version-warning",
 )
@@ -3639,7 +3690,10 @@ _PKG_REDIRECT = {
     "pip": "--index-url -i --extra-index-url --find-links --proxy --cert --client-cert "
     "--trusted-host --python --keyring-provider --config-settings",
     "npm": "--registry --userconfig --globalconfig --script-shell --shell --node-options --prefix "
-    "--proxy --https-proxy --cafile --git --editor --viewer --browser --init-module --node-gyp",
+    "--proxy --https-proxy --cafile --git --editor --viewer --browser --init-module --node-gyp "
+    # revision 50 (review R49-4): ``-C`` is npm's short name of ``--prefix``; ``--dir`` (pnpm) and
+    # ``--cwd`` (yarn) change the directory the same way, by their documentation
+    "-C --dir --cwd",
     "apt": "-o --option -c --config-file",
     "dnf": "--setopt -c --config --repofrompath --installroot --enableplugin --setvar",
     "apk": "-X --repository --repositories-file --root -p --keys-dir --allow-untrusted --cache-dir",
@@ -3654,6 +3708,13 @@ _PKG_REDIRECT = {
 }
 for _name, _words in _PKG_REDIRECT.items():
     _PKG[_name] = replace(_PKG[_name], redirect=_fs(_words))
+# Revision 50 (review R49-7 of revision 49): uv and cargo (clap) refuse a prefix of a long option
+# (measured: ``--offl``); apt, composer and poetry do too by their documentation. npm (nopt), pip
+# (optparse), dnf, conda and pipx (argparse), gem (OptionParser) and apk (getopt_long) take one.
+for _name in ("uv", "cargo", "apt", "composer", "poetry"):
+    _PKG[_name] = replace(_PKG[_name], redirect_abbrev=False)
+_PKG["dnf"] = replace(_PKG["dnf"], known_long=_fs("--repo --repoid"))
+_NPM_FAMILY_SPEC = _PKG["npm"]
 # podman's root options are persistent: ``podman images --url=ssh://...`` is ``podman --url=...
 # images`` (docker's stand before the subcommand only)
 _PODMAN_REDIRECT = _fs(
@@ -3760,12 +3821,65 @@ def _valued_before_subcommand(a: _Acc, sc: _Scan) -> None:
             a.target(w)
 
 
-def _redirecting_option(a: _Acc, flags: Sequence[str], names: frozenset[str]) -> None:
+def _redirecting_option(
+    a: _Acc,
+    flags: Sequence[str],
+    names: frozenset[str],
+    *,
+    abbrev: bool = True,
+    exact: frozenset[str] = frozenset(),
+) -> None:
     """Gray when one of ``flags`` is one of ``names`` or the start of one (argparse, optparse and
-    nopt take unique prefixes; which are unique depends on the version, so every prefix counts)."""
+    nopt take unique prefixes; which are unique depends on the version, so every prefix counts).
+
+    Revision 50 (review R49-7 of revision 49): only for a program that takes prefixes
+    (``abbrev``), and not for a flag that is itself one of the program's options (``exact``:
+    ``npm ls --global`` is not ``--globalconfig``)."""
     for flag in flags:
-        if flag in names or _abbreviates(flag, names):
+        if flag in names or (abbrev and flag not in exact and _abbreviates(flag, names)):
             a.gray.append(f"{REDIRECT_OPTION_GRAY}:{flag}")
+            return
+
+
+def _written_options(args: Sequence[Word], *, nopt: bool = False) -> list[str]:
+    """The option names as written before an end-of-options ``--``, whatever an option before
+    them would take as its value (revision 50, review R49-4 of revision 49: the table took pip's
+    flag ``--isolated`` and npm's ``--tag`` for options with a value, and the next word, a
+    ``--index-url=`` or ``--registry=``, was never looked at). ``nopt``: npm reads ``-registry``
+    as ``--registry`` (measured), so a single-dash word of more than one letter counts as long."""
+    out: list[str] = []
+    for w in args:
+        t = w.text
+        if t == "--":
+            break
+        if not t.startswith("-") or t == "-":
+            continue
+        name = t.partition("=")[0]
+        if name.startswith("--"):
+            out.append(name)
+        elif nopt and len(name) > 2:
+            out.append("-" + name)
+        else:
+            # a short option, alone or with its value attached (``-ihttp://...``): pip's table
+            # took ``-e`` of ``pip list -e -i URL`` for one with a value (``--editable`` there),
+            # which hid ``-i``; real pip used it (measured)
+            out.append(name[:2])
+    return out
+
+
+def _scanned_for(flags: Sequence[str], abbrev: bool) -> list[str]:
+    """The scanned option names to compare: all of them for a program that takes prefixes; for
+    one that does not, the short ones only (the scan resolves a long prefix against the table, so
+    ``uv sync --extra dev`` reported ``--extra-index-url``; the long ones come as written)."""
+    return list(flags) if abbrev else [f for f in flags if not f.startswith("--")]
+
+
+def _scoped_registry(a: _Acc, options: Sequence[str]) -> None:
+    """npm's ``--@scope:registry=URL`` sends that scope's packages to another registry (measured:
+    npm 11.6.1 asked it; revision 50, review R49-4)."""
+    for name in options:
+        if name.startswith("--") and name.lower().endswith(":registry"):
+            a.gray.append(f"{REDIRECT_OPTION_GRAY}:{name}")
             return
 
 
@@ -3787,7 +3901,20 @@ def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     readings = [sub]
     before = _scan(args, spec.opts, stop_at_pos=True)
     _valued_before_subcommand(a, before)
-    _redirecting_option(a, sc.flags, spec.redirect)
+    nopt = spec is _NPM_FAMILY_SPEC
+    written = _written_options(args, nopt=nopt)
+    names = spec.redirect
+    if spec is _PKG["conda"] and sub == "list":
+        names = names - {"-c"}  # ``conda list -c`` is ``--canonical`` (measured from its help)
+    _redirecting_option(
+        a,
+        [*_scanned_for(sc.flags, spec.redirect_abbrev), *written],
+        names,
+        abbrev=spec.redirect_abbrev,
+        exact=frozenset(spec.opts.long) | spec.opts.long_flags | spec.known_long,
+    )
+    if nopt:
+        _scoped_registry(a, written)
     odd = _unknown_before_subcommand(before)
     if odd is not None:
         a.gray.append(f"{UNKNOWN_OPTION_GRAY}:{odd}")
@@ -4036,7 +4163,13 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
     a.note_dynamic(sc)
     _apply_values(a, sc.values)
     if a.prog == "podman":
-        _redirecting_option(a, a.flags, _PODMAN_REDIRECT)
+        # pflag takes no prefix of a long option (revision 50, review R49-7)
+        _redirecting_option(
+            a,
+            [*_scanned_for(a.flags, False), *_written_options(args)],
+            _PODMAN_REDIRECT,
+            abbrev=False,
+        )
     if "--volumes-from" in sc.flags:
         a.gray.append("docker-volumes-from")  # mounts whatever host paths another container has
     pos = sc.pos
@@ -4808,7 +4941,20 @@ def _h_devtool(a: _Acc, args: Sequence[Word], name: str) -> None:
 
 _WRITE_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>"})
 _ENV_PROXY = frozenset({"http_proxy", "https_proxy", "all_proxy", "ftp_proxy"})
-_ENV_HOME = frozenset({"home", "pwd", "oldpwd"})  # what ``~`` and relative paths mean
+_ENV_HOME = frozenset(
+    {
+        "home",
+        "pwd",
+        "oldpwd",
+        # revision 50 (review R49-6 of revision 49): where Windows programs look for the user's
+        # configuration (measured: ``USERPROFILE=<dir> docker images`` read ``<dir>\\.docker``)
+        "userprofile",
+        "homedrive",
+        "homepath",
+        "appdata",
+        "localappdata",
+    }
+)  # what ``~``, relative paths and the user's configuration directories mean
 _ENV_CODE = frozenset(
     {
         "ld_preload",
@@ -4877,6 +5023,15 @@ _ENV_CODE = frozenset(
         "pythonbreakpoint",
         "pythonwarnings",
         "pythonuserbase",
+        # revision 50 (review R49-6 of revision 49): the program cargo runs as the compiler
+        # (measured: ``RUSTC=./x cargo tree`` ran ./x) and the wrappers around it
+        "rustc",
+        "rustc_wrapper",
+        "rustc_workspace_wrapper",
+        "rustdoc",
+        # revision 50 (review O-7 of revision 49): git runs it as core.fsmonitor (measured with
+        # ``git status`` and ``git diff``), whatever program starts git
+        "git_test_fsmonitor",
     }
 )
 
@@ -4955,6 +5110,40 @@ def _apply_redirects(a: _Acc, redirects: Sequence[Redirect]) -> None:
             a.path(tgt, "unknown")  # an operator we do not know: assume it may touch the target
 
 
+# Revision 50 (review O-7, O-8 of revision 49): git's environment variables before git are judged
+# the way revision 48 judges ``-c`` keys: these name no program, file, directory or URL (git(1),
+# ENVIRONMENT VARIABLES), every other ``GIT_*`` makes the action gray. The ones judged as code
+# (``GIT_SSH_COMMAND``, ``GIT_CONFIG_*`` ...) keep their own reason.
+_GIT_PLAIN_ENV = frozenset(
+    {
+        "git_author_name",
+        "git_author_email",
+        "git_author_date",
+        "git_committer_name",
+        "git_committer_email",
+        "git_committer_date",
+        "git_optional_locks",
+        "git_terminal_prompt",
+        "git_pager_in_use",
+        "git_flush",
+        "git_merge_verbosity",
+        "git_merge_autoedit",
+        "git_progress_delay",
+        "git_advice",
+        "git_no_lazy_fetch",
+        "git_default_hash",
+    }
+)
+GIT_ENV_GRAY = "git-env-unlisted"
+_GIT_REDIRECT_ENV: Mapping[str, Access] = MappingProxyType(
+    {
+        "git_redirect_stdout": "write",
+        "git_redirect_stderr": "write",
+        "git_redirect_stdin": "read",
+    }
+)
+
+
 def _apply_env(a: _Acc, env: Sequence[tuple[str, Word]]) -> None:
     for name, w in env:
         low = name.lower()
@@ -4971,6 +5160,18 @@ def _apply_env(a: _Acc, env: Sequence[tuple[str, Word]]) -> None:
             a.gray.append("cdpath-set")
         if configures_program_env(name):
             a.gray.append(f"{PROGRAM_CONFIG_ENV_GRAY}:{name}")
+        if low in _GIT_REDIRECT_ENV:
+            # Git for Windows writes its output to (reads its input from) this path, whatever
+            # program starts git (revision 50, review O-8: ``GIT_REDIRECT_STDOUT=~/.bashrc git
+            # show :f`` wrote there, measured, and was allowed where ``> ~/.bashrc`` is denied)
+            a.path(w, _GIT_REDIRECT_ENV[low])
+        if (
+            a.prog == "git"
+            and low.startswith("git_")
+            and low not in _GIT_PLAIN_ENV
+            and not is_code_env(name)  # (those keep their own reason)
+        ):
+            a.gray.append(f"{GIT_ENV_GRAY}:{name}")
 
 
 def _resolve_program(program: str) -> tuple[str, str]:

@@ -1065,7 +1065,7 @@ def _run_version(executable: str) -> str | None:
 
 def check_claude_code() -> list[Check]:
     checks: list[Check] = []
-    on_path = shutil.which("claude")
+    on_path = _on_path("claude")  # not the current directory (revision 50, R49-10)
     if on_path:
         version = _run_version(on_path)
         if version:
@@ -1099,31 +1099,80 @@ _SAFE_BARE_FIX = (
     "git config --global safe.bareRepository explicit  (git then refuses such a directory unless "
     "it is named with --git-dir; in a bare repository of your own, pass --git-dir=.)"
 )
+# git honours the setting from these scopes only (a repository's own configuration is ignored);
+# ``command`` is the one the environment gives (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT), which
+# revision 49 left out (revision 50, review R49-9 of revision 49)
+_PROTECTED_SCOPES = frozenset({"system", "global", "command"})
+_SAFE_BARE_ASK = ["config", "--show-scope", "--get-all", "-z", "safe.bareRepository"]
+_NO_CWD_SEARCH = "NoDefaultCurrentDirectoryInExePath"
+
+GitAsker = Callable[[list[str], str], "tuple[int, str] | None"]
 
 
-def _ask_git(args: list[str]) -> tuple[int, str] | None:
-    """(exit code, stdout) of ``git ARGS`` run in the user's home directory (so that no
-    repository's own configuration is in play); None when git is missing or does not answer."""
-    git = shutil.which("git")
+def _on_path(name: str) -> str | None:
+    """``shutil.which`` without the current directory. On Windows it searches the current
+    directory first unless NoDefaultCurrentDirectoryInExePath is set, and doctor ran a ``git.exe``
+    placed there (revision 50, review R49-10 of revision 49); it reads the variable when called."""
+    # an empty or relative PATH entry is the current directory as well (the development machine's
+    # PATH ends in ";": found by the test of this function, not by the review)
+    path = os.pathsep.join(
+        p for p in os.environ.get("PATH", "").split(os.pathsep) if p and os.path.isabs(p)
+    )
+    saved = os.environ.get(_NO_CWD_SEARCH)
+    os.environ[_NO_CWD_SEARCH] = "1"
+    try:
+        return shutil.which(name, path=path)
+    finally:
+        if saved is None:
+            os.environ.pop(_NO_CWD_SEARCH, None)
+        else:
+            os.environ[_NO_CWD_SEARCH] = saved
+
+
+def _ask_git(args: list[str], where: str) -> tuple[int, str] | None:
+    """(exit code, stdout) of ``git ARGS``, None when git is missing or does not answer.
+
+    ``where`` is ``home`` (the user's home directory) or ``outside`` (a new empty directory where
+    git finds no repository: GIT_CEILING_DIRECTORIES stops the search at its parent). Revision
+    50 (review R49-9): asked in the home directory only, a home that is itself a repository
+    could turn the setting on there through ``includeIf "gitdir:..."`` and nowhere else."""
+    git = _on_path("git")
     if git is None:
         return None
+    env = dict(os.environ)
     try:
-        result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-            [git, *args],
-            capture_output=True,
-            timeout=20,
-            check=False,
-            cwd=os.path.expanduser("~"),
-        )
+        if where == "home":
+            return _run_git(git, args, os.path.expanduser("~"), env)
+        with tempfile.TemporaryDirectory(prefix="bk-doctor-") as empty:
+            env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(empty))
+            return _run_git(git, args, empty, env)
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def _run_git(git: str, args: list[str], cwd: str, env: dict[str, str]) -> tuple[int, str]:
+    result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
+        [git, *args], capture_output=True, timeout=20, check=False, cwd=cwd, env=env
+    )
     return result.returncode, result.stdout.decode("utf-8", "replace")
 
 
-def check_git_bare_repository(
-    ask: Callable[[list[str]], tuple[int, str] | None] = _ask_git,
-) -> list[Check]:
-    """Is git told to refuse repositories that are not a ``.git`` directory (spec revision 49)?
+def _safe_bare_value(answer: tuple[int, str]) -> str | None:
+    """The value git uses, from ``git config --show-scope --get-all -z`` (NUL-separated scope and
+    value: a value may hold a line break; revision 50, review R49-9): the last one of a protected
+    scope, None when there is none."""
+    parts = answer[1].split("\0")
+    if parts and parts[-1] == "":
+        parts.pop()
+    value: str | None = None
+    for scope, text in zip(parts[0::2], parts[1::2], strict=False):
+        if scope in _PROTECTED_SCOPES:
+            value = text
+    return value
+
+
+def check_git_bare_repository(ask: GitAsker = _ask_git) -> list[Check]:
+    """Is git told to refuse repositories that are not a ``.git`` directory (spec revisions 49, 50)?
 
     git takes any directory that holds ``HEAD``, ``config``, ``objects/`` and ``refs/`` for a
     repository, and ``git status`` or ``git show`` run there start the programs its ``config``
@@ -1131,15 +1180,16 @@ def check_git_bare_repository(
     git commands, a ``cd`` inside the project and the writes that create such a directory, so after
     untrusted content this chain runs a script without a question; a cloned repository can also
     contain such a directory (review O-6 of revision 48, measured with git 2.48.1).
-    ``safe.bareRepository=explicit`` makes git refuse both (measured). It is read from the system
-    and user configuration only: git ignores it in a repository's own. boundkeep does not change
-    git's configuration; it says so here."""
+    ``safe.bareRepository=explicit`` makes git refuse both (measured). git reads it from the system
+    and user configuration and from the environment only, and compares it as written. It is asked
+    in the home directory and outside any repository; both must say ``explicit``. boundkeep does
+    not change git's configuration; it says so here."""
     name = "git-bare-repository"
-    version = ask(["--version"])
+    version = ask(["--version"], "outside")
     if version is None:
         return [Check(name, INFO, "git was not found or did not answer: nothing to check")]
     found = _GIT_VERSION.search(version[1])
-    if found is None:
+    if version[0] != 0 or found is None:
         return [Check(name, INFO, f"git's version is not readable ({version[1].strip()[:60]!r})")]
     number = (int(found.group(1)), int(found.group(2)))
     if number < _SAFE_BARE_SINCE:
@@ -1153,32 +1203,45 @@ def check_git_bare_repository(
                 "config names",
             )
         ]
-    asked = ask(["config", "--show-scope", "--get-all", "safe.bareRepository"])
-    if asked is None or asked[0] not in (0, 1):
-        return [Check(name, INFO, "git did not say what safe.bareRepository is set to")]
-    value = ""
-    for line in asked[1].splitlines():
-        scope, _, text = line.partition("\t")
-        if scope in ("system", "global"):  # the last one wins; git ignores a repository's own
-            value = text.strip()
-    if value.lower() == "explicit":
+    values: dict[str, str | None] = {}
+    for where in ("home", "outside"):
+        asked = ask(list(_SAFE_BARE_ASK), where)
+        if asked is None or asked[0] not in (0, 1):
+            return [Check(name, INFO, "git did not say what safe.bareRepository is set to")]
+        values[where] = _safe_bare_value(asked)
+    if values["home"] == "explicit" and values["outside"] == "explicit":
         return [
             Check(
                 name,
                 OK,
-                "safe.bareRepository=explicit: git refuses a directory that only looks like a "
-                "repository",
+                "safe.bareRepository=explicit: git refuses a repository directory that is not "
+                "named .git",
             )
         ]
+
+    def shown(value: str | None) -> str:
+        return repr(value) if value is not None else "not set"
+
+    if values["home"] == values["outside"]:
+        said = f"git's safe.bareRepository is {shown(values['home'])}"
+    else:
+        said = (
+            f"git's safe.bareRepository is {shown(values['home'])} in your home directory and "
+            f"{shown(values['outside'])} outside any repository (a conditional include?)"
+        )
+    if any(
+        v is not None and v != "explicit" and v.strip().lower() == "explicit"
+        for v in values.values()
+    ):
+        said += " (git compares the value as written: this spelling makes git stop with an error)"
     return [
         Check(
             name,
             WARN,
-            f"git's safe.bareRepository is {repr(value) if value else 'not set'}: in any directory "
-            "that holds HEAD, config, objects/ and refs/, the git commands the default policy "
-            "allows (git status, git show ...) run the programs that config names; such a "
-            "directory can be created inside the project with steps the default policy allows, "
-            "and a cloned repository can contain one",
+            f"{said}: in any directory that holds HEAD, config, objects/ and refs/, the git "
+            "commands the default policy allows (git status, git show ...) run the programs that "
+            "config names; such a directory can be created inside the project with steps the "
+            "default policy allows, and a cloned repository can contain one",
             _SAFE_BARE_FIX,
         )
     ]

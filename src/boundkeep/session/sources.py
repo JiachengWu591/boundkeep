@@ -159,6 +159,18 @@ def moves_code(action: Action) -> bool:
         if reaches is None and first is not None:
             reaches = package_subcommand_network(family, first)
         return reaches is False
+    # Revision 50 (review R49-12 of revision 49): the other way round too. ``npm --before install
+    # view x``: the first reading installs, but real npm takes ``install`` for the (invalid) value
+    # of ``--before`` and runs ``view``, reading the registry (measured). A source when the next
+    # word reaches the network by the package tables and does not move code.
+    after = _next_word_after_subcommand(action)
+    if after is not None and after not in subs:
+        program = (action.program or "").casefold().removesuffix(".exe")
+        reaches = package_subcommand_network(program, after)
+        if reaches is None:
+            reaches = package_subcommand_network(family, after)
+        if reaches:
+            return False
     if family == "uv" and action.subcommand == "tool":
         return "run" not in action.args  # ``uv --quiet tool run x``: not peeled by the normalizer
     if family == "go" and action.subcommand == "run":
