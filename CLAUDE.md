@@ -613,7 +613,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 没有复审，真实宿主里没有跑。
   - **教训：把一类写法判成灰色时，先问"同一个选项换个位置还有没有效"：子命令之前、子命令之后、环境变量是三个位置。探针里一条本来只当无害对照的 `dnf list --installed --setopt=x=y` 仍由规则放行，才看出只堵"之前"等于没堵。对照行也要逐条看，不只看攻击行。**
   - **教训：复审的建议照做之前，先量它会碰到什么：给 `docker manifest` "带上组名去问"，结果是 `docker` 的每个子命令都被拒绝。**
-- **修订 49 的复审**（2026-11-30，`docs/reviews/M4-rev49-review.md`，和修订 50 的文档在同一个提交里，未推送；由修订 50 处理，见下一条；不是独立的，同一个会话做的，另请了两个只拿代码、规格、用法文档和新测试的子代理分别找错，它们报的每一条都换了输入重新量过）：修订 49 做到了它说要修的，记录里的数字都对得上；都没有修。
+- **修订 49 的复审**（2026-11-30，`docs/reviews/M4-rev49-review.md`，已提交并推送，和修订 50 的文档在同一个提交里（`87c7105`）；由修订 50 处理，见下一条；不是独立的，同一个会话做的，另请了两个只拿代码、规格、用法文档和新测试的子代理分别找错，它们报的每一条都换了输入重新量过）：修订 49 做到了它说要修的，记录里的数字都对得上；都没有修。
   - **范围之外、最要紧的两条**（M1c 起就有，新旧代码相同，只在 Bash 工具里，三种会话都放行）：
     - O-8（高，Windows）：`GIT_REDIRECT_STDOUT=<路径> git show :文件` 让 Git for Windows 把输出写到那个路径。先写一个项目里的文件、`git add`，就能把任意内容写到 `~/.boundkeep/policy.yaml`、`.claude/settings.json`、`~/.bashrc`、`.git/hooks/pre-commit`，默认策略放行；用 `>` 写前三个是拒绝。实测覆盖了一次性目录里的文件。
     - O-7（中）：`GIT_TEST_FSMONITOR=<命令> git status`（`git diff` 也是）运行那条命令，默认策略放行；`safe.bareRepository=explicit` 管不到。
@@ -624,7 +624,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 其余：检查 7 管不到 `openssl x509 -in 网址`、`git request-pull`、`git maintenance run --task=prefetch`（实测都连了）；污染来源的第二种读法在第一种搬运代码时不看（R49-12）；偏严的地方（`npm ls --global`、`uv sync --extra dev` 被当成前缀）；存活的变异和没测的写法。
   - **教训：给一类程序加"换配置的环境变量"名单时，回头看最常被放行的那个程序（git）的环境变量是怎么认的：修订 49 堵了 `DOCKER_HOST=`，git 前面的 `GIT_REDIRECT_STDOUT=` 能把内容写到策略文件上。**
   - **教训：按选项名比的名单，要把同一个选项的每种写法列全再量：`--` 之后、开关后面、单横线、短别名、`python -m` 入口。名单里的名字对，扫描读错了一个词，后面的就都看不到。**
-- **修订 49 复审之后的修复，规格修订 50**（2026-11-30，已提交、**未推送**：代码 `65c201f`，文档在其后一个提交，未打标签；记录 `docs/reports/M4-rev49-review-fixes.md`）：使用者说"按建议修"，O-7、O-8 按复审推荐的做法 B。先改 §8.1，再改代码。
+- **修订 49 复审之后的修复，规格修订 50**（2026-11-30，已提交并推送：代码 `65c201f`，文档 `87c7105`，未打标签；记录 `docs/reports/M4-rev49-review-fixes.md`）：使用者说"按建议修"，O-7、O-8 按复审推荐的做法 B。先改 §8.1，再改代码。
   - O-7、O-8：写在 `git` 前面的 `GIT_*` 变量按无害名单认（作者、提交者、锁、提示等 16 个），名单外的灰色（`git-env-unlisted`）；`GIT_TEST_FSMONITOR` 在任何程序前面都是代码变量；`GIT_REDIRECT_STDOUT`、`STDERR` 按写的路径记、`STDIN` 按读的路径记，所以 `GIT_REDIRECT_STDOUT=~/.boundkeep/policy.yaml git show :f` 和 `>` 一样被拒绝。复审的做法 C（别的程序前面的 `GIT_*`）没有做。
   - R49-3 到 R49-7：扫描停在子命令前面的 `--` 后面那个词上；名单按写下来的词比（长选项、npm 的单横线长写法、短选项取前两个字符），不怕前面的选项把它吞掉，`--@作用域:registry` 灰色，npm 加 `-C`、`--dir`、`--cwd`；pip 的 `--isolated` 改成开关；`python -m pip` 的选项交给 pip 那一套；Windows 的 `USERPROFILE`、`APPDATA` 等按 `HOME` 判，`RUSTC`、`RUSTC_WRAPPER` 是代码变量；只对接受缩写的程序按前缀比（uv、cargo 实测不接受），完整的选项名不算前缀，`conda list -c` 不算 `--channel`。
   - R49-1：`--config-env=pager.<命令>=<名字>` 照旧灰色。R49-12：第一种读法搬运代码时也看第二种。R49-11：`git request-pull`、`git maintenance` 进联网表，`rsync` 写了 `subcommand` 也要 `domain_in`。R49-8、R49-14：`tests-fail` 规则不同就分机器写，已有测试两台机器都列；没有规则更严时 `shadowed` 不说盖住。
@@ -635,7 +635,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 没有复审，真实宿主里没有跑。
   - **教训：按名单判一类变量或选项时，要问"同一个东西还能从哪里进来"：修订 49 只看子命令之前和之后的选项，`--` 之前、被前一个选项吞掉的、`python -m` 入口、Windows 的家目录变量都是同一个东西的别的入口。**
   - **教训：找程序不搜当前目录，光设 `NoDefaultCurrentDirectoryInExePath` 不够：PATH 里的空项也是当前目录，这台机器的 PATH 就以 `;` 结尾。是新测试在这台机器上失败才发现的。**
-- **下一步**：修订 49 的复审报告和修订 50 已提交（代码 `65c201f`，文档在其后一个提交），还没有推送，推送等你说。修订 50 没有复审。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **下一步**：修订 49 的复审报告和修订 50 已推送（代码 `65c201f`，文档 `87c7105`）；修订 50 没有复审。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
