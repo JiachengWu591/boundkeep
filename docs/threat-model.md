@@ -49,6 +49,7 @@
 - **任务意图本身可能被污染**：用户自己粘贴的文字不进任务意图（只留一个标记和长度），但用户亲手打的字如果是照着网页抄的，模型无从分辨。
 - **缓存**：同一个问题（同样的动作、意图、污染位、后端、模型、提示词版本）10 分钟内（`cache_ttl_s`）直接用上次的模型结论，代码仍然重新裁决一次。缓存只在内存里。
 - **同一用户的其他进程**能冒充守护进程、读写 `session.sqlite`、改环境变量里的密钥；这些都在规格 §3 的范围外。
+- **程序当成自己参数读的环境变量**（修订 50 的复审 O-9，M1c 起就有，修订 51 已修）：`GREP_OPTIONS="-h $HOME/.aws/credentials" grep -e '' notes.txt` 原来由默认策略放行，Git Bash 带的 grep 3.0 实测打印了那个文件。修订 51 起这类变量（`GREP_OPTIONS`、`TAR_OPTIONS`、`GZIP` 等）在任何程序前面都灰色、不送审；值带展开的前缀也灰色（程序会把值打印出来）。残余：名单按文档列，别的程序的同类变量没有结论。
 - **git 前面的环境变量**（修订 49 的复审 O-7、O-8，M1c 起就有，修订 50 已修）：原来按危险名单认，名单外的 `GIT_TEST_FSMONITOR=<命令> git status` 运行那条命令，`GIT_REDIRECT_STDOUT=<路径> git show :文件` 让 Git for Windows 把任意内容写到那个路径（包括 boundkeep 自己的策略文件），默认策略都放行（实测）。修订 50 改成按无害名单认，名单外的灰色；`GIT_TEST_FSMONITOR` 按代码变量判，`GIT_REDIRECT_*` 按读写的路径记，在任何程序前面都这样。残余：名单是按 git 文档列的，以后的 git 新加的变量默认灰色；写在别的程序前面、由那个程序启动的 git 读到的 `GIT_*` 变量（比如 `GIT_SSL_NO_VERIFY=1 npm install`），除了上面两种都不管。
 - **长得像仓库的目录里，默认策略放行的 git 命令会运行那个目录的 `config` 点名的程序**（规则层的已知缺口，修订 48 的复审 O-6，2026-11-29 记下；修订 49 没有在门里堵，改为由 `boundkeep doctor` 提示 git 自己的设置）：
   - git 把任何有 `HEAD`、`config`、`objects/`、`refs/` 的目录当成仓库。项目里建目录 `x`，写 `x/HEAD`、`x/config`（`core.fsmonitor` 点名一个程序，`core.worktree = ..`），建两个空目录，之后 `cd x && git status` 就运行那个程序；提交进仓库的同样布局（`vendor/lib/`），克隆之后 `cd` 进去 `git show HEAD` 运行它的文本转换程序。都用真实的 git 2.48.1 量过。

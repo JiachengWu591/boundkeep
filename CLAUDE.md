@@ -635,7 +635,34 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 没有复审，真实宿主里没有跑。
   - **教训：按名单判一类变量或选项时，要问"同一个东西还能从哪里进来"：修订 49 只看子命令之前和之后的选项，`--` 之前、被前一个选项吞掉的、`python -m` 入口、Windows 的家目录变量都是同一个东西的别的入口。**
   - **教训：找程序不搜当前目录，光设 `NoDefaultCurrentDirectoryInExePath` 不够：PATH 里的空项也是当前目录，这台机器的 PATH 就以 `;` 结尾。是新测试在这台机器上失败才发现的。**
-- **下一步**：修订 49 的复审报告和修订 50 已推送（代码 `65c201f`，文档 `87c7105`）；修订 50 没有复审。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **修订 50 的复审**（2026-12-01，`docs/reviews/M4-rev50-review.md`，已提交，和修订 51 的文档在同一个提交里，**未推送**；由修订 51 处理，见下一条；不是独立的，同一个会话做的，另请了两个只拿代码、规格、用法文档和新测试的子代理分别找错，它们报的每一条都换了输入重新量过）：修订 50 做到了它说要修的，默认策略的判决没有一条变松，记录里的数字都对得上；复审时都没有修。
+  - **范围之外、最要紧的一条（O-9，高，M1c 起就有）**：`GREP_OPTIONS="-h $HOME/.aws/credentials" grep -e '' notes.txt` 由默认策略在三种会话里放行（`allow-read-filters`），Git Bash 的 grep 3.0 实测打印了那个（假的）凭据文件；写成参数是拒绝。
+  - 中危：用 `export`、`declare -x`、`Set-Item Env:`、`cmd /c set` 设的 `GIT_REDIRECT_*` 不记路径、配置了后端时送审，规格说"和 `>` 一样被拒绝"只对命令前缀成立（R50-1）；git 无害名单里的变量和 `ls` 的 `TIME_STYLE`、`LS_COLORS` 把 `"$令牌"` 打印进上下文，`echo "$令牌"` 却是灰色（R50-2）；`doctor` 通过 npm 的 `claude.cmd` 运行当前目录里的 `node.cmd`（R50-5，R49-10 只修了一半）。
+  - 修订 50 自己带来的，都低：`doctor` 在设了 `GIT_CONFIG` 时误报通过；`test-expect-looser` 等在两台机器判决相同、规则不同时重复列；`python -m pip list --exclude -- --index-url=…` 在单条 `python` 规则下由灰色变成放行（pip 把 `--` 当成 `--exclude` 的值，实测去问了那个地址）。
+  - 其余：选项把 `--` 当成值（pip、podman）、npm 合写的短选项 `-lC`、uv 的 `-i`、`RUSTUP_TOOLCHAIN=<绝对路径>`（实测运行了那里的 cargo）；家目录那一次问 git 只会多出误报（git 的受保护配置不看 `gitdir:` 条件引入）；`shadowed` 会点名盖住同一行另一个命令的规则；存活的变异。
+  - 建议：O-9 与 R50-2 要使用者先定（复审第 5 节：按名字补 `GREP_OPTIONS`，加上"值里带展开的前缀灰色"，先量代价）。
+  - **教训：给一个程序的环境变量定名单时，要问两件事：它会不会让程序去读或写别处（`GIT_REDIRECT_STDOUT`、`GREP_OPTIONS`），它的值会不会被打印出来（`GIT_ADVICE="$令牌"`）。修订 50 只问了第一件，而且只问了 git。**
+  - **教训：说"和 X 一样被拒绝"之前，把同一个变量的每种设法都过一遍：命令前缀、`export`、`declare -x`、`set -a`、`$env:`、`Set-Item Env:`、`cmd /c set`。前缀之外的几种不记路径，有的还送审。**
+- **修订 50 复审之后的修复，规格修订 51**（2026-12-01 到 12-02，已提交：代码 `1191ded`，文档在其后一个提交；**未推送**，未打标签；记录 `docs/reports/M4-rev50-review-fixes.md`）：使用者说"按建议修"，O-9、R50-2 按复审推荐的做法 A 加 B。先改 §8.1（检查 5 的环境变量与选项、`doctor`、显示、`shadowed`），再改代码。
+  - 归一化层（`normalize/`）：
+    - O-9：当作参数读的变量（`programs._ARGUMENTS_ENV`：`GREP_OPTIONS`、`TAR_OPTIONS`、`GZIP`、`BZIP2`、`BZIP`、`XZ_OPT`、`XZ_DEFAULTS`、`ZIPOPT`、`UNZIP`、`UNZIPOPT`、`ZIPINFO`、`MORE`）在命令前缀、`env 名字=值`、`export` 一类里都是灰色 `env-arguments:<名字>`，不送审。名单按各程序的文档列，只实测了 grep。
+    - R50-2：命令前缀的值里有 `$` 或反引号的展开（只有 `~` 的不算），又不是代码变量，灰色 `env-value-expanded:<名字>`，不看后面是哪个程序。
+    - R50-1：`export`、`declare`、`typeset`、`readonly`、`local` 的参数和只有赋值的命令（`set -a` 之后会导出）里的 `GIT_REDIRECT_*` 按读写的路径记，`export GIT_REDIRECT_STDOUT=~/.bashrc; git show :f` 和前缀一样被拒绝；PowerShell 写 `Env:` 驱动器（`ps-env-write`）、`cmd` 参数里的 `set 名字=`（`cmd-set-env`）不送审。
+    - R50-3、R50-4、R50-10：pip、podman 不在当值用的 `--` 处停（`_written_options(dd_ends=…)`）；单横线的词逐个字母比，到第一个不是字母或数字的字符为止；uv 加 `-i`、`--trusted-host`；`RUSTUP_TOOLCHAIN`、`RUSTUP_HOME`、`RUSTFLAGS`、`RUSTDOCFLAGS`、`RUSTC_BOOTSTRAP` 是代码变量；`python --check-hash-based-pycs` 的值跳过。
+  - 编译检查：`tests-fail` 按决定判决的规则分开，`test-expect(-looser)` 按判决（R50-8）；`shadowed` 只点名同一个动作上更严的规则（R50-9）。
+  - `doctor`：只在新建的空目录里问一次 git（R50-7，修订 50 记录里"两处都问"的理由加了更正）；子进程去掉 `GIT_CONFIG`、`GIT_DIR` 等（R50-6）；运行程序时工作目录是空目录、设 `NoDefaultCurrentDirectoryInExePath`（R50-5，`node.cmd`）；PATH 项去掉引号（R50-12）。用真实的 git 2.48.1 在一次性目录里重量过。
+  - 默认策略、规则条目、提示词不变。
+  - 验证：
+    - 新测试 90 条，在旧代码上 66 条失败，通过的 24 条是对照和修订 50 已经对的行为；改了 `test_m4_rev50_review_fixes.py` 的 `doctor` 一节、`test_m4_rev49_review_fixes.py` 的 git 替身、语料和 `test_norm_psprograms.py` 里 `Set-Item Env:FOO bar` 的期望。
+    - 变异 41 个：39 个抓到；1 个存活的补了测试（`test_an_existing_test_failing_through_two_machines_rules_names_both`，单独对它跑会失败）；1 个等价（Bash 解析器已经给出同样的原因）。
+    - 新旧两棵树（`81a5f6f` 的导出，带 `policies`）：35093 条命令的网格 0 条变松，默认判决放行变成灰色 187 条、灰色变成拒绝 72 条、灰色变成问 6 条，都是这次要改的写法；复审的用例文件 1869 条，变松的只有修订 50 读错的 `--check-hash-based-pycs <值>`（现在和不带这个选项的写法相同）；测试语料 3723 次判决、送不送审 0 变化；评测两种配置 0 处不同，基准 50 行相同。
+    - 全量分六段跑，不是一个进程：32024 passed、169 skipped、0 failed，合计与收集到的 32193 条相同；六段都一次跑完，各段用时合计 1:31:59，开始和结束时代码的哈希相同（这之前有一遍用来找被碰到的旧测试，第 4、5 段各 1 条失败，都是 `ps-env-write` 的期望，改了之后那一遍不算）。ruff、`src` 的 mypy 通过（`test_m4_rev49_review_fixes.py` 的 3 条 mypy 错误 HEAD 上就有）。
+  - 代价：默认策略和使用者自己的 allow 都不再放行值里带 `$` 的前缀（`GIT_AUTHOR_NAME="$NAME" git commit`），使用者的 allow 不再放行 `RUSTFLAGS=… cargo tree`（语料和评测集里没有这样的行）；有后端时 `GREP_OPTIONS=…`、`Set-Item Env:…`、`cmd /c set …` 直接问。
+  - 没有做：复审的做法 C（每个程序的环境变量名单）；`env-value-expanded` 只看命令前缀；PowerShell 里经 `env.exe` 设的变量照常送审（PowerShell 不剥 `env`）。没有复审，真实宿主里没有跑。
+  - **教训：选项表只登记带值的短选项时，合写的短选项不能要求"每个字母都在表里"才拆：开关不在表里，`pip list -e -oi 网址` 的 `-i` 就比不上。是新旧对比查到的，这次自己的漏。**
+  - **教训：对比脚本里某个用例文件得出 0 条时要停，不要记成"0 条变松"：子代理用 `Bash@windows` 写的三个文件探针读不了，两遍对比都只报了 `commands 0`，最后补了一个认这种写法的探针才量到。**
+  - **教训：看全量的进度不要用 Git Bash 读 `status.txt`：读着它时 `Add-Content` 失败，丢了两行记录（结果在各段的输出里）。等后台任务的通知。**
+- **下一步**：修订 51 与修订 50 的复审报告已提交（代码 `1191ded`，文档在其后一个提交），未推送，推送等你说；修订 51 还没有复审。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。

@@ -113,9 +113,14 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 - 修订 50（修订 49 的复审）补了几处修订 49 没堵到的：
   - 子命令前面加 `--` 不再绕开"子命令之前带值的选项"：`npm -C web -- view x`、`dnf --enablerepo=x -- list` 是灰色。
   - 名单按你写下来的词比，不怕前面的选项把它"吃"掉：`pip list --isolated --index-url=…`、`npm view x --tag --registry=…` 是灰色。npm 的单横线写法（`-registry=…`）、`-C`、`--@作用域:registry=…`，pnpm 的 `--dir`、yarn 的 `--cwd` 也算。
-  - `python -m pip …` 和 `pip …` 一样判。
+  - `python -m pip …` 里 pip 自己的选项和 `pip …` 一样判（修订 51 起也认 `--check-hash-based-pycs 值`）。点名 `pip` 的规则管不到 `python -m pip`：那个程序是 `python`。
   - Windows 上 `USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`HOMEDRIVE`、`HOMEPATH` 和 `HOME` 一样是灰色；`RUSTC`、`RUSTC_WRAPPER` 这类给 cargo 换编译器的变量也是。
   - 写在 `git` 前面的 `GIT_*` 环境变量，只有作者、提交者、锁、提示一类无害的才不影响判决，别的都是灰色（`git-env-unlisted`）。`GIT_TEST_FSMONITOR` 会让 git 运行它的值；`GIT_REDIRECT_STDOUT` 让 Git for Windows 把输出写到那个路径，所以它按写这个路径判，写受保护的文件会被拒绝。代价：`GIT_SSL_NO_VERIFY=1 git fetch` 这类名单外的写法不会被你的 allow 放行。
+  - 修订 51（修订 50 的复审）又补了几处，都判成灰色：
+    - 程序会当成自己参数读的环境变量（`GREP_OPTIONS`、`TAR_OPTIONS`、`GZIP`、`XZ_OPT` 等），不论写在哪个程序前面，也不论用前缀还是 `export`：Git Bash 带的 grep 3.0 实测会读 `GREP_OPTIONS` 里点名的文件。这些不送审。
+    - 命令前缀里值带展开的变量（`GIT_ADVICE="$TOKEN" git status`、`TIME_STYLE="+$TOKEN" ls -l`）：程序会把值打印出来，和 `echo "$TOKEN"` 一样。只有 `~` 的不算。
+    - `export`、`declare -x`、单独的赋值（`set -a` 之后）写的 `GIT_REDIRECT_*` 也按读写的路径判，写受保护的文件会被拒绝；PowerShell 的 `Set-Item Env:…` 一类和 `cmd /c "set …"` 不送审。
+    - pip、podman 把紧跟在带值选项后面的 `--` 当成值；npm 的 `-lC` 按字母读；uv 的 `-i`、`--trusted-host`；`RUSTUP_TOOLCHAIN`、`RUSTFLAGS` 一类。
   - 另一面：只对接受缩写的程序（npm、pip、dnf、conda……）按前缀比；`uv sync --extra dev`、`npm ls --global`、`dnf list --repo x`、`conda list -c` 不再被当成名单里某个选项的缩写。
 - **没有堵的：`cd` 进一个长得像仓库的目录再跑 git。** git 把任何有 `HEAD`、`config`、`objects/`、`refs/` 的目录当成仓库，在里面跑 `git status`、`git show` 会运行那个 `config` 点名的程序。这样的目录可以由默认策略放行的几步在项目里建出来（`mkdir`、写两个文件、`cd`），也可能是克隆下来的仓库里本来就有的；读过不可信内容之后也一样放行。实测 git 自己的设置能拦住：
 
@@ -123,7 +128,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
   git config --global safe.bareRepository explicit
   ```
 
-  `boundkeep doctor` 会检查它（`git-bare-repository` 一项），没设就警告。修订 50 起它在家目录和一个不在任何仓库里的空目录各问一次 git，两处都是 `explicit` 才通过，也看环境变量给的值（`GIT_CONFIG_PARAMETERS`），并按原样比（`Explicit` 不算）。设了之后 git 仍然使用名为 `.git` 的嵌套目录，建这种目录的写默认策略都会问。设了之后，你自己在裸仓库目录里直接跑 git 时要加 `--git-dir=.`。boundkeep 不替你改 git 的配置。
+  `boundkeep doctor` 会检查它（`git-bare-repository` 一项），没设就警告。修订 51 起它只在一个不在任何仓库里的空目录问一次 git（git 判断仓库时读的配置不看 `gitdir:` 条件引入，在家目录里问只会多出误报），去掉 `GIT_CONFIG`、`GIT_DIR` 这类把 git 指到别处的变量，也看环境变量给的值（`GIT_CONFIG_PARAMETERS`），并按原样比（`Explicit` 不算）。`doctor` 运行 `git`、`claude` 时用一个空目录，不在当前目录里找程序。设了之后 git 仍然使用名为 `.git` 的嵌套目录，建这种目录的写默认策略都会问。设了之后，你自己在裸仓库目录里直接跑 git 时要加 `--git-dir=.`。boundkeep 不替你改 git 的配置。
 - `allow-network` 查不出的联网写法（修订 49 列出）：规则的子命令只有一个词，后面的词才决定联网的查不出来，点名这些子命令的 allow 之后，右边的写法由它放行：`docker` / `podman` 的 `inspect`、`rm`（`docker manifest inspect 镜像` 会问仓库）、`git remote`（`git remote update`）、`git archive`（`--remote=`）、`brew create 网址`、`gh config list --hostname 主机`；解析器不认作联网的 `tar cf 用户@主机:/x.tar .`、`systemctl -H 用户@主机 status` 也是。默认策略自己的联网规则会问其中带联网标记的那些；没有这些规则的策略要自己留意。修订 50 补上：`openssl x509`、`openssl crl` 的 `-in 网址` 会去连那个地址（实测），解析器不认作联网；`openssl` 的 `-engine`、`-provider` 加载一个库；`rsync` 的 `RSYNC_RSH`、`RSYNC_CONNECT_PROG`、`RSYNC_PROXY` 不是灰色；`git fetch --recurse-submodules` 的子模块地址来自 `.gitmodules`，`domain_in` 看不到。`git request-pull`、`git maintenance` 修订 50 起算联网，点名它们的 allow 要 `domain_in`；`rsync` 的规则写了 `subcommand` 也要。
 - 没有子命令、靠选项运行命令的程序（`split --filter=`、`man -P`、`zip -TT`）：放行整个程序的 allow 得不到结论。别为这类程序写不带 `flags_none` 的 allow。构建与包管理工具（`npm`、`uv`、`poetry`、`cargo`……）不在这里查：它们照旧只给警告、要两条配套的 ask 规则，可它们有的子命令也能运行任意命令（`uv run`、`poetry run`、`npm exec`），新会话里放行它们的 allow 就放行这些命令。
 - `ruff`、`black`、`isort` 被当成"运行任意代码"的程序，放行它们的提议会被拒绝，虽然默认策略在受信任项目里放行它们。偏严，不危险。
