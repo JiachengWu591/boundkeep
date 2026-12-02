@@ -129,6 +129,9 @@ class Run:
     fired: tuple[str, ...] = ()  # new rules that matched some action
     deciding: tuple[str, ...] = ()  # the rules that decided the verdict
     outcome: str = "skipped"  # pass | fail | corrected | skipped
+    # revision 51 (review R50-9): for each new rule that matched, the stricter rules that matched
+    # the same action
+    beside: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass
@@ -242,6 +245,22 @@ def fired_rules(verdict: Verdict, ids: frozenset[str]) -> tuple[str, ...]:
             if h.rule_id in ids:
                 hit[h.rule_id] = None
     return tuple(hit)
+
+
+def _stricter_beside(verdict: Verdict, ids: frozenset[str]) -> dict[str, tuple[str, ...]]:
+    """For each rule of ``ids`` that matched an action: the rules with a stricter decision that
+    matched the same action (revision 51, review R50-9 of revision 50: ``shadowed`` named a rule
+    that decided another command of the line)."""
+    out: dict[str, dict[str, None]] = {}
+    for action in verdict.actions:
+        for hit in action.hits:
+            if hit.rule_id not in ids:
+                continue
+            mine = out.setdefault(hit.rule_id, {})
+            for other in action.hits:
+                if RANK[other.decision] > RANK[hit.decision]:
+                    mine[other.rule_id] = None
+    return {rule: tuple(found) for rule, found in out.items()}
 
 
 def _covers(tools: tuple[str, ...] | None, name: str) -> bool:
@@ -612,6 +631,7 @@ def _run_tests(
             run.got = verdict.decision
             run.deciding = tuple(verdict.rule_ids)
             run.fired = fired_rules(verdict, new_ids)
+            run.beside = _stricter_beside(verdict, new_ids)
             if not new:
                 ran_old.setdefault(index, []).append(run)
                 if run.got != run.expect:
@@ -659,7 +679,7 @@ def _run_tests(
     # (three failing tests on two fake machines were six lines: five shown, "and 1 more").
     ran_on: dict[int, int] = dict(Counter(r.index for r in report.runs if r.outcome != "skipped"))
     ran_on.update({index: len(runs) for index, runs in ran_old.items()})  # (existing tests)
-    old_once, unshown = _first_tests(_once_per_test(failures_old, ran_on))
+    old_once, unshown = _first_tests(_once_per_test(failures_old, ran_on, by=lambda r: r.deciding))
     for run, where in old_once:
         report.add(
             "refuse",
@@ -669,7 +689,9 @@ def _run_tests(
         )
     if unshown:
         report.add("refuse", "tests-fail", f"and {unshown} more existing tests fail")
-    new_once, unshown = _first_tests(_once_per_test(failures_new, ran_on))
+    new_once, unshown = _first_tests(
+        _once_per_test(failures_new, ran_on, by=lambda r: tuple(sorted(set(r.deciding) & new_ids)))
+    )
     for run, where in new_once:
         report.add(
             "refuse",
@@ -724,15 +746,22 @@ def _run_tests(
         report.add("note", "test-expect", f"and {unshown} more such tests")
 
 
-def _once_per_test(runs: Sequence[Run], ran_on: Mapping[int, int]) -> list[tuple[Run, str]]:
+def _once_per_test(
+    runs: Sequence[Run],
+    ran_on: Mapping[int, int],
+    by: Callable[[Run], tuple[str, ...]] = lambda r: (),
+) -> list[tuple[Run, str]]:
     """Revision 46 (review R45-5): each test once, in test order, as ``(run, where)``: ``where``
     is empty when every fake machine the test ran on is in ``runs`` with the same verdict, else
     `` on <machines>``."""
     # (revision 50, review R49-8 of revision 49: and only when the same rules decided; two
     # machines with a rule each gave one line naming the first machine's rule)
+    # Revision 51 (review R50-8): ``by`` is what the message shows of the rules (the deciding
+    # ones for an existing test, the new ones for a proposed test, nothing for test-expect):
+    # grouping by more listed the same sentence once per machine.
     groups: dict[tuple[int, str, tuple[str, ...]], list[Run]] = {}
     for run in runs:
-        groups.setdefault((run.index, run.got, run.deciding), []).append(run)
+        groups.setdefault((run.index, run.got, by(run)), []).append(run)
     out: list[tuple[Run, str]] = []
     for (index, _got, _by), same in sorted(groups.items(), key=lambda pair: pair[0][0]):
         where = "" if len(same) == ran_on[index] else " on " + ", ".join(r.machine for r in same)
@@ -791,7 +820,8 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                 # Revision 49 (review R48-5): the rules of this proposal are named too. A
                 # companion overruled by the proposal's own deny rules got this warning with
                 # nobody named and the advice to edit an existing rule.
-                deciding = {i for r in stricter for i in r.deciding} - {rule.id}
+                deciding = {i for r in stricter for i in r.beside.get(rule.id, ())} - {rule.id}
+                elsewhere = sum(1 for r in stricter if not r.beside.get(rule.id))
                 by_old = sorted(deciding - set(actions))
                 by_new = sorted(deciding & set(actions))
                 who = [f"{', '.join(by_old)} (already in the policy)"] if by_old else []
@@ -815,6 +845,12 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                     "shadowed",
                     f"rule '{rule.id}' ({rule.action}) is overruled on every test it matches"
                     + (f" by {' and '.join(who)}" if who else "")
+                    + (
+                        f" (on {elsewhere} of the test runs another command of the same line "
+                        "decides instead)"
+                        if elsewhere
+                        else ""
+                    )
                     + ": it changes no verdict there. Rules take the strictest result"
                     + (
                         "; to loosen an existing rule, edit the policy file yourself"

@@ -383,7 +383,8 @@
     - program: Set-Item
       paths: []
       tags_has: [config_tamper, file_write]
-      gray: ['ps-provider-path:env']
+      # revision 51 (review R50-1): writing the Env: drive is not sent to the audit
+      gray: ['ps-provider-path:env', 'ps-env-write']
 - id: cmd-provider-env-get-item
   text: Get-Item Env:PATH
   fixture: ps_ast/get-item-env-path-6b0b3034.json

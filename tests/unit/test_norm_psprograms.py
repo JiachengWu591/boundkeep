@@ -314,7 +314,8 @@ PROVIDER_CASES = [
         "Set-Item",
         ["Env:FOO", "bar"],
         paths=[],
-        gray=["ps-provider-path:env"],
+        # revision 51 (review R50-1): writing the Env: drive is not sent to the audit
+        gray=["ps-provider-path:env", "ps-env-write"],
         tags=["file_write", "config_tamper"],
     ),
     c(

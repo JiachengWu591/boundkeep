@@ -998,11 +998,10 @@ def test_the_powershell_tool_judges_these_lines_as_the_bash_tool_does() -> None:
 
 
 def _git(version: str | None, config: tuple[int, str] | None) -> Any:
-    """A git that answers the same in the home directory and outside any repository. Revision 50
-    (review R49-9): doctor asks in both places, with ``-z`` (scope and value NUL-separated)."""
+    """A git asked outside any repository, with ``-z`` (scope and value NUL-separated; revision
+    50, review R49-9). Revision 51 (review R50-7): one place only, so the asker takes no place."""
 
-    def ask(args: list[str], where: str) -> tuple[int, str] | None:
-        assert where in ("home", "outside")
+    def ask(args: list[str]) -> tuple[int, str] | None:
         if args == ["--version"]:
             return None if version is None else (0, version)
         assert args == ["config", "--show-scope", "--get-all", "-z", "safe.bareRepository"]

@@ -2315,6 +2315,10 @@ def _short_name_program(ctx: _Ctx, notes: list[str], st: _Line, word: Word) -> s
     return name.casefold()
 
 
+_CMD_SET_ENV = re.compile(r'(?i)(?:^|[\s&|(/"])set\s+"?[A-Za-z_][\w.]*=')
+CMD_SET_ENV_GRAY = "cmd-set-env"
+
+
 def _scan_assignments(st: _Line, cmd: SimpleCmd, program: str | None) -> None:
     """Note reassignments of HOME, PWD, OLDPWD (and CDPATH): the ``~`` expansion would be wrong."""
     names = [name for name, _ in cmd.env]
@@ -2460,10 +2464,19 @@ def _command_action(
             known=True,
             subcommand=None,
             flags=(),
-            paths=tuple(
-                (r.target, "write" if ">" in r.op else "read")
-                for r in cmd.redirects
-                if r.target is not None
+            paths=(
+                *(
+                    (r.target, "write" if ">" in r.op else "read")
+                    for r in cmd.redirects
+                    if r.target is not None
+                ),
+                # ``GIT_REDIRECT_STDOUT=~/.bashrc;`` (exported by ``set -a``): git, run later on
+                # the line, writes there (revision 51, review R50-1 of revision 50)
+                *(
+                    (value, programs.GIT_REDIRECT_ENV[name.lower()])
+                    for name, value in cmd.env
+                    if name.lower() in programs.GIT_REDIRECT_ENV
+                ),
             ),
             urls=(),
             network=False,
@@ -2496,6 +2509,10 @@ def _command_action(
         ):
             program = program.lower()
     _scan_assignments(st, cmd, program)
+    if program == "cmd" and _CMD_SET_ENV.search(" ".join(w.text for w in cmd.argv[1:])):
+        # ``cmd /c "set NAME=...&& git ..."``: the variable reaches the program after it, and the
+        # request to the LLM audit shows no assignment (revision 51, review R50-1 of revision 50)
+        gray_reasons.append(CMD_SET_ENV_GRAY)
     if program == "git" and info.subcommand in _GIT_WHOLE_TREE and _git_root_above_project(ctx, st):
         gray_reasons.append("git-root-above-project")
     if cmd.argv and _dynamic(cmd.argv[0]):

@@ -789,6 +789,9 @@ def param_takes_value(cmdlet: str, param: str) -> bool | None:
     return answer if isinstance(answer, bool) else None
 
 
+PS_ENV_WRITE_GRAY = "ps-env-write"
+
+
 def _provider_of(text: str) -> tuple[str, str, bool] | None:
     """(label, rest, also_a_file) when ``text`` is qualified with a PowerShell provider.
 
@@ -858,6 +861,10 @@ class _Ctx:
         self.config = True
         if access != "read":
             self.a.write_hint = True
+            if label == "env":
+                # ``Set-Item Env:GIT_REDIRECT_STDOUT ...``: like ``$env:NAME = ...``, an
+                # assignment the request does not carry (revision 51, review R50-1)
+                self.a.gray.append(PS_ENV_WRITE_GRAY)
         if as_file:
             self.a.path(w, "unknown" if access == "read" else access)
 

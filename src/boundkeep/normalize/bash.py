@@ -99,6 +99,7 @@ from boundkeep.normalize.programs import (
     UNVETTED_EXE,
     devtool_exe_in_env,
     devtool_form,
+    is_arguments_env,
     is_code_env,
     peel_runner_options,
 )
@@ -2004,6 +2005,9 @@ class _Parser:
             self._gray("dynamic-env-name")  # the variable being assigned is not known
         elif is_code_env(name):
             self._gray(f"env-code-injection:{name}")
+        elif is_arguments_env(name):
+            # read as the program's own arguments (revision 51, review O-9 of revision 50)
+            self._gray(f"env-arguments:{name}")
         elif name.lower() in _HOME_NAMES:
             self._gray("home-reassigned")
         elif name.lower() == "cdpath":

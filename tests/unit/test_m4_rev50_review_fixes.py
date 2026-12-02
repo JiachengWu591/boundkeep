@@ -594,17 +594,17 @@ def test_an_allow_overruled_by_no_rule_is_not_said_to_be_shadowed_by_one() -> No
     assert "edit the policy file" not in said[0]
 
 
-# ------------------------------------------------- R49-9: doctor asks in two places
+# ------------------------------------------------- R49-9: doctor reads git's answer
+# (revision 51, review R50-7 of revision 50: one question, outside any repository; the second
+# question in the home directory only added false warnings)
 
 
-def _git(
-    version: tuple[int, str] | None, home: tuple[int, str] | None, outside: tuple[int, str] | None
-) -> Any:
-    def ask(args: list[str], where: str) -> tuple[int, str] | None:
+def _git(version: tuple[int, str] | None, config: tuple[int, str] | None) -> Any:
+    def ask(args: list[str]) -> tuple[int, str] | None:
         if args == ["--version"]:
             return version
         assert args == ["config", "--show-scope", "--get-all", "-z", "safe.bareRepository"]
-        return {"home": home, "outside": outside}[where]
+        return config
 
     return ask
 
@@ -614,60 +614,48 @@ EXPLICIT = (0, "global\0explicit\0")
 
 
 @pytest.mark.parametrize(
-    ("home", "outside", "status"),
+    ("config", "status"),
     [
-        (EXPLICIT, EXPLICIT, doctor.OK),
-        # a home that is a repository turning it on through includeIf (measured: git ran the
-        # program elsewhere while revision 49 said ok)
-        (EXPLICIT, (1, ""), doctor.WARN),
-        ((0, "global\0explicit\0global\0all\0"), EXPLICIT, doctor.WARN),
+        (EXPLICIT, doctor.OK),
+        ((1, ""), doctor.WARN),
+        ((0, "global\0explicit\0global\0all\0"), doctor.WARN),
         # the environment's command scope (measured: GIT_CONFIG_PARAMETERS overrode it)
-        (
-            (0, "global\0explicit\0command\0all\0"),
-            (0, "global\0explicit\0command\0all\0"),
-            doctor.WARN,
-        ),
+        ((0, "global\0explicit\0command\0all\0"), doctor.WARN),
         # a value with a line break is one value (measured: revision 49 split it into a fake scope)
-        ((0, "local\0z\nsystem\texplicit\0"), (1, ""), doctor.WARN),
+        ((0, "local\0z\nsystem\texplicit\0"), doctor.WARN),
         # read by lines, this value would end in a fake ``global`` = ``explicit`` (a mutant that
-        # split at line breaks survived the first round)
-        ((0, "local\0a\nglobal\nexplicit\0"), (0, "local\0a\nglobal\nexplicit\0"), doctor.WARN),
-        ((0, "global\0Explicit\0"), (0, "global\0Explicit\0"), doctor.WARN),
-        ((0, "command\0explicit\0"), (0, "command\0explicit\0"), doctor.OK),
-        (EXPLICIT, None, doctor.INFO),
-        (EXPLICIT, (128, ""), doctor.INFO),
+        # split at line breaks survived the first round of revision 50)
+        ((0, "local\0a\nglobal\nexplicit\0"), doctor.WARN),
+        # read at tabs as well, this one would (a mutant the review of revision 50 found alive)
+        ((0, "local\0a\tglobal\0explicit\0"), doctor.WARN),
+        ((0, "global\0Explicit\0"), doctor.WARN),
+        ((0, "command\0explicit\0"), doctor.OK),
+        (None, doctor.INFO),
+        ((128, ""), doctor.INFO),
     ],
 )
-def test_doctor_needs_explicit_in_both_places(
-    home: tuple[int, str] | None, outside: tuple[int, str] | None, status: str
-) -> None:
-    (check,) = doctor.check_git_bare_repository(_git(V, home, outside))
+def test_doctor_reads_the_value_git_uses(config: tuple[int, str] | None, status: str) -> None:
+    (check,) = doctor.check_git_bare_repository(_git(V, config))
     assert check.status == status, check.detail
 
 
-def test_doctor_says_where_the_two_places_differ() -> None:
-    (check,) = doctor.check_git_bare_repository(_git(V, EXPLICIT, (1, "")))
-    assert "'explicit' in your home directory and not set outside any repository" in check.detail
-    (check,) = doctor.check_git_bare_repository(
-        _git(V, (0, "global\0Explicit\0"), (0, "global\0Explicit\0"))
-    )
+def test_doctor_says_a_spelling_git_refuses() -> None:
+    (check,) = doctor.check_git_bare_repository(_git(V, (0, "global\0Explicit\0")))
     assert "compares the value as written" in check.detail
 
 
 def test_doctor_ok_text_names_the_dot_git_exception() -> None:
-    (check,) = doctor.check_git_bare_repository(_git(V, EXPLICIT, EXPLICIT))
+    (check,) = doctor.check_git_bare_repository(_git(V, EXPLICIT))
     assert "not named .git" in check.detail
 
 
 def test_a_version_answer_with_an_error_code_is_not_read() -> None:
-    (check,) = doctor.check_git_bare_repository(
-        _git((128, "git version 2.48.1\n"), EXPLICIT, EXPLICIT)
-    )
+    (check,) = doctor.check_git_bare_repository(_git((128, "git version 2.48.1\n"), EXPLICIT))
     assert check.status == doctor.INFO
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_ask_git_runs_in_the_home_directory_and_outside_any_repository(
+def test_ask_git_finds_no_repository_even_inside_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
@@ -675,18 +663,16 @@ def test_ask_git_runs_in_the_home_directory_and_outside_any_repository(
     subprocess.run(["git", "init", "-q", str(home)], check=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    # the temporary directory inside that repository too: only GIT_CEILING_DIRECTORIES keeps git
-    # from finding it from "outside"
+    # the temporary directory inside that repository: only GIT_CEILING_DIRECTORIES keeps git from
+    # finding it; GIT_DIR names it as well (revision 51, review R50-7: removed for the child)
     import tempfile
 
     (home / "tmp").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(home / "tmp"))
-    inside = doctor._ask_git(["rev-parse", "--git-dir"], "home")
-    assert inside is not None
-    assert inside[0] == 0, inside
-    outside = doctor._ask_git(["rev-parse", "--git-dir"], "outside")
-    assert outside is not None
-    assert outside[0] != 0, outside
+    monkeypatch.setenv("GIT_DIR", str(home / ".git"))
+    found = doctor._ask_git(["rev-parse", "--git-dir"])
+    assert found is not None
+    assert found[0] != 0, found
 
 
 def test_doctor_guards_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -725,7 +711,7 @@ def test_doctor_looks_for_claude_the_same_way(monkeypatch: pytest.MonkeyPatch) -
         asked.append(name)
 
     monkeypatch.setattr(doctor, "_on_path", on_path)
-    monkeypatch.setattr(doctor.glob, "glob", lambda pattern: [])
+    monkeypatch.setattr("boundkeep.doctor.glob.glob", lambda pattern: [])
     doctor.check_claude_code()
     assert asked == ["claude"]
 

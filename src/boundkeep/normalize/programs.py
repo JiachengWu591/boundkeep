@@ -2203,7 +2203,8 @@ def _after_module(args: Sequence[Word]) -> list[Word] | None:
         if t in ("-", "--") or not t.startswith("-"):
             return None
         if t.startswith("--"):
-            i += 1
+            # ``--check-hash-based-pycs MODE`` takes the next word (revision 51, review R50-10)
+            i += 2 if t == "--check-hash-based-pycs" else 1
             continue
         body = t[1:]
         for j, ch in enumerate(body):
@@ -3489,6 +3490,8 @@ class PkgSpec:
     # prefix of ``--repofrompath``
     redirect_abbrev: bool = True
     known_long: frozenset[str] = frozenset()
+    # revision 51: the parser takes a "--" right after an option with a value as that value
+    dd_is_value: bool = False
     plain_args: frozenset[str] = frozenset()  # subs whose positionals are never paths
 
 
@@ -3701,7 +3704,10 @@ _PKG_REDIRECT = {
     "cargo": "--config --manifest-path --registry --index",
     "composer": "-d --working-dir",
     "uv": "--config-file --index-url --extra-index-url --index --default-index --find-links "
-    "--python -p --directory --project --keyring-provider --allow-insecure-host",
+    "--python -p --directory --project --keyring-provider --allow-insecure-host "
+    # revision 51 (review R50-4): the short name of --index-url, and the hidden alias of
+    # --allow-insecure-host (measured: uv accepts it)
+    "-i --trusted-host",
     "poetry": "-C --directory -P --project",
     "pipx": "--index-url --pip-args --python",
     "conda": "-c --channel --rc-file --repodata-fn --solver --experimental-solver",
@@ -3714,6 +3720,7 @@ for _name, _words in _PKG_REDIRECT.items():
 for _name in ("uv", "cargo", "apt", "composer", "poetry"):
     _PKG[_name] = replace(_PKG[_name], redirect_abbrev=False)
 _PKG["dnf"] = replace(_PKG["dnf"], known_long=_fs("--repo --repoid"))
+_PKG["pip"] = replace(_PKG["pip"], dd_is_value=True)  # optparse (revision 51, review R50-3)
 _NPM_FAMILY_SPEC = _PKG["npm"]
 # podman's root options are persistent: ``podman images --url=ssh://...`` is ``podman --url=...
 # images`` (docker's stand before the subcommand only)
@@ -3841,17 +3848,31 @@ def _redirecting_option(
             return
 
 
-def _written_options(args: Sequence[Word], *, nopt: bool = False) -> list[str]:
+def _written_options(
+    args: Sequence[Word],
+    *,
+    nopt: bool = False,
+    dd_ends: bool = True,
+) -> list[str]:
     """The option names as written before an end-of-options ``--``, whatever an option before
     them would take as its value (revision 50, review R49-4 of revision 49: the table took pip's
     flag ``--isolated`` and npm's ``--tag`` for options with a value, and the next word, a
     ``--index-url=`` or ``--registry=``, was never looked at). ``nopt``: npm reads ``-registry``
-    as ``--registry`` (measured), so a single-dash word of more than one letter counts as long."""
+    as ``--registry`` (measured), so a single-dash word of more than one letter counts as long.
+
+    Revision 51 (review R50-3, R50-4 of revision 50): ``dd_ends=False`` for pip (optparse) and
+    podman (pflag), which take a ``--`` right after an option with a value as that value
+    (``pip list --exclude -- --index-url=URL`` asked URL, measured), so the words after it are
+    compared too. npm reads the letters of ``-lC`` as short options (``-C`` changed the directory,
+    measured): for npm each letter counts as well; for the others every letter up to the first
+    character that is no letter or digit (``pip list -oi URL`` and ``-ei URL`` reach ``-i``)."""
     out: list[str] = []
     for w in args:
         t = w.text
         if t == "--":
-            break
+            if dd_ends:
+                break
+            continue
         if not t.startswith("-") or t == "-":
             continue
         name = t.partition("=")[0]
@@ -3859,6 +3880,16 @@ def _written_options(args: Sequence[Word], *, nopt: bool = False) -> list[str]:
             out.append(name)
         elif nopt and len(name) > 2:
             out.append("-" + name)
+            out.extend("-" + ch for ch in name[1:])
+        elif len(name) > 2:
+            # every letter up to the first character that is no letter or digit: the table cannot
+            # say which letter takes a value (pip's ``-e`` does in ``install``, not in ``list``:
+            # ``pip list -ei URL`` and ``-oi URL`` reach ``-i``). A value's letters may count too,
+            # which only makes the action gray.
+            for ch in name[1:]:
+                if not ch.isalnum():
+                    break
+                out.append("-" + ch)
         else:
             # a short option, alone or with its value attached (``-ihttp://...``): pip's table
             # took ``-e`` of ``pip list -e -i URL`` for one with a value (``--editable`` there),
@@ -3902,7 +3933,11 @@ def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     before = _scan(args, spec.opts, stop_at_pos=True)
     _valued_before_subcommand(a, before)
     nopt = spec is _NPM_FAMILY_SPEC
-    written = _written_options(args, nopt=nopt)
+    written = _written_options(
+        args,
+        nopt=nopt,
+        dd_ends=not spec.dd_is_value,
+    )
     names = spec.redirect
     if spec is _PKG["conda"] and sub == "list":
         names = names - {"-c"}  # ``conda list -c`` is ``--canonical`` (measured from its help)
@@ -4166,7 +4201,7 @@ def _h_docker(a: _Acc, args: Sequence[Word]) -> None:
         # pflag takes no prefix of a long option (revision 50, review R49-7)
         _redirecting_option(
             a,
-            [*_scanned_for(a.flags, False), *_written_options(args)],
+            [*_scanned_for(a.flags, False), *_written_options(args, dd_ends=False)],
             _PODMAN_REDIRECT,
             abbrev=False,
         )
@@ -5032,6 +5067,14 @@ _ENV_CODE = frozenset(
         # revision 50 (review O-7 of revision 49): git runs it as core.fsmonitor (measured with
         # ``git status`` and ``git diff``), whatever program starts git
         "git_test_fsmonitor",
+        # revision 51 (review R50-4 of revision 50): rustup runs <dir>/bin/cargo for a directory
+        # toolchain (measured with an absolute path), the home holds the toolchains, and the
+        # flags can load a codegen backend (with RUSTC_BOOTSTRAP)
+        "rustup_toolchain",
+        "rustup_home",
+        "rustflags",
+        "rustdocflags",
+        "rustc_bootstrap",
     }
 )
 
@@ -5135,13 +5178,56 @@ _GIT_PLAIN_ENV = frozenset(
     }
 )
 GIT_ENV_GRAY = "git-env-unlisted"
-_GIT_REDIRECT_ENV: Mapping[str, Access] = MappingProxyType(
+# Revision 51 (review O-9 of revision 50): variables a program reads as command-line arguments,
+# so their value can name any file. GNU grep before 3.6 reads GREP_OPTIONS (Git for Windows ships
+# grep 3.0; measured: ``GREP_OPTIONS="-h ~/.aws/credentials" grep -e '' f`` printed that file).
+# The others by each program's documentation. Gray before any program.
+_ARGUMENTS_ENV = frozenset(
+    {
+        "grep_options",
+        "tar_options",
+        "gzip",
+        "bzip2",
+        "bzip",
+        "xz_opt",
+        "xz_defaults",
+        "zipopt",
+        "unzip",
+        "unzipopt",
+        "zipinfo",
+        "more",
+    }
+)
+ARGUMENTS_ENV_GRAY = "env-arguments"
+EXPANDED_ENV_GRAY = "env-value-expanded"
+
+
+def is_arguments_env(name: str) -> bool:
+    """True for a variable whose value the program reads as its own arguments (revision 51)."""
+    return name.lower() in _ARGUMENTS_ENV
+
+
+GIT_REDIRECT_ENV: Mapping[str, Access] = MappingProxyType(
     {
         "git_redirect_stdout": "write",
         "git_redirect_stderr": "write",
         "git_redirect_stdin": "read",
     }
 )
+
+
+_ENV_ASSIGNERS = _fs("export declare typeset readonly local")
+
+
+def _assigned_redirects(a: _Acc, args: Sequence[Word]) -> None:
+    """``export GIT_REDIRECT_STDOUT=~/.bashrc``: git, run later on the line, writes there (git
+    honours ``export``, ``declare -x`` and ``set -a``, measured). The path is recorded as for the
+    ``NAME=value`` prefix (revision 51, review R50-1 of revision 50)."""
+    for w in args:
+        key, eq, value = w.text.partition("=")
+        access = GIT_REDIRECT_ENV.get(key.lower())
+        if eq and access is not None:
+            a.path(_sub(w, value), access)
 
 
 def _apply_env(a: _Acc, env: Sequence[tuple[str, Word]]) -> None:
@@ -5160,11 +5246,18 @@ def _apply_env(a: _Acc, env: Sequence[tuple[str, Word]]) -> None:
             a.gray.append("cdpath-set")
         if configures_program_env(name):
             a.gray.append(f"{PROGRAM_CONFIG_ENV_GRAY}:{name}")
-        if low in _GIT_REDIRECT_ENV:
+        if low in GIT_REDIRECT_ENV:
             # Git for Windows writes its output to (reads its input from) this path, whatever
             # program starts git (revision 50, review O-8: ``GIT_REDIRECT_STDOUT=~/.bashrc git
             # show :f`` wrote there, measured, and was allowed where ``> ~/.bashrc`` is denied)
-            a.path(w, _GIT_REDIRECT_ENV[low])
+            a.path(w, GIT_REDIRECT_ENV[low])
+        if is_arguments_env(name):
+            a.gray.append(f"{ARGUMENTS_ENV_GRAY}:{name}")
+        if w.expands and ("$" in w.text or "`" in w.text) and not is_code_env(name):
+            # the value is printed by the program (``GIT_ADVICE="$TOKEN" git status``,
+            # ``TIME_STYLE="+$TOKEN" ls -l``, measured), as ``echo "$TOKEN"`` would (revision 51,
+            # review R50-2 of revision 50). Only a tilde is no such expansion.
+            a.gray.append(f"{EXPANDED_ENV_GRAY}:{name}")
         if (
             a.prog == "git"
             and low.startswith("git_")
@@ -5349,6 +5442,8 @@ def _classify(
         a.flags.append(GIT_OTHER_OPTION_FLAG)
     _apply_redirects(a, redirects)
     _apply_env(a, env)
+    if name in _ENV_ASSIGNERS:
+        _assigned_redirects(a, args)
     paths: list[tuple[Word, Access]] = list(dict.fromkeys(a.paths))
     network = a.network or bool(a.urls)
     flags = tuple(dict.fromkeys(a.flags))

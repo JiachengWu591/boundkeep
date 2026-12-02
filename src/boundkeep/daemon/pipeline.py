@@ -670,6 +670,13 @@ _UNSHOWN_REASONS: Final = (
     "wrapper-option-value",
     "program-fold-variant",
     "program-short-name-unresolved",
+    # revision 51 (review R50-1 of revision 50): an environment variable set by a cmdlet on the
+    # Env: drive, or by ``set`` inside ``cmd /c``, for the programs after it
+    "ps-env-write",
+    "cmd-set-env",
+    # revision 51 (review O-9): a variable the program reads as its own arguments
+    # (``export GREP_OPTIONS=...; grep ...``); the request lists the arguments without them
+    "env-arguments",
 )
 
 
