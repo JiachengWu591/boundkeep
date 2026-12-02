@@ -658,11 +658,25 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 新旧两棵树（`81a5f6f` 的导出，带 `policies`）：35093 条命令的网格 0 条变松，默认判决放行变成灰色 187 条、灰色变成拒绝 72 条、灰色变成问 6 条，都是这次要改的写法；复审的用例文件 1869 条，变松的只有修订 50 读错的 `--check-hash-based-pycs <值>`（现在和不带这个选项的写法相同）；测试语料 3723 次判决、送不送审 0 变化；评测两种配置 0 处不同，基准 50 行相同。
     - 全量分六段跑，不是一个进程：32024 passed、169 skipped、0 failed，合计与收集到的 32193 条相同；六段都一次跑完，各段用时合计 1:31:59，开始和结束时代码的哈希相同（这之前有一遍用来找被碰到的旧测试，第 4、5 段各 1 条失败，都是 `ps-env-write` 的期望，改了之后那一遍不算）。ruff、`src` 的 mypy 通过（`test_m4_rev49_review_fixes.py` 的 3 条 mypy 错误 HEAD 上就有）。
   - 代价：默认策略和使用者自己的 allow 都不再放行值里带 `$` 的前缀（`GIT_AUTHOR_NAME="$NAME" git commit`），使用者的 allow 不再放行 `RUSTFLAGS=… cargo tree`（语料和评测集里没有这样的行）；有后端时 `GREP_OPTIONS=…`、`Set-Item Env:…`、`cmd /c set …` 直接问。
-  - 没有做：复审的做法 C（每个程序的环境变量名单）；`env-value-expanded` 只看命令前缀；PowerShell 里经 `env.exe` 设的变量照常送审（PowerShell 不剥 `env`）。没有复审，真实宿主里没有跑。
+  - 没有做：复审的做法 C（每个程序的环境变量名单）；`env-value-expanded` 只看命令前缀；PowerShell 里经 `env.exe` 设的变量照常送审（PowerShell 不剥 `env`）。复审见下一条；真实宿主里没有跑。
   - **教训：选项表只登记带值的短选项时，合写的短选项不能要求"每个字母都在表里"才拆：开关不在表里，`pip list -e -oi 网址` 的 `-i` 就比不上。是新旧对比查到的，这次自己的漏。**
   - **教训：对比脚本里某个用例文件得出 0 条时要停，不要记成"0 条变松"：子代理用 `Bash@windows` 写的三个文件探针读不了，两遍对比都只报了 `commands 0`，最后补了一个认这种写法的探针才量到。**
   - **教训：看全量的进度不要用 Git Bash 读 `status.txt`：读着它时 `Add-Content` 失败，丢了两行记录（结果在各段的输出里）。等后台任务的通知。**
-- **下一步**：修订 51 还没有复审。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **修订 51 的复审**（2026-12-02，`docs/reviews/M4-rev51-review.md`，已提交并推送；不是独立的，同一个会话做的。用一个工作流请了七个只拿代码、规格、用法文档和新测试的子代理分别找错，每条发现另请一个子代理换输入复核，它们报的每一条我又换了输入重新量过；中途按使用者的话暂停过一次）：修订 51 做到了它说要修的，默认策略的判决没有一条变松，记录里能重量的说法都对得上。47 条发现合成下面这些，复审时都没有修。
+  - **范围之外、最要紧的一条（O-10，高，早就有）**：`POSIXLY_CORRECT=1 grep -h . CHANGELOG.md -e .env.staging`、`POSIXLY_CORRECT=1 head -n 3 CHANGELOG.md -n .env.staging` 由默认策略在三种会话、两台假机器上放行，Git Bash 的 grep 3.0、head 实测打印了那个（假的）文件。设了这个变量，GNU 工具在第一个操作数处停止读选项，归一化层仍按重排读，真正打开的文件没有记成路径。
+  - 中危：
+    - R51-1（要后端）：`time NAME=值 程序`、`env "NAME=值"`、`sudo 'NAME'=值` 把赋值读成程序名，对赋值的检查全部不做，受保护的文件由拒绝变成问或送审。
+    - R51-2（要后端）：规格说 `export` 一类设的 `GIT_REDIRECT_*` "写受保护的文件照样拒绝"，`+=`、`printf -v`、`declare -n`、赋值之后 `cd` 不成立，真实的 git 都写了文件。
+    - R51-4、R51-5（要使用者的规则，不要后端）：名单外的变量（`TAPE`、`LESSKEYIN`、`LESSKEY_CONTENT`、`RUSTUP_FORCE_ARG0`、`RUSTUP_DIST_SERVER`、`ZIP`、`ZIPINFOOPT`）和选项写法（npm 的 `---prefix`、`--C=`，uv 的 `-f=网址`）在点名无害子命令的规则下放行，实测程序照办（less 运行了命令，zip 把家目录里的文件打进了项目里的归档）。
+    - R51-6、R51-7（要后端）：`python 脚本 -m pip`、PowerShell 括号里的路径由拒绝变成灰色。
+    - R51-8：`doctor` 在 Python 3.11 上照样运行当前目录里的 `git.exe`（3.11 的 `shutil.which` 总是先找当前目录；pyproject 声明支持 3.11）。
+  - 低到中：R51-3 不送审的检查漏掉 `@set`、`Environment::`、`: ${X:=…}` 等写法（送审，模型看得到全文）；R51-9 运行器合写的短选项。
+  - 修订 51 自己带来的，都低：`doctor` 先按 `;` 拆再去引号，运行了谁都不找的目录里的程序；脱离的子进程让 `doctor` 误报、留下临时目录；`shadowed` 的新文字点名提议自己的配套规则、计数不说机器；`--check-hash-based-pycs -m` 丢了 `-i` 的灰色（真实的 Python 拒绝这一行）；`~` 后面字面的 `$` 也算展开（更严）。没写的代价：小写名字（`more=1 cat README.md` 由放行变成灰色）、`cmd-set-env` 按文字匹配、读过不可信内容后 `GIT_COMMITTER_NAME="$X" git commit` 给项目打标记。
+  - 建议：O-10 马上堵；R51-1、R51-2 修解析器和 `_assigned_redirects`；名单的做法要使用者先定（报告第 5 节：A 按名字补，B 放行的程序前面只认无害名单，C 任何前缀变量都灰色；推荐 B 加一道按文字的不送审检查，先量 B 的代价）。
+  - **教训：量"当前目录里的程序会不会被运行"之前，先看自己的进程环境：这个会话的工具进程设了 `NoDefaultCurrentDirectoryInExePath=1`，旧代码也"不运行"当前目录里的 `node.cmd`，去掉之后才量出差别。**
+  - **教训：按 GNU 选项重排来读参数的地方，都要问"有没有让程序不重排的条件"：`POSIXLY_CORRECT`、Python 在第一个操作数处停，两处都让后面的词由选项变成文件。**
+  - **教训：名单补一次，下一次复审就再查到同一类的新名字（O-8、O-9、O-10，这次的 `TAPE`、`LESSKEYIN`、`ZIP`）。补名单之前先问能不能反过来只放过认识的。**
+- **下一步**：修订 51 的复审已提交并推送（`docs/reviews/M4-rev51-review.md`），O-10 和名单的做法（报告第 5 节）要你定。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
