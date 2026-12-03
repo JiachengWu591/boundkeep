@@ -1851,11 +1851,16 @@ class _Parser:
         assigns: list[tuple[str, Word]] = []
         if spec.assigns:
             while i < n:
-                am = _ASSIGN.match(args[i].uq)
+                # env and sudo read the word after quote removal: ``env "NAME=v"``,
+                # ``env 'NAME'=v`` and ``env N\AME=v`` assign too (revision 52, review R51-1 of
+                # revision 51: measured with GNU env; the word was taken for the program). A name
+                # never comes from an expansion: ``$X=1`` and ``A$(x)=1`` do not match.
+                text = args[i].word.text
+                am = _ASSIGN.match(text)
                 if am is None or args[i].word.glob:
                     break
-                am_name = _NAME.match(args[i].uq)
-                aname = args[i].uq[: am_name.end()] if am_name is not None else ""
+                am_name = _NAME.match(text)
+                aname = text[: am_name.end()] if am_name is not None else ""
                 w = args[i].word
                 assigns.append((aname, Word(w.text[am.end() :], w.expands, w.glob, w.quoted)))
                 i += 1
@@ -1902,12 +1907,51 @@ class _Parser:
             return
         cur = words
         afs = args_from_stdin
-        for _ in range(_MAX_WRAPPER_LAYERS):
+        for layer in range(_MAX_WRAPPER_LAYERS):
             w0 = cur[0]
             if w0.dyn or w0.word.glob:
                 break
             name = _canon(w0.word.text)
             spec = _WRAPPERS.get(name)
+            if (
+                layer == 0
+                and w0.word.text == "time"
+                and not w0.word.quoted
+                and not self.piped
+                and spec is not None
+            ):
+                # ``time NAME=v cmd``: ``time`` is bash's reserved word here, and ``NAME=v`` the
+                # prefix of the command after it (revision 52, review R51-1 of revision 51:
+                # measured with bash 5.2; the parser took ``NAME=v`` for the program)
+                timed = self._strip(name, spec, cur[1:])
+                if timed is not None and timed.rest:
+                    k = 0
+                    while k < len(timed.rest) and not timed.rest[k].word.glob:
+                        am = _ASSIGN.match(timed.rest[k].uq)
+                        if am is None:
+                            break
+                        envl.append(self._assignment(timed.rest[k], am.end()))
+                        self._check_env_name(envl[-1][0])
+                        k += 1
+                    if k:
+                        if k == len(timed.rest):
+                            # ``time NAME=v``: an assignment and nothing to run
+                            self._add(
+                                SimpleCmd(
+                                    (),
+                                    tuple(envl),
+                                    tuple(redirs),
+                                    (*wrappers, "time"),
+                                    org,
+                                    False,
+                                    raw,
+                                    stdin_text=_stdin_text(redirs),
+                                )
+                            )
+                            return
+                        wrappers.append("time")
+                        cur = timed.rest[k:]
+                        continue
             if spec is None:
                 peeled = peel_runner_options([w.word for w in cur])
                 if peeled is None:

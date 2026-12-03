@@ -1054,7 +1054,10 @@ def check_workspace_trust(project_dir: str) -> list[Check]:
 
 def _run_version(executable: str) -> str | None:
     try:
-        with tempfile.TemporaryDirectory(prefix="bk-doctor-") as empty:
+        # a child the program leaves running (its working directory is this one) keeps the
+        # directory from being removed: that is no failure to run (revision 52, review R51-12 of
+        # revision 51: doctor reported "does not run" and left the directory anyway)
+        with tempfile.TemporaryDirectory(prefix="bk-doctor-", ignore_cleanup_errors=True) as empty:
             # not the current directory, not even for what the program starts: an npm
             # ``claude.cmd`` runs ``node``, and cmd looks in the current directory first (revision
             # 51, review R50-5 of revision 50: a planted node.cmd ran, measured)
@@ -1123,31 +1126,59 @@ _GIT_CONTEXT_ENV = ("GIT_CONFIG", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
 
 
 def _child_env() -> dict[str, str]:
-    """The environment for a program doctor runs: no current-directory search on Windows."""
+    """The environment for a program doctor runs: no current-directory search on Windows, and a
+    PATH of absolute entries only (revision 52, review R51-12 of revision 51: an npm
+    ``claude.cmd`` looks ``node`` up on PATH, and a ``..`` entry pointed into doctor's temporary
+    directory's parent, where a planted node.cmd ran)."""
     env = dict(os.environ)
     env[_NO_CWD_SEARCH] = "1"
+    if "PATH" in env or "Path" in env:
+        key = "PATH" if "PATH" in env else "Path"
+        env[key] = os.pathsep.join(
+            f'"{p}"' if os.pathsep in p else p for p in _path_entries(env[key])
+        )
     return env
 
 
-def _on_path(name: str) -> str | None:
-    """``shutil.which`` without the current directory. On Windows it searches the current
-    directory first unless NoDefaultCurrentDirectoryInExePath is set, and doctor ran a ``git.exe``
-    placed there (revision 50, review R49-10 of revision 49); it reads the variable when called."""
-    # an empty or relative PATH entry is the current directory as well (the development machine's
-    # PATH ends in ";": found by the test of this function, not by the review); cmd reads a quoted
-    # entry without its quotes, and ``\\Windows\\System32`` is on the current drive (revision 51,
-    # review R50-12)
-    entries = (p.strip().strip('"') for p in os.environ.get("PATH", "").split(os.pathsep))
-    path = os.pathsep.join(p for p in entries if p and _rooted_with_drive(p))
-    saved = os.environ.get(_NO_CWD_SEARCH)
-    os.environ[_NO_CWD_SEARCH] = "1"
-    try:
-        return shutil.which(name, path=path)
-    finally:
-        if saved is None:
-            os.environ.pop(_NO_CWD_SEARCH, None)
+def _path_entries(value: str) -> list[str]:
+    """The absolute, drive-rooted entries of a PATH value, split the way cmd splits it: a ``;``
+    inside double quotes is part of the entry (revision 52, review R51-12: revision 51 split first
+    and kept ``…\\tools`` of ``"…\\tools;extra"``, a directory no PATH reader searches)."""
+    parts: list[str] = []
+    current: list[str] = []
+    quoted = False
+    for ch in value:
+        if ch == '"':
+            quoted = not quoted
+        elif ch == os.pathsep and not quoted:
+            parts.append("".join(current))
+            current = []
         else:
-            os.environ[_NO_CWD_SEARCH] = saved
+            current.append(ch)
+    parts.append("".join(current))
+    return [p.strip() for p in parts if p.strip() and _rooted_with_drive(p.strip())]
+
+
+def _on_path(name: str) -> str | None:
+    """Where ``name`` is found on PATH, never in the current directory.
+
+    On Windows doctor searches itself (revision 52, review R51-8 of revision 51): Python 3.11's
+    ``shutil.which`` searches the current directory first whatever
+    NoDefaultCurrentDirectoryInExePath says (3.12 reads it), and the review measured
+    ``.\\git.EXE`` from 3.11.13; pyproject declares 3.11. An empty or relative PATH entry is the
+    current directory as well (the development machine's PATH ends in ";"); ``\\Windows\\System32``
+    is on the current drive (revision 51)."""
+    entries = _path_entries(os.environ.get("PATH", ""))
+    if sys.platform != "win32":
+        return shutil.which(name, path=os.pathsep.join(entries))
+    exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    has_ext = any(name.lower().endswith(e.lower()) for e in exts)
+    for directory in entries:
+        for candidate in [name] if has_ext else [name + e for e in exts]:
+            full = os.path.join(directory, candidate)
+            if os.path.isfile(full):
+                return full
+    return None
 
 
 def _rooted_with_drive(entry: str) -> bool:
@@ -1172,8 +1203,14 @@ def _ask_git(args: list[str]) -> tuple[int, str] | None:
     for name in _GIT_CONTEXT_ENV:
         env.pop(name, None)
     try:
-        with tempfile.TemporaryDirectory(prefix="bk-doctor-") as empty:
-            env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(empty))
+        with tempfile.TemporaryDirectory(prefix="bk-doctor-", ignore_cleanup_errors=True) as empty:
+            ceiling = os.path.dirname(os.path.abspath(empty))
+            if os.pathsep in ceiling:
+                # git splits GIT_CEILING_DIRECTORIES at the path separator, and the search would
+                # go on up (revision 52, review R51-12 of revision 51: it found the repository
+                # around a ``<repo>\t;x`` temporary directory, measured): ask nothing
+                return None
+            env["GIT_CEILING_DIRECTORIES"] = ceiling
             return _run_git(git, args, empty, env)
     except (OSError, subprocess.SubprocessError):
         return None

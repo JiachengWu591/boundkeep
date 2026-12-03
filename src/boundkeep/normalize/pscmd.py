@@ -25,6 +25,7 @@ or ``MAX_ELEMENTS`` elements) degrade to gray.
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -247,9 +248,30 @@ def _convert(e: object, st: _State, depth: int = 0, *, sep: bool = False) -> lis
             # ``Invoke-Expression`` / ``Add-Type`` would run the rest: the line is not seen whole
             st.add_gray(_TOO_LARGE)
         st.add_gray(f"ps-dynamic-value:{_tag(e.get('ast'))}")
-        return [_dynamic_word(_str(e.get("text"), st))]
+        text = _str(e.get("text"), st)
+        constant = _paren_constant(text) if e.get("ast") == "ParenExpressionAst" else None
+        if constant is not None:
+            # ``Add-Content -Path ("C:\Users\me\.profile")``: the path rules see the string
+            # (revision 52, review R51-7 of revision 51); the action stays gray
+            return [_word(constant, glob=_glob(constant), quoted=True)]
+        return [_dynamic_word(text)]
     st.add_gray("ps-dynamic-value:Unknown")
     return [_dynamic_word("unknown")]
+
+
+_PAREN_SINGLE = re.compile(r"\(\s*(?:\[string\]\s*)?'((?:[^']|'')*)'\s*\)", re.IGNORECASE)
+_PAREN_DOUBLE = re.compile(r'\(\s*(?:\[string\]\s*)?"([^"$`]*)"\s*\)', re.IGNORECASE)
+
+
+def _paren_constant(text: str) -> str | None:
+    """The string of ``('…')``, ``("…")`` or ``([string]'…')``: one constant in parentheses
+    (revision 52, review R51-7 of revision 51). A double-quoted string with ``$`` or a backtick,
+    a concatenation or anything else is None."""
+    m = _PAREN_SINGLE.fullmatch(text)
+    if m is not None:
+        return m.group(1).replace("''", "'")
+    m = _PAREN_DOUBLE.fullmatch(text)
+    return m.group(1) if m is not None else None
 
 
 # ---------------------------------------------------------------------------------------------

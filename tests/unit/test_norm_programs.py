@@ -2563,7 +2563,12 @@ def test_env_prefix_that_moves_home_or_injects_code(name: str, reason: str) -> N
 
 
 def test_ordinary_env_prefix_is_not_gray() -> None:
-    assert run("ls", [], env=[("FOO", Word("1")), ("HOMEDIR", Word("x"))]).gray == ()
+    # spec revision 52: only the harmless list leaves a prefix plain; any other name is gray
+    assert run("ls", [], env=[("LANG", Word("C")), ("NO_COLOR", Word("1"))]).gray == ()
+    assert run("ls", [], env=[("FOO", Word("1")), ("HOMEDIR", Word("x"))]).gray == (
+        "env-unlisted:FOO",
+        "env-unlisted:HOMEDIR",
+    )
 
 
 def test_is_code_env() -> None:

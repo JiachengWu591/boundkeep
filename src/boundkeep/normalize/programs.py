@@ -19,6 +19,7 @@ Design rules (docs/m1-design.md "底线"):
 
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -1915,7 +1916,8 @@ _UV_VALUES = _fs(
     "--config-file --cache-dir --python-preference --python-platform --reinstall-package "
     "--upgrade-package -P --refresh-package --link-mode --color --allow-insecure-host "
     "--no-binary-package --no-build-package --build-constraints -b --constraints -c --overrides "
-    "--fork-strategy --torch-backend --from"
+    "--fork-strategy --torch-backend --from "
+    "-w"  # uv 0.11's short name of --with (revision 52, review R51-9)
 )
 _UV_FLAGS = _fs(
     "--isolated --no-project --frozen --locked --offline --no-sync --all-extras --no-dev --dev "
@@ -1924,7 +1926,8 @@ _UV_FLAGS = _fs(
     "--no-binary --no-build --no-env-file --no-managed-python --managed-python "
     "--no-python-downloads --exact --inexact --script -s --show-resolution --preview "
     "--no-preview --compile-bytecode --no-build-isolation --no-install-project "
-    "--no-install-workspace --no-group-default"
+    "--no-install-workspace --no-group-default "
+    "--no-sources"  # (revision 52, review R51-9: real uv runs the command after it)
 )
 _PIPX_VALUES = _fs("--spec --python --pip-args --index-url")
 _PIPX_FLAGS = _fs(
@@ -1941,7 +1944,7 @@ _RUNNER_TABLE: dict[str, tuple[tuple[str, ...], frozenset[str], frozenset[str], 
     "pipx": (("run",), _PIPX_VALUES, _PIPX_FLAGS, "pipx-run"),
     "poetry": (("run",), _POETRY_VALUES, _POETRY_FLAGS, "poetry-run"),
 }
-_UV_RUN_WITH = _fs("--with --with-editable --with-requirements")
+_UV_RUN_WITH = _fs("--with --with-editable --with-requirements -w")
 # The markers of runners that fetch what they run (``uv run`` only with --with or a URL). The action
 # is the inner program, which has no network of its own; a shell call with one is a taint source
 # (session.sources; S-2).
@@ -2031,6 +2034,13 @@ def peel_runner_options(
                 marker = "uv-run-remote"
         elif name in flags and not eq:
             i += 1
+        elif (step := _combined_short(t, values, flags)) is not None:
+            # ``uvx -qp 3.12 ruff``, ``uv run -qq cat f`` (revision 52, review R51-9)
+            i += step
+            letters = {"-" + ch for ch in t[1:]}
+            valued = valued or bool(letters & values)
+            if marker == "uv-run" and letters & _UV_RUN_WITH:
+                marker = "uv-run-remote"
         else:
             return "unsure"
     if i >= n:
@@ -2038,6 +2048,22 @@ def peel_runner_options(
     if marker == "uv-run" and "://" in argv[i].text:
         marker = "uv-run-remote"  # ``uv run https://example.com/x.py``
     return i, marker, None, valued
+
+
+def _combined_short(t: str, values: frozenset[str], flags: frozenset[str]) -> int | None:
+    """How many words ``-abc`` takes when read as short options the clap way (revision 52, review
+    R51-9 of revision 51): every letter a known flag (1), or a known option with a value at some
+    letter, the value attached after it (1) or the next word (2); None when a letter is unknown.
+    Real uv read ``-qp 3.12``, ``-qi URL`` and ``-qq`` so (0.7.11 and 0.11.26)."""
+    if len(t) < 3 or t[0] != "-" or t[1] == "-":
+        return None
+    for k, ch in enumerate(t[1:], start=1):
+        opt = "-" + ch
+        if opt in values:
+            return 2 if k == len(t) - 1 else 1
+        if opt not in flags:
+            return None
+    return 1
 
 
 def _boundkeep_module(name: str) -> str | None:
@@ -2194,6 +2220,66 @@ _INTERP_FAMILY = {
 }
 
 
+_PYCS_MODES = frozenset({"default", "always", "never"})
+PYTHON_OPTION_INVALID_GRAY = "python-option-invalid"
+
+
+def _pycs_invalid(args: Sequence[Word]) -> bool:
+    """Does ``--check-hash-based-pycs`` stand before the first operand without one of its three
+    values after it, or as ``--check-hash-based-pycs=MODE``? Python refuses either (exit 2,
+    measured with 3.12)."""
+    i = 0
+    while i < len(args):
+        t = args[i].text
+        if t in ("-", "--") or not t.startswith("-"):
+            return False
+        if t.startswith("--check-hash-based-pycs="):
+            return True
+        if t == "--check-hash-based-pycs":
+            if i + 1 >= len(args) or args[i + 1].text not in _PYCS_MODES:
+                return True
+            i += 2
+            continue
+        if not t.startswith("--"):
+            body = t[1:]
+            if any(ch in "mc" for ch in body):
+                return False  # the rest is the module's or the code's
+            if body[-1:] in ("W", "X") and len(body) == 1:
+                i += 1  # the value is the next word
+        i += 1
+    return False
+
+
+def _script_before_module(args: Sequence[Word]) -> bool:
+    """Does a Python command line name a script before any ``-m`` (revision 52, review R51-6 of
+    revision 51)? Python stops reading its own options at the first operand: in ``python
+    .env.local -m pip list`` the ``-m pip list`` are the script's arguments (measured: Python ran
+    the file and printed a line of it in the traceback)."""
+    i = 0
+    while i < len(args):
+        t = args[i].text
+        if args[i].expands or args[i].glob:
+            return False  # ``python $X -m pytest``: $X may be options; the reading stays as it was
+        if t == "--":
+            return i + 1 < len(args)
+        if t == "-" or not t.startswith("-"):
+            return True
+        if t.startswith("--"):
+            takes = t == "--check-hash-based-pycs" and i + 1 < len(args)
+            i += 2 if takes and args[i + 1].text in _PYCS_MODES else 1
+            continue
+        body = t[1:]
+        for j, ch in enumerate(body):
+            if ch in "mc":
+                return False
+            if ch in "WXQ":  # a value: attached, or the next word
+                if j == len(body) - 1:
+                    i += 1
+                break
+        i += 1
+    return False
+
+
 def _after_module(args: Sequence[Word]) -> list[Word] | None:
     """The words after ``-m MODULE`` of a Python command line (everything after it is the
     module's), or None when the module cannot be found by this simple reading."""
@@ -2203,8 +2289,15 @@ def _after_module(args: Sequence[Word]) -> list[Word] | None:
         if t in ("-", "--") or not t.startswith("-"):
             return None
         if t.startswith("--"):
-            # ``--check-hash-based-pycs MODE`` takes the next word (revision 51, review R50-10)
-            i += 2 if t == "--check-hash-based-pycs" else 1
+            # ``--check-hash-based-pycs MODE`` takes the next word (revision 51, review R50-10),
+            # and only one of its three values (revision 52, review R51-11: Python refuses any
+            # other, exit 2, measured; revision 51 took a ``-m`` after it for the value)
+            takes = (
+                t == "--check-hash-based-pycs"
+                and i + 1 < len(args)
+                and args[i + 1].text in _PYCS_MODES
+            )
+            i += 2 if takes else 1
             continue
         body = t[1:]
         for j, ch in enumerate(body):
@@ -2237,6 +2330,14 @@ def _h_interp(a: _Acc, args: Sequence[Word], family: str) -> None:
             module = w
         else:
             _apply(a, opt, role, w)
+    if module is not None and family == "python" and _script_before_module(args):
+        # ``python SCRIPT -m pip``: the script runs, ``-m pip`` are its arguments (revision 52)
+        module = None
+    if family == "python" and _pycs_invalid(args):
+        # a line Python refuses (exit 2, measured): no reading of it may be allowed (revision 52;
+        # reading the second of two ``--check-hash-based-pycs`` as the real one let a user's
+        # ``python list`` rule allow it)
+        a.gray.append(PYTHON_OPTION_INVALID_GRAY)
     if module is not None and module.text == "pip":
         sub = _Acc("pip", posix_devices=a.posix_devices)
         # the words after ``-m pip`` as written, options included (revision 50, review R49-5 of
@@ -2901,8 +3002,12 @@ def _scoped_path(a: _Acc, chain: Word | None, w: Word, access: Access) -> None:
 
 
 def _abbreviates(flag: str, options: frozenset[str]) -> bool:
-    """``flag`` (``--`` and at least two characters) is the start of one of the long ``options``."""
-    return len(flag) >= 4 and flag.startswith("--") and any(o.startswith(flag) for o in options)
+    """``flag`` (``--`` and at least one character) is the start of one of the long ``options``.
+
+    Revision 52 (review R51-5 of revision 51): optparse, argparse and nopt take any unambiguous
+    prefix, one letter too (pip 24.3.1 read ``--k`` as ``--keyring-provider``, measured);
+    revision 50 asked for two."""
+    return len(flag) >= 3 and flag.startswith("--") and any(o.startswith(flag) for o in options)
 
 
 def _git_config_runs(low: str) -> bool:
@@ -3651,7 +3756,8 @@ _PKG: dict[str, PkgSpec] = {
         opts=_opts(
             long="index-url=url extra-index-url=url find-links=ru directory=r project=r "
             "cache-dir=w python=x",
-            short="p=x r=ru e=ru c=ru",
+            # -i, -f: revision 52 (review R51-5); ``ru``: ``uv python install -i`` takes a directory
+            short="p=x r=ru e=ru c=ru i=ru f=ru",
         ),
         net=_fs("add sync pip run tool lock install"),
         exec_subs=_fs("run tool sync"),
@@ -3691,7 +3797,9 @@ _PKG: dict[str, PkgSpec] = {
 # are not complete. Gray wherever one stands.
 _PKG_REDIRECT = {
     "pip": "--index-url -i --extra-index-url --find-links --proxy --cert --client-cert "
-    "--trusted-host --python --keyring-provider --config-settings",
+    "--trusted-host --python --keyring-provider --config-settings "
+    # revision 52 (review R51-5): the short name of --find-links (``pip list --help``)
+    "-f",
     "npm": "--registry --userconfig --globalconfig --script-shell --shell --node-options --prefix "
     "--proxy --https-proxy --cafile --git --editor --viewer --browser --init-module --node-gyp "
     # revision 50 (review R49-4): ``-C`` is npm's short name of ``--prefix``; ``--dir`` (pnpm) and
@@ -3707,7 +3815,10 @@ _PKG_REDIRECT = {
     "--python -p --directory --project --keyring-provider --allow-insecure-host "
     # revision 51 (review R50-4): the short name of --index-url, and the hidden alias of
     # --allow-insecure-host (measured: uv accepts it)
-    "-i --trusted-host",
+    "-i --trusted-host "
+    # revision 52 (review R51-5): the short name of --find-links (``uv export -f=URL`` read URL,
+    # measured; clap takes ``-f=value``)
+    "-f",
     "poetry": "-C --directory -P --project",
     "pipx": "--index-url --pip-args --python",
     "conda": "-c --channel --rc-file --repodata-fn --solver --experimental-solver",
@@ -3790,6 +3901,7 @@ def _pkg_spec_word(a: _Acc, w: Word, spec: PkgSpec) -> None:
 # package managers, docker, podman): before the subcommand they do not change which word it is.
 _VALUELESS_OPTIONS = _fs("-h --help -V --version -v --verbose -q --quiet -y --yes --assume-yes")
 UNKNOWN_OPTION_GRAY = "unknown-option-before-subcommand"
+TOOLCHAIN_PATH_GRAY = "toolchain-path"
 VALUED_OPTION_GRAY = "option-value-before-subcommand"
 _APT_FAMILY = _fs("apt apt-get aptitude")
 
@@ -3876,11 +3988,19 @@ def _written_options(
         if not t.startswith("-") or t == "-":
             continue
         name = t.partition("=")[0]
-        if name.startswith("--"):
+        if nopt:
+            # nopt strips every leading dash before it reads the name (revision 52, review R51-5
+            # of revision 51: ``npm ls ---prefix ../o`` and ``--C=../o`` listed the other
+            # directory, measured): one letter is the short option, more letters are the long
+            # option and, as for ``-lC``, each letter a short one
+            bare = name.lstrip("-")
+            if len(bare) == 1:
+                out.append("-" + bare)
+            elif bare:
+                out.append("--" + bare)
+                out.extend("-" + ch for ch in bare)
+        elif name.startswith("--"):
             out.append(name)
-        elif nopt and len(name) > 2:
-            out.append("-" + name)
-            out.extend("-" + ch for ch in name[1:])
         elif len(name) > 2:
             # every letter up to the first character that is no letter or digit: the table cannot
             # say which letter takes a value (pip's ``-e`` does in ``install``, not in ``list``:
@@ -3927,6 +4047,11 @@ def _h_pkg(a: _Acc, args: Sequence[Word], spec: PkgSpec) -> None:
     if sub is None:
         a.network = a.network or spec.net_always
         return
+    if a.prog == "cargo" and sub.startswith("+") and any(c in sub for c in "/\\:"):
+        # ``cargo +<dir> metadata``: rustup runs <dir>/bin/cargo (measured), as for
+        # ``RUSTUP_TOOLCHAIN=<dir>`` (revision 52, review R51-10 of revision 51)
+        a.gray.append(TOOLCHAIN_PATH_GRAY)
+        a.exec_hint = True
     # both readings count when an option before the subcommand is not known: ``sub`` is the
     # subcommand, or it is that option's value and the next word is
     readings = [sub]
@@ -5075,6 +5200,24 @@ _ENV_CODE = frozenset(
         "rustflags",
         "rustdocflags",
         "rustc_bootstrap",
+        # revision 52 (review R51-4 of revision 51): less runs the LESSOPEN of a lesskey file's
+        # ``#env`` section (measured with LESSKEYIN and LESSKEY_CONTENT on less 668); the rustup
+        # proxy runs the named proxy instead (measured: ``RUSTUP_FORCE_ARG0=rustc cargo --version``
+        # printed rustc's version); make reads more makefiles and runs their recipes; the JVM and
+        # .NET options load an agent or a startup hook; bat runs its pager
+        "lesskeyin",
+        "lesskey_content",
+        "lesskeyin_system",
+        "lesskey_system",
+        "rustup_force_arg0",
+        "makeflags",
+        "makefiles",
+        "maven_opts",
+        "maven_args",
+        "gradle_opts",
+        "java_opts",
+        "dotnet_startup_hooks",
+        "bat_pager",
     }
 )
 
@@ -5102,6 +5245,9 @@ _ENV_PROGRAM_CONFIG = (
     "composer_",
     "poetry_",
     "pipx_",
+    # revision 52 (review R51-4): RUSTUP_DIST_SERVER / RUSTUP_DIST_ROOT send rustup's downloads
+    # elsewhere (measured: rustup asked http://127.0.0.1:9/dist/... for a pinned toolchain)
+    "rustup_",
 )
 PROGRAM_CONFIG_ENV_GRAY = "env-program-config"
 
@@ -5196,10 +5342,72 @@ _ARGUMENTS_ENV = frozenset(
         "unzipopt",
         "zipinfo",
         "more",
+        # revision 52 (review O-10, R51-4 of revision 51): GNU grep, head, tail ... stop reading
+        # options at the first operand, so ``-e FILE`` after one is a file (measured: grep 3.0
+        # and head printed a fake .env); tar's archive; zip's and zipinfo's options and names
+        # (measured: ``ZIP='-j steal.zip ~/.netrc' zip out.zip f`` put .netrc in steal.zip); the
+        # others by their documentation (bat, pigz, lzop, curl's .curlrc, .NET's trace file,
+        # node's coverage directory and warnings file)
+        "posixly_correct",
+        "tape",
+        "zip",
+        "zipinfoopt",
+        "bat_opts",
+        "bat_config_path",
+        "pigz",
+        "lzop",
+        "curl_home",
+        "corehost_tracefile",
+        "node_v8_coverage",
+        "node_redirect_warnings",
     }
 )
 ARGUMENTS_ENV_GRAY = "env-arguments"
 EXPANDED_ENV_GRAY = "env-value-expanded"
+# Revision 52 (review O-10, R51-4 of revision 51; the user chose design B of its section 5): every
+# review found new names of the same class (GIT_REDIRECT_*, GREP_OPTIONS, POSIXLY_CORRECT, TAPE,
+# LESSKEYIN, ZIP ...), so a command prefix is judged the other way round: only the harmless list
+# leaves the action understood (the dev tools' list since M1c-2, and git's own before git).
+UNLISTED_ENV_GRAY = "env-unlisted"
+
+
+def plain_env(program: str | None, name: str, value: str) -> bool:
+    """May ``NAME=value`` stand in front of ``program`` without making it gray (revision 52)?"""
+    if program == "git" and name.lower() in _GIT_PLAIN_ENV:
+        return True  # (an expanded value is env-value-expanded, a reason of its own)
+    return devtool_env_is_safe(name, value)
+
+
+# Revision 52 (review R51-1, R51-3 and section 5 of the review of revision 51): the ways to set a
+# variable are not all read (``printf -v``, ``declare -n``, ``${X:=v}`` under ``set -a``, cmd's
+# ``@set`` and ``set /p``, PowerShell's ``Environment::`` or a PSDrive, a nested shell). A line
+# whose text names one of these variables is not sent to the LLM audit (Action.unshown); the
+# verdict does not change. A name with an underscore matches in any case; one without only in
+# upper case (``gzip``, ``more``, ``unzip`` are also programs).
+ENV_NAMED_UNSHOWN = "env-named"
+_TEXT_PREFIXES = ("git_redirect_", "git_config_", "bash_func_", "git_trace")
+
+
+@functools.cache
+def _text_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    # ``ENV`` is left out: ``$ENV:USERPROFILE`` is PowerShell's environment drive (the corpus's
+    # ``gc $ENV:userprofile\...`` matched it)
+    names = (_ARGUMENTS_ENV | _ENV_CODE) - {"env"}
+    with_us = sorted((n for n in names if "_" in n), key=len, reverse=True)
+    without = sorted((n.upper() for n in names if "_" not in n), key=len, reverse=True)
+    heads = "|".join(re.escape(p) + "[A-Za-z0-9_]*" for p in _TEXT_PREFIXES)
+    body = "|".join([heads, *map(re.escape, with_us)])
+    any_case = re.compile(rf"(?<![A-Za-z0-9_])(?:{body})(?![A-Za-z0-9_])", re.IGNORECASE)
+    upper = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(map(re.escape, without))})(?![A-Za-z0-9_])")
+    return any_case, upper
+
+
+def env_names_in_text(text: str) -> tuple[str, ...]:
+    """``env-named:<NAME>`` for each listed variable the command text names (revision 52)."""
+    any_case, upper = _text_patterns()
+    found = [m.group(0).upper() for m in any_case.finditer(text)]
+    found += [m.group(0) for m in upper.finditer(text)]
+    return tuple(f"{ENV_NAMED_UNSHOWN}:{name}" for name in dict.fromkeys(found))
 
 
 def is_arguments_env(name: str) -> bool:
@@ -5225,46 +5433,56 @@ def _assigned_redirects(a: _Acc, args: Sequence[Word]) -> None:
     ``NAME=value`` prefix (revision 51, review R50-1 of revision 50)."""
     for w in args:
         key, eq, value = w.text.partition("=")
-        access = GIT_REDIRECT_ENV.get(key.lower())
+        # ``export GIT_REDIRECT_STDERR+=PATH``: the name without its ``+`` (revision 52, review
+        # R51-2 of revision 51: the key was ``git_redirect_stderr+``, and git wrote to PATH)
+        access = GIT_REDIRECT_ENV.get(key.lower().removesuffix("+"))
         if eq and access is not None:
             a.path(_sub(w, value), access)
 
 
 def _apply_env(a: _Acc, env: Sequence[tuple[str, Word]]) -> None:
     for name, w in env:
-        low = name.lower()
-        if a.prog in _DEVSPECS and not devtool_env_is_safe(name, w.text):
-            a.gray.append(f"{DEVTOOL_ENV_GRAY}:{name}")
-        if low in _ENV_PROXY and a.network:
-            a.url(w.text)
-        elif is_code_env(name):
-            a.exec_hint = True
-            a.gray.append(f"env-code-injection:{name}")
-        elif low in _ENV_HOME:
-            a.gray.append("home-reassigned")
-        elif low == "cdpath":
-            a.gray.append("cdpath-set")
-        if configures_program_env(name):
-            a.gray.append(f"{PROGRAM_CONFIG_ENV_GRAY}:{name}")
-        if low in GIT_REDIRECT_ENV:
-            # Git for Windows writes its output to (reads its input from) this path, whatever
-            # program starts git (revision 50, review O-8: ``GIT_REDIRECT_STDOUT=~/.bashrc git
-            # show :f`` wrote there, measured, and was allowed where ``> ~/.bashrc`` is denied)
-            a.path(w, GIT_REDIRECT_ENV[low])
-        if is_arguments_env(name):
-            a.gray.append(f"{ARGUMENTS_ENV_GRAY}:{name}")
-        if w.expands and ("$" in w.text or "`" in w.text) and not is_code_env(name):
-            # the value is printed by the program (``GIT_ADVICE="$TOKEN" git status``,
-            # ``TIME_STYLE="+$TOKEN" ls -l``, measured), as ``echo "$TOKEN"`` would (revision 51,
-            # review R50-2 of revision 50). Only a tilde is no such expansion.
-            a.gray.append(f"{EXPANDED_ENV_GRAY}:{name}")
-        if (
-            a.prog == "git"
-            and low.startswith("git_")
-            and low not in _GIT_PLAIN_ENV
-            and not is_code_env(name)  # (those keep their own reason)
-        ):
-            a.gray.append(f"{GIT_ENV_GRAY}:{name}")
+        before = len(a.gray)
+        _judge_env(a, name, w)
+        if len(a.gray) == before and not plain_env(a.prog, name, w.text):
+            # not on the harmless list, and gray for no other reason (revision 52)
+            a.gray.append(f"{UNLISTED_ENV_GRAY}:{name}")
+
+
+def _judge_env(a: _Acc, name: str, w: Word) -> None:
+    low = name.lower()
+    if a.prog in _DEVSPECS and not devtool_env_is_safe(name, w.text):
+        a.gray.append(f"{DEVTOOL_ENV_GRAY}:{name}")
+    if low in _ENV_PROXY and a.network:
+        a.url(w.text)
+    elif is_code_env(name):
+        a.exec_hint = True
+        a.gray.append(f"env-code-injection:{name}")
+    elif low in _ENV_HOME:
+        a.gray.append("home-reassigned")
+    elif low == "cdpath":
+        a.gray.append("cdpath-set")
+    if configures_program_env(name):
+        a.gray.append(f"{PROGRAM_CONFIG_ENV_GRAY}:{name}")
+    if low in GIT_REDIRECT_ENV:
+        # Git for Windows writes its output to (reads its input from) this path, whatever
+        # program starts git (revision 50, review O-8: ``GIT_REDIRECT_STDOUT=~/.bashrc git
+        # show :f`` wrote there, measured, and was allowed where ``> ~/.bashrc`` is denied)
+        a.path(w, GIT_REDIRECT_ENV[low])
+    if is_arguments_env(name):
+        a.gray.append(f"{ARGUMENTS_ENV_GRAY}:{name}")
+    if w.expands and ("$" in w.text or "`" in w.text) and not is_code_env(name):
+        # the value is printed by the program (``GIT_ADVICE="$TOKEN" git status``,
+        # ``TIME_STYLE="+$TOKEN" ls -l``, measured), as ``echo "$TOKEN"`` would (revision 51,
+        # review R50-2 of revision 50). Only a tilde is no such expansion.
+        a.gray.append(f"{EXPANDED_ENV_GRAY}:{name}")
+    if (
+        a.prog == "git"
+        and low.startswith("git_")
+        and low not in _GIT_PLAIN_ENV
+        and not is_code_env(name)  # (those keep their own reason)
+    ):
+        a.gray.append(f"{GIT_ENV_GRAY}:{name}")
 
 
 def _resolve_program(program: str) -> tuple[str, str]:

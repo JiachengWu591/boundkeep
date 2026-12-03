@@ -221,8 +221,9 @@ def test_variables_judged_as_code_keep_their_own_reason() -> None:
 
 
 def test_git_variables_before_another_program_are_not_this_list() -> None:
-    # option C of the review was not chosen: before ``ls`` the list does not apply
-    assert _gray("GIT_SSL_NO_VERIFY=1 ls") == ()
+    # option C of the review was not chosen: before ``ls`` git's list does not apply; since spec
+    # revision 52 the general harmless list does, and GIT_SSL_NO_VERIFY is not on it
+    assert _gray("GIT_SSL_NO_VERIFY=1 ls") == ("env-unlisted:GIT_SSL_NO_VERIFY",)
 
 
 # ------------------------------------------------- R49-3: "--" before the subcommand

@@ -2315,7 +2315,9 @@ def _short_name_program(ctx: _Ctx, notes: list[str], st: _Line, word: Word) -> s
     return name.casefold()
 
 
-_CMD_SET_ENV = re.compile(r'(?i)(?:^|[\s&|(/"])set\s+"?[A-Za-z_][\w.]*=')
+# revision 52 (review R51-3 of revision 51): ``@set NAME=`` and ``set /p NAME=<file`` set the
+# variable too (measured: cmd and git wrote the file); revision 51 missed both
+_CMD_SET_ENV = re.compile(r'(?i)(?:^|[\s&|(/"@])set(?:\s+|(?=/))(?:/[pa]\s*)?"?[A-Za-z_][\w.]*=')
 CMD_SET_ENV_GRAY = "cmd-set-env"
 
 
@@ -2640,7 +2642,10 @@ def _shell_actions(ctx: _Ctx, tool: str, shell: Shell, command: str) -> list[Act
     else:
         result = bash.parse_bash(command, max_words=MAX_PARSE_WORDS)
     actions: list[Action] = []
-    st = _Line(cwds=(ctx.cwd,), shell=shell, unshown=result.unshown)
+    # a variable these programs read, named anywhere in the text: the ways to set one are not all
+    # read, so the line is not sent to the LLM audit (revision 52; the verdict does not change)
+    line_unshown = (*result.unshown, *programs.env_names_in_text(command))
+    st = _Line(cwds=(ctx.cwd,), shell=shell, unshown=line_unshown)
     marker: Action | None = None
     lexical: _LexicalPass | None = None
     for cmd in result.commands:
@@ -2680,7 +2685,7 @@ def _shell_actions(ctx: _Ctx, tool: str, shell: Shell, command: str) -> list[Act
             ("exec",) if result.exec_reasons or not result.commands else ()
         )
         actions.append(
-            _gray(ctx, tool, *reasons, risk_tags=tags_extra, unshown=result.unshown, **common)
+            _gray(ctx, tool, *reasons, risk_tags=tags_extra, unshown=line_unshown, **common)
         )
     elif result.exec_reasons:
         # The line runs code the parser cannot see inside (eval, python -c, curl | sh).

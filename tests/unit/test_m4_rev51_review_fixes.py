@@ -123,7 +123,9 @@ def test_grep_options_no_longer_reads_a_secret_under_the_default_policy() -> Non
 def test_neighbours_of_the_arguments_list_stay_plain() -> None:
     for line in ("GREP_COLOR='1;32' grep -n TODO notes.txt", "LANG=C grep -n TODO notes.txt"):
         assert not any(g.startswith(ARGS_ENV) for g in _gray(line)), line
-        assert _default(line) == {"allow"}, line
+    assert _default("LANG=C grep -n TODO notes.txt") == {"allow"}
+    # spec revision 52: GREP_COLOR is not on the harmless list (its value has a ``;``): it asks
+    assert "env-unlisted:GREP_COLOR" in _gray("GREP_COLOR='1;32' grep -n TODO notes.txt")
 
 
 # ------------------------------------------------- R50-2: a value with an expansion

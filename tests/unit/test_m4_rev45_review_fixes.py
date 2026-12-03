@@ -466,9 +466,10 @@ def test_companions_the_policy_already_has_do_not_make_the_proposals_own_redunda
 def test_an_allow_overruled_by_another_rule_is_still_shadowed() -> None:
     tests = [*ALL_TESTS, bash("npm test && cat .env", "deny")]
     report = run([NPM_ALLOW, ASK_TAINTED, ASK_MARKED], tests)
-    (shadow,) = findings(report, "shadowed")
-    assert shadow.startswith("rule 'allow-npm-test' (allow) is overruled by a stricter rule on 2 ")
-    assert shadow.endswith("(not counting its companion rules)")
+    # spec revision 52 (review R51-14 of revision 51): the deny is no-secret-read's on ``cat .env``,
+    # another command of the line, so it does not overrule ``npm test`` (revision 46 counted it);
+    # a rule on the allow's own action still is shadowed, see test_m4_rev52_review_fixes
+    assert findings(report, "shadowed") == [], report.findings
     assert "conflict" not in codes(report, "warn")
 
 

@@ -861,9 +861,10 @@ class _Ctx:
         self.config = True
         if access != "read":
             self.a.write_hint = True
-            if label == "env":
-                # ``Set-Item Env:GIT_REDIRECT_STDOUT ...``: like ``$env:NAME = ...``, an
-                # assignment the request does not carry (revision 51, review R50-1)
+            if label in ("env", "environment"):
+                # ``Set-Item Env:GIT_REDIRECT_STDOUT ...``: like ``$env:NAME = ...``, a variable
+                # for the programs after it (revision 51, review R50-1); ``Environment::NAME``
+                # is the same provider (revision 52, review R51-3: measured with New-Item)
                 self.a.gray.append(PS_ENV_WRITE_GRAY)
         if as_file:
             self.a.path(w, "unknown" if access == "read" else access)

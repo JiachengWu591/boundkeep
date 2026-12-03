@@ -57,7 +57,7 @@ from boundkeep.normalize.programs import (
 )
 from boundkeep.normalize.psprograms import EXEC_CMDLETS
 from boundkeep.policy import Policy, PolicyError, Rule, parse_policy_text
-from boundkeep.policy.matcher import Verdict
+from boundkeep.policy.matcher import CANARY_MARKER, Verdict
 from boundkeep.policy.schema import RESERVED_RULE_IDS, Match, PolicyTest
 from boundkeep.session.facts import FRESH, SessionFacts, tainted_facts
 
@@ -782,6 +782,43 @@ def _first_tests(once: Sequence[tuple[Run, str]]) -> tuple[list[tuple[Run, str]]
     return lines, len({run.index for run, _ in once}) - len(first)
 
 
+def _where_tests(runs: Sequence[Run], by_test: Mapping[int, Sequence[Run]], old_count: int) -> str:
+    """``"2 tests (#1, #3 on windows)"`` for these runs of proposed tests, "" for none: counted
+    in tests, the fake machines named for a test that is not in ``runs`` on all of them (revision
+    52, review R51-14 of revision 51: revision 51 counted test runs and named no machine)."""
+    machines: dict[int, list[str]] = {}
+    for run in runs:
+        machines.setdefault(run.index, []).append(run.machine)
+    if not machines:
+        return ""
+    first = sorted(machines)[:_SHOWN_TESTS]
+    where = {
+        i: ", ".join(machines[i]) if len(machines[i]) < len(by_test.get(i, ())) else ""
+        for i in first
+    }
+    common = set(where.values())
+    shared = common.pop() if len(common) == 1 else None  # one machine (or all) for every test
+    labels = [
+        f"#{i - old_count}" + (f" on {where[i]}" if shared is None and where[i] else "")
+        for i in first
+    ]
+    more = len(machines) - len(first)
+    count = f"{len(machines)} test{'s' if len(machines) != 1 else ''}"
+    tail = f" and {more} more" if more > 0 else ""
+    return f"{count} ({', '.join(labels)}{tail})" + (f" on {shared}" if shared else "")
+
+
+def _where_clause(runs: Sequence[Run], by_test: Mapping[int, Sequence[Run]], old_count: int) -> str:
+    """`` on windows`` when every run of ``runs`` is on one fake machine that is not all its tests
+    ran on, else "" (the overruling rules may hold on one machine only, revision 52)."""
+    found = {r.machine for r in runs}
+    partial = any(
+        len([r for r in runs if r.index == i]) < len(by_test.get(i, ()))
+        for i in {r.index for r in runs}
+    )
+    return f" on {found.pop()}" if partial and len(found) == 1 else ""
+
+
 def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
     runs = [r for r in report.runs if r.new and r.outcome != "skipped"]
     by_test: dict[int, list[Run]] = {}
@@ -805,29 +842,49 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
             )
         fired = [r for r in runs if rule.id in r.fired]
         mine = own.get(rule.id, frozenset())
+
+        def over(r: Run, rule: Rule = rule, mine: frozenset[str] = mine) -> set[str]:
+            """The stricter rules on the rule's own action, its own companions left out."""
+            return set(r.beside.get(rule.id, ())) - {rule.id} - mine
+
+        # Revision 52 (review R51-14 of revision 51): "overruled only by its own companions" is
+        # judged on the rule's own action, as the rules it names are (revision 51 compared the
+        # whole line, so a line where another command had a rule of its own named the companions)
         by_own = [
             r
             for r in fired
-            if RANK[r.got] > RANK[rule.action] and r.deciding and set(r.deciding) <= mine
+            if RANK[r.got] > RANK[rule.action]
+            and not over(r)
+            and (r.beside.get(rule.id) or (r.deciding and set(r.deciding) <= mine))
         ]
         fired = [r for r in fired if r not in by_own]
         is_companion = rule.id in companion_ids
         if fired:
             stricter = [r for r in fired if RANK[r.got] > RANK[rule.action]]
+            overruled = [r for r in stricter if over(r)]
+            elsewhere_runs = [r for r in stricter if not over(r)]
             if len(stricter) == len(fired):
                 # also for a companion (revision 48, review R46-4): overruled on all of its own
                 # tests, it changes nothing there, whatever it does for the allow
                 # Revision 49 (review R48-5): the rules of this proposal are named too. A
                 # companion overruled by the proposal's own deny rules got this warning with
                 # nobody named and the advice to edit an existing rule.
-                deciding = {i for r in stricter for i in r.beside.get(rule.id, ())} - {rule.id}
-                elsewhere = sum(1 for r in stricter if not r.beside.get(rule.id))
+                deciding = {i for r in overruled for i in over(r)}
+                # the built-in canary is no rule anyone can edit (revision 52, R51-14)
+                canary = sorted(deciding & RESERVED_RULE_IDS)
+                deciding -= RESERVED_RULE_IDS
+                elsewhere = _where_tests(elsewhere_runs, by_test, report.old_tests)
                 by_old = sorted(deciding - set(actions))
                 by_new = sorted(deciding & set(actions))
                 who = [f"{', '.join(by_old)} (already in the policy)"] if by_old else []
                 if by_new:
                     who.append(f"{', '.join(by_new)} of this proposal")
-                if not deciding:
+                if canary:
+                    who.append(
+                        "the built-in canary rule: the line holds the canary marker "
+                        f"{CANARY_MARKER}, write tests without it"
+                    )
+                if not overruled:
                     # no rule is stricter: another command of the same line made the verdict
                     # (``head a.txt; zork`` is gray), so there is nothing to edit (revision 50,
                     # review R49-14 of revision 49)
@@ -845,27 +902,36 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                     "shadowed",
                     f"rule '{rule.id}' ({rule.action}) is overruled on every test it matches"
                     + (f" by {' and '.join(who)}" if who else "")
+                    + _where_clause(overruled, by_test, report.old_tests)
                     + (
-                        f" (on {elsewhere} of the test runs another command of the same line "
-                        "decides instead)"
+                        f"; another command of the same line decides instead on {elsewhere}"
                         if elsewhere
                         else ""
                     )
                     + ": it changes no verdict there. Rules take the strictest result"
                     + (
                         "; to loosen an existing rule, edit the policy file yourself"
-                        if by_old or not by_new
+                        if by_old or not (by_new or canary)
                         else ""
                     ),
                 )
             elif is_companion:
                 pass  # judged by its role: not by a partial shadow, not by no-change
-            elif stricter:
+            elif overruled:
+                # counted in tests, and only the rules on its own action (revision 52, review
+                # R51-14: revision 51 counted test runs, the ones another command decided too)
+                elsewhere = _where_tests(elsewhere_runs, by_test, report.old_tests)
                 report.add(
                     "warn",
                     "shadowed",
                     f"rule '{rule.id}' ({rule.action}) is overruled by a stricter rule on "
-                    f"{len(stricter)} of the {len(fired)} test runs it matches"
+                    f"{_where_tests(overruled, by_test, report.old_tests)} of the "
+                    f"{len({r.index for r in fired})} tests it matches"
+                    + (
+                        f"; another command of the same line decides on {elsewhere}"
+                        if elsewhere
+                        else ""
+                    )
                     + (" (not counting its companion rules)" if by_own else ""),
                 )
             elif all(r.old == r.got for r in fired):
