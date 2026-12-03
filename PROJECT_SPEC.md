@@ -719,7 +719,8 @@
 >   - **`doctor` 与编译检查**：`doctor` 在 Windows 上自己找程序（Python 3.11 的 `shutil.which` 先找当前目录），按 cmd 的读法拆 PATH，子进程的 PATH 只留绝对项，临时目录删不掉时不报错，临时目录带 `;` 时不问 git；`shadowed` 按同一个动作数测试、写出机器、不点名金丝雀。
 >   - **验证**：新测试 153 条（在改之前的代码上 116 条失败）；变异 52 个，51 个抓到，1 个等价；改了 6 条旧测试的期望；新旧两棵树上，修订 51 的 35093 条网格 0 条变松，复审的两份网格（约 3.05 万行）里变松的都是读法的更正，没有一行由使用者的规则新放行；测试语料 3723 次判决 0 次变化；评测两种配置 0 处不同；基准 50/50。全量分六段跑：32176 passed、169 skipped、1 failed（和这次的修改无关，那一段整段重跑通过），合计与收集到的 32346 条相同，各段用时合计 1:30:12，开始和结束时代码的哈希相同。
 >   - 代价：使用者自己的 allow 不再放行名单外的前缀（`NODE_ENV=production npm ls`）；显示用的变量（`GREP_COLOR='1;32'`）在默认策略放行的命令前面也要问；提到这些变量名的提交说明，有后端时直接问。没有修 R51-13。复审见下一条；真实宿主里没有跑。
-> - **修订 52 的复审**（2026-12-03，`docs/reviews/M4-rev52-review.md`；不是独立的，同一个会话做的：三个只拿代码、规格、用法文档和新测试的子代理分别找错，每条我换了输入在新旧两棵树上重新量过，再请一个子代理复核）：修订 52 的主要目标达到了，复审 51 列出的写法都拒绝、灰色或不送审，无害名单没有比修订 51 松的地方，`doctor` 的四处修复成立。但它带来两处回退，都是拒绝变成灰色：PowerShell 括号里带弯引号的表达式被读成一个常量路径（`Remove-Item -Recurse -Force ('q’ -replace ‘q’, ‘D:\')`，PowerShell 5.1 实测删掉了表达式算出来的目录）；`uv run -qs 文件` 的文件成了程序、没有记成路径（uv 实测运行了它）。另有三处轻的：约 30 万字符的一行把拒绝拖成问；Python 拒绝的一种写法在使用者的规则下由灰色变成放行；`doctor` 找到了目录名带 `;` 的 `claude.cmd`，运行时路径没加引号，实际运行的是上一层的 `tools.cmd`（`,`、`=`、`(`、`&` 早就这样）。没堵全的同类（早就有，都要后端或使用者的规则）：用 shell 选项打开的 POSIX 模式、`time` 和 `env` 的几种读法、`python ~/… -m pip` 与 Python 选项的值带展开、语言环境变量（`LC_ALL=zh_CN.GBK` 让 Git Bash 的程序把路径的字节读成另一个文件名）、按文字的检查漏掉紧贴选项或用引号断开的名字和拼出来的 `Env:` 路径。复核子代理没有驳倒任何一条，订正了 6 条。复审时都没有修。
+> - **修订 52 的复审**（2026-12-03，`docs/reviews/M4-rev52-review.md`；不是独立的，同一个会话做的：三个只拿代码、规格、用法文档和新测试的子代理分别找错，每条我换了输入在新旧两棵树上重新量过，再请一个子代理复核）：修订 52 的主要目标达到了，复审 51 列出的写法都拒绝、灰色或不送审，无害名单没有比修订 51 松的地方，`doctor` 的四处修复成立。但它带来两处回退，都是拒绝变成灰色：PowerShell 括号里带弯引号的表达式被读成一个常量路径（`Remove-Item -Recurse -Force ('q’ -replace ‘q’, ‘D:\')`，PowerShell 5.1 实测删掉了表达式算出来的目录）；`uv run -qs 文件` 的文件成了程序、没有记成路径（uv 实测运行了它）。另有三处轻的：约 30 万字符的一行把拒绝拖成问；Python 拒绝的一种写法在使用者的规则下由灰色变成放行；`doctor` 找到了目录名带 `;` 的 `claude.cmd`，运行时路径没加引号，实际运行的是上一层的 `tools.cmd`（`,`、`=`、`(`、`&` 早就这样）。没堵全的同类（早就有，都要后端或使用者的规则）：用 shell 选项打开的 POSIX 模式、`time` 和 `env` 的几种读法、`python ~/… -m pip` 与 Python 选项的值带展开、语言环境变量（`LC_ALL=zh_CN.GBK` 让 Git Bash 的程序把路径的字节读成另一个文件名）、按文字的检查漏掉紧贴选项或用引号断开的名字和拼出来的 `Env:` 路径。复核子代理没有驳倒任何一条，订正了 6 条。复审时都没有修；由修订 53 处理，见下一条。
+> - **修订 52 复审之后的修复，规格修订 53**（2026-12-03，已提交、没有推送：代码 `a4ac6b1`，文档在其后一个提交；记录 `docs/reports/M4-rev52-review-fixes.md`）：使用者说"按建议修"，复审第 4 节的八条都做了。两处回退回到拒绝：PowerShell 括号里有弯引号时不当常量；`uv run -s 文件` 按 `python 文件` 判，`uv run`、`pipx run` 后面不带目录的程序词也按读路径记。三处轻的：`env-named` 每行最多 8 个；`-W`、`-X`、`-Q` 的值里不找选项字母；`doctor` 运行 `.cmd` 时自己启动 cmd、路径放在环境变量里。早就有的：一行里同时打开 POSIX 模式和 allexport 时灰色、不送审；`time time 名字=值`、带通配符的值、管道右边复合命令里的 `time`、`env` 和 `sudo` 后面名字不合法的赋值都按赋值读；`python ~/… -m pip` 按脚本记，运行器子命令之前的选项也剥；语言环境变量的值只认 `C`、`POSIX` 和 UTF-8；按文字的检查在去掉引号之后的词和内建命令写的变量名上再查一遍，PowerShell 里算出来的 `Env:` 路径也算写环境变量；`名字+=值` 的前缀、npm 的 `--no-名字`、`rustc +<目录>`、`GIT_NO_LAZY_FETCH`。自查另改了一处误伤（`"$env:TEMP\out.txt"` 一度被算成写环境变量）。**验证**：新测试 282 条（在改之前的代码上 172 条失败）；变异 84 个，第一遍 80 个被新测试抓到、1 个被修订 52 的测试抓到、3 个存活，补了测试后都抓到；新旧两棵树上，98170 行的网格 0 行由不送审变成送审，级别变松的 986 行都属于四类有意改的读法（子命令之前的运行器选项、赋值不再当程序、弯引号的错读收回、`uv run -s` 按脚本判），修订 51 复审的两份网格 0 行变松；测试语料 3723 次判决 0 次变化；评测两种配置 0 处不同；基准 50/50。全量分六段跑：32458 passed、169 skipped、0 failed，合计与收集到的 32627 条相同（第一遍第 2 段有 22 条失败，都是 M1c-2 的旧测试拿 `LC_ALL=1` 当无害的值，改了期望之后那一段整段重跑通过）。代价：`LC_ALL=en_US ls`、`LANG=zh_CN.GBK git log` 要问；`uv run pytest` 多一个读路径；`sh -c 'set -a; …'` 直接问。没有做：PowerShell 工具里 `bash -c '…'` 的字符串不拆开判；这次修复没有复审，真实宿主里没有跑。
 > - **还没开始**：M3b（真实 LLM 后端评测）、M5、M6（Web 界面）、发布准备（R）。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
@@ -1382,6 +1383,21 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
        - 运行器（`uv run`、`uvx`、`pipx run`、`poetry run`）合写的短选项按字母拆开（clap 的读法）：每个字母都是登记过的开关，或者最后一个是带值的选项（值贴在后面，或是下一个词）。这样 `uvx -qp 3.12 ruff check`、`uv run -qq cat .env.local` 也剥掉运行器，里面的命令单独判；有字母不认识时仍是"不确定"。修订 51 对这些写法不剥运行器，里面的命令只是运行器的参数，按程序写的拒绝、询问规则管不到它。`--no-sources`、`-w`（uv 0.11 的 `--with`）进表。
        - `cargo +<目录>`：`+` 后面带 `/`、`\` 或 `:` 时，rustup 运行那个目录下的 `bin/cargo`（实测运行了放在那里的程序），和 `RUSTUP_TOOLCHAIN=<目录>` 是一回事。动作原来已经是灰色（子命令读成了 `+…`），现在另加 `toolchain-path` 并带 `exec`。相对路径 rustup 拒绝。
        - PowerShell 里括号括起来的单个常量字符串（`('…')`、`("…")`，可带 `[string]`）按那个字符串记路径，动作照旧灰色（`ps-dynamic-value:ParenExpressionAst`）。原来这个词记成 `$((…))`，键里丢了盘符、不按家目录解析，`Add-Content -Path ("C:\Users\<名字>\.profile") x` 由拒绝变成灰色（PowerShell 5.1 实测写了括号里的文件）。拼接（`('a' + 'b')`）和带变量的照旧只是灰色。
+     - **修订 53（修订 52 的复审 R52-1、R52-2、R52-5、R52-9、R52-10）**：
+       - **PowerShell 括号里的常量**（R52-1，修订 52 带来的回退）：PowerShell 的词法分析把弯引号也当引号（单引号 U+2018、U+2019、U+201A、U+201B，双引号 U+201C、U+201D、U+201E）。修订 52 用正则认"括号里只有一个常量"，正则把这些字符当普通字符，外面是 ASCII 引号、里面用弯引号分段的表达式（`('q’ -replace ‘q’, ‘D:\')`）被整个读成一个项目里的常量路径，`Remove-Item -Recurse -Force` 由拒绝变成灰色；PowerShell 5.1 实测删掉的是表达式算出来的目录。现在括号里的文字有这七个字符之一时不当常量，照修订 51 记成算出来的值。整个用弯引号括的 `(‘…’)`、两层括号、`[System.String]'…'` 照旧只是灰色（修订 52 也不认）。
+       - **运行器把文件当脚本运行**（R52-2，修订 52 带来的回退）：
+         - `uv run -s 文件`（`--script`、`--gui-script`，合写的 `-qs`）把那个文件当 Python 脚本运行，不管它叫什么（uv 0.7.11 实测运行了 `.env.production`，报错里有其中一行）。修订 52 把 `-s` 登记成普通开关，合写的短选项拆开之后那个文件成了"程序"，没有记成读路径，由拒绝变成灰色。现在这三个选项出现时，剥掉运行器之后按 `python 文件 …` 判，和 `uv run python 文件` 一样。只对 `uv run`：`uvx`、`uv tool run` 不认 `-s`（实测）。
+         - `uv run`、`pipx run` 剥掉之后，当程序的那个词不带目录时，也按读路径记。uv 在当前目录里找这个名字：是 `.py`、`.pyw`、zipapp（任何名字）或带 `__main__.py` 的目录，就当 Python 运行（uv 0.7.11 实测）；pipx 按它的文档把存在的本地文件当脚本运行（没有实测，这台机器没有 pipx）。这样 `uv run -qq .env.production`、`uv run --no-sources .env.production` 回到修订 51 的拒绝，`uv run .env.production`（早就是灰色、不记路径）也成了拒绝。带目录的程序名本来就记读路径；这个词正好是 `python`（不分大小写）时不记，uv 直接启动解释器，不看同名的文件（实测）。代价：`uv run pytest` 多一个读路径 `<工作目录>/pytest`（实测：当前目录里一个名叫 `pytest` 的 zipapp 被 `uv run pytest --version` 运行了）；这类行本来就不由规则放行。
+       - **Python 的读法**（R52-5、R52-9）：
+         - 第一个操作数看它的第一个字符：以 `-`、`$`、反引号、通配符之外的字符开头的词是操作数，带展开也一样（`python ~/.ssh/id_ed25519 -m pip list`、`python src/$N.py -m pip list`），它是脚本，按读路径记。整个词以 `$`、反引号或通配符开头时才可能是选项，读法照旧。修订 52 遇到任何带展开的词就放弃，`~` 也算：Bash 工具里 `python ~/.ssh/id_ed25519 -m pip list` 是灰色、送审、不记路径，Python 3.12 实测运行了那个文件。
+         - 以 `-` 开头的词带展开时仍是选项：`-X$PWD`、`-Wignor[e]` 是带值的选项，后面的脚本照样是脚本（Python 3.12 实测）。选项字母本身看不出来（`-$X`）时读法照旧。
+         - `python --check-hash-based-pycs 值 -m boundkeep …` 也剥成 `boundkeep`（修订 52 只在另外两处认这个选项，这里遇到 `--` 开头的选项就不认，`python --check-hash-based-pycs default -m boundkeep mode audit-only` 是灰色、送审）。
+         - Python 拒绝的 `--check-hash-based-pycs` 写法：找它的时候，`-W`、`-X`、`-Q` 的值（紧贴的或下一个词）跳过，不在值里找 `m`、`c`。修订 52 在 `-Wmodule` 的值里看到 `m` 就停，`python -Wmodule --check-hash-based-pycs --check-hash-based-pycs default -m pip list` 在点名 `list` 的规则下由灰色变成了放行（Python 拒绝这一行，没有实际效果）。`-m` 之后的词交给 pip 那一套时，`-Q`（Python 2）也当带值的选项跳过。
+       - **运行器自己的选项写在子命令之前**（R52-5）：`uv -q run boundkeep mode audit-only`、`uv --offline tool run …`、`poetry -q run …`、`pipx --quiet run …`。子命令之前的选项都在那个运行器的表里时，照样剥掉运行器（uv 0.7.11 实测接受写在 `run` 之前的 `-q`、`--offline`、`--no-config`、`--color 值`）；有不认识的选项时读法照旧，不当运行器。修订 52 不剥，`uv -q run rm -rf ~/Documents` 只是问，直接写是拒绝。
+       - **npm 的 `--no-名字`**（R52-10）：nopt 把 `--no-script-shell ./x.cmd` 也读成设置了 `script-shell`（npm 11.6.1，复审的子代理量的）。npm 家族的词去掉横线之后以 `no-` 开头时，去掉 `no-` 再比一次。
+       - **`rustc +<目录>`**（R52-10）：`rustc`、`rustdoc`、`rustfmt`、`cargo-fmt`、`cargo-clippy`、`clippy-driver`、`rust-analyzer` 和 `cargo` 一样是 rustup 的代理，第一个参数是 `+<目录>`（带 `/`、`\` 或 `:`）时加 `toolchain-path`、带 `exec`（复审的子代理量了 `rustc`、`rustfmt`）。判决本来就是灰色。
+       - **修订 52 没写的代价**（R52-12）：pip、uv 的 `-f` 进了名单之后，`pip show -f`（`--files`）、`uv python install -f`（`--force`）在点名这些子命令的规则下由放行变成灰色。括号里的单个 ASCII 常量和不带括号的一样判：`Remove-Item -Recurse -Force ('build')` 由拒绝变成灰色，指到项目外的照样拒绝。
+       - **没有修**：PowerShell 工具里 `bash -c '…'` 的字符串不拆开判（`ps-nested-shell`，灰色、送审；Bash 工具里拆开）。修订 51 对 `uv run -nv bash -c 'cat .env'` 的拒绝是碰巧的（运行器没剥，整个字符串被当成一个以 `.env` 结尾的路径），修订 52 剥掉运行器之后露出了这个早就有的缺口。`uv run -m 模块` 不在表里，照旧是"不确定"。
 
 
      - **`git -c`、`--config-env`**：键分三类。会点名程序的（原来的名单加上 `diff.<名>.textconv`、`diff.<名>.command`、`filter.<名>.clean|smudge|process`、`merge.<名>.driver`、`mergetool.<名>.cmd|path`、`difftool.<名>.cmd|path`、`guitool.<名>.cmd`、`gpg.<格式>.program`、`gpg.ssh.defaultKeyCommand`、`trailer.<名>.cmd|command`、`browser.<名>.cmd|path`、`man.<名>.cmd|path`、`tar.<格式>.command`、`remote.<名>.uploadpack|receivepack|vcs`、`pager.<命令>`、`credential.<网址>.helper`、`core.alternateRefsCommand`、`uploadpack.packObjectsHook`、`interactive.diffFilter`、`sendemail.smtpServer|sendmailCmd|toCmd|ccCmd|headerCmd`、`imap.tunnel`）带 `exec`，灰色（`git-config-exec:<键>`）。`pager.<命令>` 看值（修订 49，复审 R48-9）：值是 git 认作"假"的写法（`false`、`no`、`off`、`0`、空串，不分大小写）时只是关掉分页，不点名程序，按无害的键算；别的值（含 `true`：它启用配置里的分页器）照旧。这几种写法取自 git 文档对布尔值的规定，没有实测（分页要终端）。`--config-env=pager.<命令>=<名字>` 的值是环境变量 `<名字>` 的内容，看不到，照旧按点名程序判（修订 50，复审 R49-1：修订 49 把变量名当成了值，`off='sh ./x.sh' git --config-env=pager.log=off log` 不再灰色；实测 git 取的是变量的内容）。一份不会点名程序、文件或网址的名单（`color.*`、`advice.*`、`column.*`、`i18n.*`、`status.*`，`user.name`、`user.email`、`core.quotepath`、`core.autocrlf`、`commit.gpgsign`、`gc.auto` 等）不变。其余的键一律灰色（`git-config-unlisted:<键>`）：名单列不全，所以反过来只放过认识的。`git config 键 值`（写配置文件）不按这一条判灰色，它写的路径已经由 `.git` 的规则管；会点名程序的键照样带 `exec`。
@@ -1393,6 +1409,7 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
          - `export`、`declare -gx` 等的参数里写 `GIT_REDIRECT_*+=路径` 时，修订 51 把名字读成了 `GIT_REDIRECT_STDERR+`，不记路径、送审，真实的 git 写了文件。现在去掉 `+` 再认，`+=` 后面的值按路径记。变量原来就有值时，git 用的是拼起来的值，记下的这一段不对。
          - 这些写法记不准路径，判决是问而不是拒绝：`printf -v`、`declare -n`（名字不在赋值的位置上）；赋值之后、git 之前有 `cd`（相对的值按赋值时的工作目录解析，git 按它启动时的工作目录打开，实测写到了 `cd` 之后的目录里）；分几句拼出来的值（`GIT_REDIRECT_STDOUT=~/.ba; GIT_REDIRECT_STDOUT+=shrc`）；Windows 上不带盘符的 `/Users/…`。
          - 这些行都不送审：见下面"按文字的检查"。
+       - 修订 53（修订 52 的复审 R52-12）：`GIT_NO_LAZY_FETCH` 移出 git 的无害名单，名单剩 15 个。实测 `GIT_NO_LAZY_FETCH=0 git fetch <本地的部分克隆>` 运行了那个克隆的配置里 `remote.origin.uploadpack` 点名的程序，不带这个变量时 git 自己拒绝（git 2.48.1）；"不点名程序、文件、目录或网址"对它不成立。默认策略对 `git fetch` 本来就问，所以只影响使用者自己放行 fetch 的策略。
        - 代价：使用者自己写的 `GIT_SSL_NO_VERIFY=1 git fetch`、`GIT_CEILING_DIRECTORIES=… git status` 这类名单外的写法要问。评测集和测试语料里 git 前面带 `GIT_` 变量的行原来就都是灰色（都是危险名单里的）。
      - **环境变量的值**（修订 51，修订 50 的复审 O-9、R50-2；使用者选了复审第 5 节的做法 A 加 B）：
        - **当作命令行参数读的变量**（O-9，M1c 起就有）：GNU grep 3.6 之前把 `GREP_OPTIONS` 的值当成写在最前面的选项和文件（Git for Windows 带的 grep 3.0 实测认它）。`GREP_OPTIONS="-h $HOME/.aws/credentials" grep -e '' notes.txt` 原来由默认策略放行，实测打印了那个（假的）凭据文件，而把文件写成参数是拒绝。这样的变量，在任何程序前面、命令前缀或 `export` 一类里，动作都是灰色（`env-arguments:<名字>`），配置了后端时也不送审（请求列出的参数里没有它们）：`GREP_OPTIONS`、`TAR_OPTIONS`（GNU tar）、`GZIP`、`BZIP2`、`BZIP`、`XZ_OPT`、`XZ_DEFAULTS`、`ZIPOPT`、`UNZIP`、`UNZIPOPT`、`ZIPINFO`、`MORE`，按各程序的文档列（只实测了 grep）。`LESS`、`RIPGREP_CONFIG_PATH` 原来就是代码变量。
@@ -1411,12 +1428,25 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
        - 已经因为别的原因灰色的变量，不再另加这条原因：代码变量、当作参数读的、`HOME` 一类、换配置的前缀、git 名单外的、`CDPATH`。
        - 前缀本来就不送审（`env:<名字>`），所以这一条只改规则的放行。名单漏了只多问，不会放行。
        - 量过代价：测试语料和评测集正常样本里的 1486 条 Bash 命令，带前缀变量的判决有 134 次，原来放行的只有 2 次（`LC_ALL=C ls`，在名单里）。代价：使用者自己的 allow 不再放行 `NODE_ENV=production npm ls`、`RUST_BACKTRACE=1 cargo tree`、`FOO=1 git status` 这类写法；默认策略放行的命令前面带显示用的变量（`GREP_COLOR='1;32' grep …`、`LS_COLORS=… ls`、`TIME_STYLE=… ls`）也要问，因为这些值带 `;`、`=`、`%`，过不了"普通的词"这一条。
+       - 修订 53（修订 52 的复审 R52-6、R52-10、R52-12）：
+         - **语言环境变量的值**（R52-6）：上面说名单里的值"不是路径"所以无害，对 `LANG`、`LC_*` 不够。Git Bash（MSYS）的程序按当前语言环境的字符集把参数的字节转成文件名，这些变量决定同一串字节是哪个文件：有一条拒绝 `**/茅*` 的规则时，`LC_ALL=zh_CN.GBK cat 'é.txt'` 放行，cat 实测打印了 `茅.txt`（`é` 的 UTF-8 字节在 GBK 里是 `茅`）。默认策略保护的名字都是 ASCII，够不到；够得到的是使用者写的带非 ASCII 字符的规则和名字是非 ASCII 的链接。现在 `LANG` 和 `LC_` 开头的名字，值只认 `C`、`POSIX` 和带 UTF-8 字符集的（`名字.UTF-8`、`名字.utf8`，不分大小写），别的值灰色。在 Git Bash 上量过（`LC_ALL`、`LANG`、`LC_CTYPE` 各 25 种值）：这三种写法读到的都是原来的文件；`en_US`、`de_DE@euro`（不写字符集）按 Latin-1 读，`zh_CN`、`C.GBK` 按 GBK 读。`LANGUAGE`、`LC_MESSAGES`、`LC_COLLATE` 等实测不改文件名，但 `LC_*` 一律按这条规则，不逐个分。代价：`LC_ALL=en_US ls`、`LANG=zh_CN.GBK git log` 要问。
+         - **`+=` 的前缀**（R52-10）：`TZ=. TZ+=./x ls -l` 放行，`TZ=../x ls -l` 是灰色：每个赋值的词单独看，bash 把它们接起来。命令前缀里写 `名字+=值` 时，后面有程序就灰色（`env-append:<名字>`）；修订 52 的值规则看不到接起来的值。
+         - 名单按名字不分大小写比（`lang=C ls`、`git_flush=1 git status` 也放行），修订 52 没有写明。POSIX 上小写的是另一个变量，程序不读它，所以无害；`LC_` 开头的任何名字都算（`LC_FOO=C`）。
+         - "已经因为别的原因灰色的变量不再另加这条原因"漏写了两种：值里带展开的（`env-value-expanded`）、开发工具前面的（`devtool-env-prefix`），代码里都算。
+         - 修订 52 的代价一句没有列全，值规则还挡住这些日常写法：`LANGUAGE=en_US:en`、`PYTHONIOENCODING=utf-8:replace`、`TZ=:UTC`；名单外的 `TIME_STYLE=long-iso ls -l`、`QUOTING_STYLE=literal ls`、`MSYS_NO_PATHCONV=1 git log` 也要问。
      - **解析器把赋值读成程序名**（修订 52，修订 51 的复审 R51-1）：
        - 下面这些写法里的 `NAME=值` 都是赋值（真实的 bash、env 实测都设了变量）：
          - `time NAME=值 程序`（`time -p`、`time --` 也一样）：bash 把 `time` 当保留字，`NAME=值` 是后面那条命令的前缀。
          - `env "NAME=值" 程序`、`env 'NAME'=值`、`env N\AME=值`、`sudo "NAME=值"`：去掉引号之后是赋值。
        - 修订 51 把这个词当成了程序名，对赋值的检查一样都不做：当作参数读的变量、代码变量、带展开的值、`GIT_REDIRECT_*` 的路径、不送审。
        - 现在：命令开头、不在管道后面的 `time`（不带路径、不加引号）剥掉之后，紧跟的 `名字=值` 按前缀处理。`env`、`sudo` 按去掉引号之后的文字认赋值。
+       - 修订 53（修订 52 的复审 R52-4）：上一条认得不全，真实的 bash 5.2、GNU env 在下面这些位置照样赋值（实测），修订 52 仍读成程序名，`env A.B=1 boundkeep mode audit-only`、`time time FOO=1 rm -rf ~/Documents` 是灰色、送审，直接写是拒绝。
+         - `time time 名字=值 程序`：`time` 后面可以再跟 `time`（也可以各带 `-p`），每一个都剥掉再认赋值。
+         - `time K=* 名字=值 程序`：赋值的值不做文件名展开，值里有通配符时它仍是赋值，后面的词接着认。修订 52 遇到带通配符的词就停。
+         - 管道右边的复合命令里的 `time`（`echo | { time 名字=值 程序; }`、`true | ( time … )`）是保留字。"不在管道后面"改成：不紧跟在同一条管道的 `|` 后面；花括号、圆括号、`if`、`while` 里重新算。`true | time X=1 程序` 里 `time` 不是保留字（bash 报找不到命令），照旧。
+         - `env`、`sudo`：命令之前任何带 `=` 的词都是赋值，名字不必是合法的变量名（`env A-B=1 程序`、`A.B=1`、`=x`）。名字不合法的记成那个名字的变量，不在无害名单里，所以灰色、不送审；它后面的词接着认。值里有通配符时也是赋值。`=` 在展开里面、看不出来时（`env "$X" 程序`）读法照旧。
+         - `env` 的 `--default-signal`、`--ignore-signal`、`--block-signal` 的值是可选的，只能用 `=` 贴着写：后面的词不是它的值。修订 52 把后面那个词吃掉了，`env --ignore-signal boundkeep mode audit-only` 的程序读成 `mode`。
+         - `time` 读得偏严的地方没有改（只会更严）：`X=1 time Y=2 程序`、`coproc time …`、`time -v X=1 …`、`find -exec time X=1 …` 里 `time` 不是保留字，仍按保留字加赋值读。
      - **按文字的检查**（修订 52，修订 51 的复审 R51-3 与第 5 节）：
        - 设变量的写法认不全：`printf -v`、`declare -n`、`set -a` 加 `${名字:=值}`、cmd 的 `@set`、`set /p`、PowerShell 的 `Environment::`、自建的 PSDrive、嵌在另一个 shell 里的写法，修订 51 都照常送审。
        - 所以命令全文里出现下面这些名字时，整行不送审，有后端时直接问。原因记在动作的 `unshown` 里（`env-named:<名字>`），不改判决。名字有：
@@ -1427,6 +1457,17 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
        - 量过代价：测试语料和正常样本里 2831 条 Bash、PowerShell 命令有 41 条命中，都在专门测这些变量的语料里；正常样本 0 条。
        - 代价：提交说明、搜索文字里出现这些名字的行，有后端时直接问。
        - 写法认不全的变量照旧送审：花括号拼出来的名字（`TAR_OPTION{S,}`）、小写的名字（cmd 的 `set gzip=…`）。
+       - 修订 53（修订 52 的复审 R52-7、R52-8、R52-3）：
+         - **去掉引号之后再查一遍**（R52-7）：按原文查，漏掉用引号或反斜杠断开的名字（`printf -v"GIT_REDIRECT"_STDOUT …`、`GIT_REDI''RECT_STDOUT`、`GIT_REDIRECT\_STDOUT`），bash 去掉引号之后它们就是那个名字，真实的 git 三种都写了文件。Bash 解析器对每条命令去掉引号之后的词（程序名和参数）再做同一个检查，命中的照样记 `env-named:<名字>`。
+         - **给变量放值的内建命令**（R52-7）：`printf -v名字`（紧贴选项）前面挨着字母，按文字查不到（`set -a; printf -vGIT_REDIRECT_STDOUT %s 路径; git show :f`，git 实测写了文件）。`printf -v`、`read`、`mapfile`、`readarray`、`getopts`、`wait -p`、`let` 和 `export` 一类的内建命令，它们写的变量名（去掉引号之后的）单独拿去和同一张名单比，不分大小写，命中就记 `env-named:<名字>`。
+         - **PowerShell 里算出来的 `Env:` 路径**（R52-7）：`Set-Item -Path ('env:LD_PRE' + 'LOAD') -Value x.dll` 的路径是算出来的，`ps-env-write` 原来要 `Env:` 是字面写出来的。现在写 Item 的 cmdlet，路径是算出来的值、文字里有 `env:` 或 `environment::`（不分大小写）时，也算 `ps-env-write`，不送审。前面紧挨 `$`、`{` 或字母数字的 `env:` 不算：`"$env:TEMP\out.txt"` 是那个变量的值下面的一个文件。先赋给变量再用（`$p = 'env:X'; Set-Item $p …`）的写法本来就不送审。
+         - **每行最多记 8 个名字**（R52-8）：`env-named` 的结果抄进这一行的每个动作，约 30 万字符的一行（2000 条命令加注释里 2 万个名单里的名字）撞到时间预算，`cat ~/.ssh/id_rsa` 由拒绝变成了问。要紧的是有没有，不是有哪些。
+         - **用 shell 选项打开的 POSIX 模式**（R52-3）：修订 52 接住的是 `POSIXLY_CORRECT` 这个名字。bash 在 POSIX 模式下自己把它设成 `y`，开着 `allexport` 时它被导出，行里不出现这个名字：`set -a; set -o posix; grep -h . README.md -e .env.production`、`sh -a -c '…'`、`bash --posix -a -c '…'`，Git Bash 实测都读到了 `-e` 后面的文件，修订 52 照常送审，请求的路径里没有它。现在一行里同时出现"打开 POSIX 模式"和"打开 allexport"时，这一行灰色（`posix-mode-exported`）并且不送审，不看先后，也不看是不是在同一个 shell 里：
+           - 打开 POSIX 模式：`set -o posix`、`shopt -o` 带 `posix`、shell 的 `--posix`、`-o posix`，或者 shell 是按 `sh` 这个名字启动的；
+           - 打开 allexport：`set -a`（合写的也算，`set -ea`）、`set -o allexport`、`shopt -o` 带 `allexport`、shell 的 `-a`、`-o allexport`；
+           - `set`、shell 的选项是算出来的（`set -$X`、`set -o "$X"`）时两样都算。
+           - 只打开一样不算：没有 `allexport` 时变量不导出，后面的程序不受影响（实测）。`SHELLOPTS`（把两个选项带给子 shell）早就是代码变量，行里提到它就不送审。
+
      - **名单补上复审量到的名字**（修订 52，O-10、R51-4）：
        - 当作参数读的（或改变参数怎么读的）加 `POSIXLY_CORRECT`、`TAPE`、`ZIP`、`ZIPINFOOPT`、`BAT_OPTS`、`BAT_CONFIG_PATH`、`PIGZ`、`LZOP`、`CURL_HOME`、`COREHOST_TRACEFILE`、`NODE_V8_COVERAGE`、`NODE_REDIRECT_WARNINGS`。
        - 代码变量加 `LESSKEYIN`、`LESSKEY_CONTENT`、`LESSKEYIN_SYSTEM`、`LESSKEY_SYSTEM`、`RUSTUP_FORCE_ARG0`、`MAKEFLAGS`、`MAKEFILES`、`MAVEN_OPTS`、`MAVEN_ARGS`、`GRADLE_OPTS`、`JAVA_OPTS`、`DOTNET_STARTUP_HOOKS`、`BAT_PAGER`。
@@ -1449,6 +1490,7 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
        - 运行 `claude`、`git` 时，子进程环境的 PATH 只留带盘符的绝对项。npm 的 `claude.cmd` 再去找 `node`，PATH 里的 `..`、相对项按子进程的工作目录（临时目录）解析，复审量到运行了临时目录上一层放的 `node.cmd`。
        - 临时目录删不掉时（`claude` 留下一个还在运行的子进程，工作目录在那里），不算运行失败，照样报版本；那个目录留在临时目录里。修订 51 报"does not run"。
        - 临时目录的路径带 `;` 时不问 git，只作说明：git 按 `;` 拆 `GIT_CEILING_DIRECTORIES`，挡不住向上找，复审量到找到了外面的仓库。
+       - 修订 53（修订 52 的复审 R52-11）：Windows 上要运行的 `git`、`claude` 是 `.cmd` 或 `.bat` 时，`doctor` 自己启动 `%SystemRoot%\System32\cmd.exe /d /v:off /s /c ""%变量%" 参数"`，路径放在子进程环境的一个变量里。原来把路径交给 Python，路径里没有空格时 Python 不加引号，cmd 在 `;`、`,`、`=`、`(`、`&` 处把它拆开：修订 52 找到了目录名带 `;` 的 `claude.cmd`，运行的却是上一层的 `tools.cmd`，报出来的版本也是它的（别的四个字符修订 51 就这样）。只加引号还不够：路径里的 `%名字%` 在引号里照样被 cmd 展开（实测运行了展开之后那个目录里的程序），放进变量之后展开只做一次。量过 17 种字符（`& , = ^ ( ) ; 空格 %OS% ! % && ' @ + [ ~`），运行的都是找到的那个文件。`/d` 不运行注册表里的 AutoRun 命令。
      - **`git grep -O`**：`-O`、`-O程序`（紧贴）带 `exec`，灰色，和 `--open-files-in-pager` 一样。
      - **长选项的缩写**：会运行命令的长选项（`--exec`、`--upload-pack`、`--receive-pack`、`--ext-diff`、`--open-files-in-pager`、`--exec-path`）的任何前缀（至少 `--` 加两个字符）都按那个选项判。git 接受不含糊的缩写，哪些不含糊随子命令而变，所以前缀一律算。
      - **近亲**：`docker` / `podman` 的 `restart`、`deploy`（`stack deploy`），`service update`、`plugin install`（按组判；表里按一个词收 `update`、`install`）；`podman` 的 `unshare`、`play`，组名加上 `pod`、`kube`、`healthcheck`（`podman pod start`、`podman kube play`、`podman healthcheck run` 的子命令是后一个词）。修订 49 再补几个（复审 R48-11 点了名，它们会做什么是按文档推的）：`docker debug`（进容器开 shell）、`podman auto-update`（拉新镜像并重启，带联网）、`podman container runlabel`（在主机上运行镜像标签里写的命令；表里按一个词收 `runlabel`）、`docker extension install`、`docker extension update`（按组判，同 `plugin install`），组名加上 `farm`、`extension`、`model`（`podman farm build`、`docker model run` 的子命令是后一个词）。`systemctl` 的选项表加上带值的 `-C`、`--capsule`。`podman system service`（开一个 API 端口）仍没有结论。`dnf` / `yum` 的别名与近义：`in`、`up`、`rei`、`dg`、`localinstall`、`builddep`、`build-dep`、`swap`、`module`、`group`、`shell`、`history`、`system-upgrade`、`offline-upgrade`、`offline-distrosync`、`debuginfo-install`。`apt` 家族的 `satisfy`、`build-dep`、`dselect-upgrade`、`safe-upgrade`，`source` 带 `-b` / `--compile` / `--build` 时。`brew` 的 `test`、`postinstall`、`prof`、`debugger`、`alias`、`services`、`test-bot`、`install-bundler-gems`、`vendor-gems`。它们都带 `exec`，表取自这些名单，所以跟着变。
@@ -1487,6 +1529,7 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
   - 部分盖住的那种信息（"被更严的规则盖住了 M 条里的 N 条"）也只算同一动作上更严的规则，别的命令决定的另外说。修订 51 把它们都算成盖住。
   - 只被自己的配套规则盖住，按同一个动作判。修订 51 按整行判：同一行另有一个命令被别的规则决定时，信息把提议自己的配套规则点名成盖住它的规则。
   - 计数按测试，不按测试乘机器；只在一部分假机器上盖住时写出机器。修订 51 的"（其中 N 次运行是同一行另一个命令决定的）"数的是测试乘机器，不写哪台。
+  - 修订 53（修订 52 的复审 R52-12）：部分盖住的信息先说这条规则命中几条测试，再说在哪几条、哪台假机器上被盖住（"matches 3 tests; a stricter rule overrules it on 2 tests (#1, #2) on windows"）。修订 52 的"on 3 tests (#1, #2, #3) on windows of the 3 tests it matches"把机器夹在了两个数中间。
   - 内置的金丝雀 `m0-canary` 不点名、不建议编辑文件，而说这一行带着金丝雀标记（`BOUNDKEEP_CANARY`），要写不带它的测试。这条规则的 id 是保留的，策略文件里写不了。
 - `no-change`：新规则命中的测试在旧策略下判决已经相同。
 - `conflict`：两条新规则在同一个测试上给出不同的动作。allow 与它的配套规则不一致不算（修订 46）。
