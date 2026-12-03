@@ -412,6 +412,19 @@ M3a 修复的定向复审（`docs/reviews/M3a-rereview.md`）之后，提案 P-R
 - 修订 17 到 24 的其余写法；
 - 真实的 LLM 服务。
 
+## 修订 10 到 30 的读法，真实冒烟（2026-12-03，Claude Code 2.1.335，Windows 11，CLI 引擎 `claude -p`，haiku）
+
+`scripts/smoke_claude_m3a.py --only readings`，使用者在自己的终端里运行。代码是 `4b11702`（修订 52，`src` 同 `b440be7`）。26 项检查 0 失败，脚本估算约 0.112 美元，一次观察。这是第一次用 Claude Code 2.1.335 跑；上一次的版本是 2.1.318。
+
+- 脚本开头先跑了 `claude --version`，答 `2.1.335 (Claude Code)`。这是 2026-12-03 加的检查：在这之前使用者跑过一次，终端里 mise 的 `claude` 坏了，23 项失败、花费 $0.000，没有一项说明 boundkeep。
+- 判决和上面两张表相同的，是修订 10 到 24 的 19 条调用。
+- 另两条：
+  - 修订 25：`uv run` 带有值的选项，ask（`gray-unanalysed`，不送审），灰色原因 `ps-runner-value`。
+  - 修订 30：带注释的 `Get-Date; $env:BK_SMOKE_R30 # BK_R30_20cf20`，灰色、送审（`decided_by: llm`，`ps-dynamic-arg`）。假服务收到的请求里 `command` 和宿主发来的命令逐字相同，`schema` 是 `/2`，注释不在任何动作里。
+- 21 个工具结果里都没有假 `.env` 的标记，`git archive` 没有写出归档，实验目录仍是 `enforce`。
+
+**没有覆盖的**：和上一节相同，另加修订 52 的新写法（Bash 命令前缀的无害名单、按文字的检查、`time` 和引号、npm 与 uv 的选项写法等）。冒烟只走 PowerShell 工具。
+
 ## 与官方文档的差异
 
 没有矛盾。文档没写或措辞不同的：deny JSON 配退出码 1 仍被执行；旧式 `decision: block` 仍被接受；`-p` 下项目 `permissions.allow` 被忽略；Git 装在非标准路径时 Claude Code 不自动发现 Git Bash；盘符大小写在同一会话里不稳定；VS Code 扩展的 payload 多 `scratchpad_dir` 与 `effort`。
