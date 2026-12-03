@@ -2449,6 +2449,10 @@ def _has_dynamic_args(
     return False
 
 
+# the runners that run a file of the working directory named by a bare word (revision 53)
+_FILE_RUNNERS: Final = frozenset({"uv-run", "uv-run-remote", "pipx-run"})
+
+
 def _command_action(
     ctx: _Ctx, tool: str, st: _Line, cmd: SimpleCmd, common: dict[str, Any]
 ) -> Action:
@@ -2523,6 +2527,33 @@ def _command_action(
         gray_reasons.append("arguments-from-stdin")
     refs: list[PathRef] = []
     if "program-path-qualified" in gray_reasons:
+        refs += _refs(
+            ctx,
+            notes,
+            cmd.argv[0].text,
+            "read",
+            cwds=st.cwds,
+            expanded_cwds=st.expanded_cwds,
+            dialect=st.shell,
+            dynamic=False,
+        )
+    elif (
+        cmd.argv
+        and cmd.wrappers
+        and cmd.wrappers[-1] in _FILE_RUNNERS
+        and not _dynamic(cmd.argv[0], shell=st.shell)
+        and not any(sep in cmd.argv[0].text for sep in "/\\")
+        and cmd.argv[0].text.lower() != "python"
+        # (a dev tool written with its path: the word is the tool's name now, the path a redirect)
+        and not any(r.fd == "program" for r in cmd.redirects)
+    ):
+        # ``uv run NAME``: uv looks for NAME in the working directory and runs a ``.py``, a
+        # ``.pyw``, a zipapp of any name or a directory with ``__main__.py`` as Python (measured,
+        # 0.7.11); pipx runs any local file as a script (its documentation). The word is a file
+        # that is read as well as a program (revision 53, review R52-2 of revision 52: once the
+        # runner was peeled, ``uv run -qq .env.production`` went from deny to gray, no path).
+        # Not the word ``python``: uv starts the interpreter for it and looks at no file
+        # (measured with a zipapp and a directory of that name).
         refs += _refs(
             ctx,
             notes,

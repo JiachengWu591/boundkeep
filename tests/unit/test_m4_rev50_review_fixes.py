@@ -203,7 +203,6 @@ def test_other_git_variables_before_git_are_gray(name: str) -> None:
         "GIT_MERGE_AUTOEDIT",
         "GIT_PROGRESS_DELAY",
         "GIT_ADVICE",
-        "GIT_NO_LAZY_FETCH",
         "GIT_DEFAULT_HASH",
     ],
 )

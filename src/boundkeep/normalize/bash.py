@@ -76,7 +76,9 @@ option), ``wrapper-option:<name>:<opt>`` (option whose argument is a path or com
 ``sudo -D``, ``env -C``, ``xargs -a``, ``time -o``), ``wrapper-layers``, ``runner-option-value``
 (``uv run`` and the other runners with an option that has a value), ``wrapper-option-value``
 (a wrapper that took a word that is no flag).  Others:
-``foreign-shell:<name>``, ``find-exec-unterminated`` and every ``exec:<reason>``.
+``foreign-shell:<name>``, ``find-exec-unterminated``, ``posix-mode-exported`` (the line turns on
+POSIX mode and allexport), ``env-append:<NAME>`` (a ``NAME+=value`` prefix of a program) and every
+``exec:<reason>``.
 
 Exec reasons: ``eval``, ``source``, ``interpreter-c:<name>`` (``python -c``, ``node -e``, ...),
 ``shell-stdin:<name>`` (``bash -s``), ``pipe|heredoc|herestring|redirect-to-interpreter:<name>``
@@ -99,13 +101,17 @@ from boundkeep.normalize.programs import (
     UNVETTED_EXE,
     devtool_exe_in_env,
     devtool_form,
+    env_named_variable,
+    env_names_in_text,
     is_arguments_env,
     is_code_env,
     peel_runner_options,
 )
 
 __all__ = [
+    "ENV_APPEND_GRAY",
     "FOR_WORDS_UNSHOWN",
+    "POSIX_EXPORTED_GRAY",
     "RUNNER_OPTION_VALUE_GRAY",
     "WRAPPER_OPTION_VALUE_GRAY",
     "parse_bash",
@@ -129,6 +135,16 @@ _SPLIT_STRING = frozenset({"-S", "--split-string"})
 # Not a gray reason (no level changes) but ``BashResult.unshown``: a gray call with it is not
 # sent (spec revision 28).
 FOR_WORDS_UNSHOWN = "for-words"
+# Revision 53 (review R52-3 of revision 52): bash in POSIX mode sets POSIXLY_CORRECT itself, and
+# with ``allexport`` on the variable is exported, so GNU tools stop reading options at the first
+# operand (measured: ``set -a; set -o posix; grep -h . README.md -e .env.production`` printed the
+# file, as did ``sh -a -c`` and ``bash --posix -a -c``) and the line never names the variable. A
+# line that turns both on, in any order and in any shell of the line, is gray and not sent to
+# the LLM audit (``pipeline.unshown_input``).
+POSIX_EXPORTED_GRAY = "posix-mode-exported"
+# Revision 53 (review R52-10 of revision 52): ``TZ=. TZ+=./x ls -l``: bash joins the two values,
+# and the harmless list judges each word alone. A ``NAME+=value`` prefix of a program is gray.
+ENV_APPEND_GRAY = "env-append"
 
 _MAX_NEST = 32  # structural nesting ($(, (, {, ${, `...`, bash -c, ...): bounds Python recursion
 _TICK_FACTOR = 16  # token budget = factor * max_words
@@ -171,6 +187,8 @@ _KEYWORD_SKIP = frozenset(
     {"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "esac", "coproc", "!", "}"}
 )
 _KEYWORD_NAME = {"!": "negation", "[[": "[["}
+# after these bash reads ``time`` as its reserved word whatever came before (parse.y)
+_TIME_AFTER = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
 _RESERVED_AFTER_COPROC = frozenset(
     {"if", "while", "until", "for", "select", "case", "time", "function", "coproc", "do", "then"}
 )  # a reserved word right after ``coproc`` is the command, not the coprocess NAME
@@ -198,8 +216,9 @@ _SUBSCRIPT_SINKS = frozenset(
 # builtins that assign to (or unset) the variables they are given
 _ASSIGNERS = frozenset(
     {"export", "declare", "typeset", "readonly", "local", "unset", "read", "mapfile", "readarray",
-     "let", "getopts", "printf"}
+     "let", "getopts", "printf", "wait"}
 )  # fmt: skip
+_MAX_NAMED = 8  # (programs.ENV_NAMED_MAX: the ``env-named`` reasons one line records)
 
 
 class _Abort(Exception):
@@ -214,12 +233,14 @@ class _Shared:
     """State shared by the top-level parser and every recursive sub-parser."""
 
     __slots__ = (
+        "allexport",
         "commands",
         "exec_reasons",
         "gray",
         "max_depth",
         "max_ticks",
         "max_words",
+        "posix",
         "quoted_subst",
         "sink",
         "ticks",
@@ -234,6 +255,8 @@ class _Shared:
         self.unshown: dict[str, None] = {}  # what the line binds that no command carries
         self.quoted_subst = False  # a quoted literal that CONTAINS $( ... ) / backticks / ${
         self.sink = False  # something that evaluates operands as arithmetic / subscripts
+        self.posix = False  # the line turns POSIX mode on (``set -o posix``, ``sh``, ``--posix``)
+        self.allexport = False  # the line turns allexport on (``set -a``, a shell's ``-a``)
         self.words = 0
         self.ticks = 0
         self.max_words = max_words
@@ -328,11 +351,14 @@ _WRAPPERS: dict[str, _Spec] = {
     "env": _Spec(
         flags="i0v",
         args="uCSPa",
-        long_flags=_fs("--ignore-environment", "--null", "--debug"),
-        long_args=_fs(
-            "--unset", "--chdir", "--split-string", "--block-signal", "--default-signal",
-            "--ignore-signal", "--argv0",
+        # ``--default-signal[=SIG]`` and the two beside it take a value only with ``=``
+        # (revision 53, review R52-4 of revision 52: the next word was taken for it, and
+        # ``env --ignore-signal boundkeep mode audit-only`` was read as the program ``mode``)
+        long_flags=_fs(
+            "--ignore-environment", "--null", "--debug", "--block-signal", "--default-signal",
+            "--ignore-signal",
         ),
+        long_args=_fs("--unset", "--chdir", "--split-string", "--argv0"),
         risky=_fs("-C", "-P", "--chdir"),
         assigns=True,
         dash=True,
@@ -488,7 +514,39 @@ def _assign_targets(name: str, args: list[_W]) -> list[str]:
         return []
     if name == "getopts":
         return [_target_name(t) for t in texts[1:2]]
-    return [_target_name(t) for t in texts if not t.startswith("-")]
+    if name == "wait":
+        # ``wait -p NAME``, ``wait -pNAME``, ``wait -np NAME`` (bash 5.1): the only variable it
+        # writes (revision 53, review R52-7 of revision 52)
+        for k, t in enumerate(texts):
+            if _cluster_has(t, "p"):
+                rest = t[t.index("p") + 1 :]
+                return (
+                    [_target_name(rest)]
+                    if rest
+                    else [_target_name(x) for x in texts[k + 1 : k + 2]]
+                )
+        return []
+    glued = []
+    if name == "read":
+        # ``read -aNAME``: the array's name glued to its option
+        glued = [t[t.index("a") + 1 :] for t in texts if _cluster_has(t, "a")]
+    return [_target_name(t) for t in [*texts, *glued] if t and not t.startswith("-")]
+
+
+def _assign_cut(a: _W) -> int | None:
+    """Where the ``=`` of an assignment operand of ``env`` / ``sudo`` is, or None when the word
+    is not one for sure: the first ``=`` of a word without expansions; of one with, the first
+    ``=`` written outside every quote and expansion, or the one after a literal name (``"A=$X"``).
+    ``"$X"`` alone may hold anything and stays what it was, the program."""
+    text = a.word.text
+    if not a.dyn:
+        cut = text.find("=")
+        return cut if cut >= 0 else None
+    cut = a.uq.find("=")
+    if cut >= 0:
+        return cut
+    am = _ASSIGN.match(text)
+    return am.end() - 1 if am is not None else None
 
 
 def _canon(text: str) -> str:
@@ -734,10 +792,12 @@ class _Parser:
         "depth",
         "emitted",
         "i",
+        "kw_pending",
         "n",
         "nest",
         "origin",
         "pending",
+        "pipe_rhs",
         "piped",
         "s",
         "sh",
@@ -766,6 +826,13 @@ class _Parser:
         self.origin = origin
         self.base_wrappers = base_wrappers
         self.piped = piped
+        # ``time`` is bash's reserved word at the start of a pipeline, never right after a ``|``
+        # (parse.y, time_command_acceptable). ``piped`` cannot say that: it stays true inside
+        # ``echo | { time X=1 cmd; }``, where ``time`` is reserved again (revision 53, review
+        # R52-4 of revision 52). ``pipe_rhs``: this command follows a ``|`` of its own list;
+        # ``kw_pending``: the command before it was only ``if``, ``while``, ``then`` ...
+        self.pipe_rhs = False
+        self.kw_pending = False
         self.pending: list[_Heredoc] = []
         self.stage: list[str] = []  # programs of the earlier stages of the current pipeline
         self.emitted: list[int] = []  # indices of commands emitted by the command being parsed
@@ -885,6 +952,9 @@ class _Parser:
         saved_stage = self.stage
         saved_emitted = self.emitted
         base_piped = self.piped
+        base_rhs = self.pipe_rhs
+        base_kw = self.kw_pending
+        self.kw_pending = False
         self.origin = origin
         self.stage = []
         have_cmd = expect = next_piped = False
@@ -971,6 +1041,8 @@ class _Parser:
                 result = "esac"
                 break
             self.piped = base_piped or next_piped
+            self.pipe_rhs = next_piped and not self.kw_pending
+            self.kw_pending = False
             mine: list[int] = []
             self.emitted = mine
             self._parse_command()
@@ -991,6 +1063,8 @@ class _Parser:
         self.stage = saved_stage
         self.emitted = saved_emitted
         self.piped = base_piped
+        self.pipe_rhs = base_rhs
+        self.kw_pending = base_kw
         if propagate:
             saved_emitted.extend(all_idx)
         return result
@@ -1100,6 +1174,7 @@ class _Parser:
         env: list[tuple[str, Word]] = []
         redirs: list[Redirect] = []
         hds: list[_Heredoc] = []
+        appended: list[str] = []  # the names of ``NAME+=value`` prefixes
         emitted = False
         try:
             while True:
@@ -1135,6 +1210,8 @@ class _Parser:
                     am = _ASSIGN.match(wi.uq)
                     if am is not None:
                         env.append(self._assignment(wi, am.end()))
+                        if wi.uq[am.end() - 2 : am.end()] == "+=":
+                            appended.append(env[-1][0])
                         continue
                     if not env and not redirs and not wi.word.quoted:
                         kw = wi.word.text
@@ -1146,7 +1223,7 @@ class _Parser:
                             self.nest -= 1
                             self._group_redirects(start)
                             return
-                        if kw == "time" and not self.piped:
+                        if kw == "time" and not self.pipe_rhs:
                             # (only at the START of a pipeline: bash rejects ``a | time { x; }``)
                             tm = _TIME_RESERVED.match(s, self.i)
                             if tm is not None:
@@ -1159,6 +1236,9 @@ class _Parser:
                 words.append(wi)
             if words or env or redirs:
                 emitted = True
+                if words:
+                    for name in appended:
+                        self._gray(f"{ENV_APPEND_GRAY}:{name}")
                 self._emit(words, env, redirs, s[start : self.i], hds)
         except _Abort:
             if not emitted and (words or env or redirs):
@@ -1183,6 +1263,8 @@ class _Parser:
             if kw == "}":
                 self._gray("syntax-error")
                 return True
+            if kw in _TIME_AFTER:
+                self.kw_pending = True
             self._gray("compound:" + _KEYWORD_NAME.get(kw, kw))
             if kw in ("for", "select"):
                 self._for_loop()
@@ -1853,16 +1935,17 @@ class _Parser:
             while i < n:
                 # env and sudo read the word after quote removal: ``env "NAME=v"``,
                 # ``env 'NAME'=v`` and ``env N\AME=v`` assign too (revision 52, review R51-1 of
-                # revision 51: measured with GNU env; the word was taken for the program). A name
-                # never comes from an expansion: ``$X=1`` and ``A$(x)=1`` do not match.
-                text = args[i].word.text
-                am = _ASSIGN.match(text)
-                if am is None or args[i].word.glob:
+                # revision 51: measured with GNU env; the word was taken for the program).
+                # Revision 53 (review R52-4 of revision 52): ANY word with a ``=`` before the
+                # command assigns, whatever stands before the ``=`` (``A-B=1``, ``A.B=1``,
+                # ``=x``: measured with GNU env; such a name is on no list, so the action is
+                # gray), and a wildcard in it does not end the assignments (it can only match
+                # names that start with the same ``NAME=``).
+                cut = _assign_cut(args[i])
+                if cut is None:
                     break
-                am_name = _NAME.match(text)
-                aname = text[: am_name.end()] if am_name is not None else ""
                 w = args[i].word
-                assigns.append((aname, Word(w.text[am.end() :], w.expands, w.glob, w.quoted)))
+                assigns.append((w.text[:cut], Word(w.text[cut + 1 :], w.expands, w.glob, w.quoted)))
                 i += 1
         return _Stripped(args[i:], assigns, seen, optargs, taken)
 
@@ -1891,6 +1974,12 @@ class _Parser:
             words = [_W(Word("exec"), False, "exec")]
         for name, _ in envl:
             self._check_env_name(name)
+        # the listed variable names once more, in the words after quote removal (revision 53,
+        # review R52-7 of revision 52: ``printf -v"GIT_REDIRECT"_STDOUT``, ``GIT_REDI''RECT_STDOUT``
+        # and ``GIT_REDIRECT\_STDOUT`` are that name to bash, and not in the text as written)
+        unquoted = " ".join([*(w.word.text for w in words), *(v.text for _, v in envl)])
+        for reason in env_names_in_text(unquoted):
+            self._unshown_name(reason)
         if not words:
             self._add(
                 SimpleCmd(
@@ -1907,31 +1996,34 @@ class _Parser:
             return
         cur = words
         afs = args_from_stdin
-        for layer in range(_MAX_WRAPPER_LAYERS):
+        # ``time`` is the reserved word while only ``time`` words came before it (``time time
+        # NAME=v cmd``, ``time -p time ...``: parse.y accepts TIME after TIME and TIMEOPT)
+        reserved = not self.pipe_rhs
+        for _layer in range(_MAX_WRAPPER_LAYERS):
             w0 = cur[0]
             if w0.dyn or w0.word.glob:
                 break
             name = _canon(w0.word.text)
             spec = _WRAPPERS.get(name)
-            if (
-                layer == 0
-                and w0.word.text == "time"
-                and not w0.word.quoted
-                and not self.piped
-                and spec is not None
-            ):
+            reserved = reserved and w0.word.text == "time" and not w0.word.quoted
+            if reserved and spec is not None:
                 # ``time NAME=v cmd``: ``time`` is bash's reserved word here, and ``NAME=v`` the
                 # prefix of the command after it (revision 52, review R51-1 of revision 51:
-                # measured with bash 5.2; the parser took ``NAME=v`` for the program)
+                # measured with bash 5.2; the parser took ``NAME=v`` for the program).
+                # Revision 53 (review R52-4 of revision 52): also after another ``time``, in a
+                # compound command right of a pipe (``pipe_rhs``, not ``piped``), and a value
+                # with a wildcard is still an assignment (bash expands no file names there).
                 timed = self._strip(name, spec, cur[1:])
                 if timed is not None and timed.rest:
                     k = 0
-                    while k < len(timed.rest) and not timed.rest[k].word.glob:
+                    while k < len(timed.rest):
                         am = _ASSIGN.match(timed.rest[k].uq)
                         if am is None:
                             break
                         envl.append(self._assignment(timed.rest[k], am.end()))
                         self._check_env_name(envl[-1][0])
+                        if timed.rest[k].uq[am.end() - 2 : am.end()] == "+=":
+                            self._gray(f"{ENV_APPEND_GRAY}:{envl[-1][0]}")
                         k += 1
                     if k:
                         if k == len(timed.rest):
@@ -2041,6 +2133,66 @@ class _Parser:
             self._semantics(pname, cur, tuple(wrappers), redirs, hds)
             self.stage.append(pname)
 
+    def _unshown_name(self, reason: str) -> None:
+        """Record an ``env-named:<NAME>`` for the line, a few at most (that one is named
+        matters, not how many: the reasons are copied into every action)."""
+        unshown = self.sh.unshown
+        if reason not in unshown and len(unshown) < _MAX_NAMED:
+            unshown[reason] = None
+
+    def _note_modes(self, name: str, args: list[_W]) -> None:
+        """Remember that ``set``, ``shopt`` or a shell turns POSIX mode or allexport on (revision
+        53, review R52-3 of revision 52; see POSIX_EXPORTED_GRAY). Turning one off is not
+        followed, nor which shell of the line has which: both anywhere on the line count."""
+        sh = self.sh
+        if name == "shopt":
+            if any(a.dyn or a.word.glob for a in args if a.word.text.startswith("-")):
+                sh.posix = sh.allexport = True
+            elif any(_cluster_has(a.word.text, "o") for a in args):
+                for a in args:
+                    if a.dyn or a.word.glob:
+                        sh.posix = sh.allexport = True
+                    elif a.word.text == "posix":
+                        sh.posix = True
+                    elif a.word.text == "allexport":
+                        sh.allexport = True
+            return
+        shell = name != "set"
+        if name == "sh":
+            sh.posix = True  # bash started as ``sh`` is in POSIX mode (Git Bash's sh is bash)
+        i = 0
+        n = len(args)
+        while i < n:
+            a = args[i]
+            t = a.word.text
+            if t[:1] not in ("-", "+") or t in ("-", "--", "+"):
+                break  # the first operand: the options are over
+            if a.dyn or a.word.glob:
+                sh.posix = sh.allexport = True  # ``set -$X``: which options is not known
+                return
+            if t.startswith("--"):
+                if shell and t == "--posix":
+                    sh.posix = True
+                if shell and t in ("--rcfile", "--init-file"):
+                    i += 1  # its value
+                i += 1
+                continue
+            on = t[0] == "-"
+            for ch in t[1:]:
+                if ch == "a" and on:
+                    sh.allexport = True
+                elif ch == "o" or (shell and ch == "O"):
+                    i += 1  # ``-o NAME`` (``-O NAME`` of a shell): the next word
+                    if ch == "o" and on and i < n:
+                        value = args[i]
+                        if value.dyn or value.word.glob:
+                            sh.posix = sh.allexport = True
+                        elif value.word.text == "posix":
+                            sh.posix = True
+                        elif value.word.text == "allexport":
+                            sh.allexport = True
+            i += 1
+
     def _check_env_name(self, name: str) -> None:
         """Gray for an assigned variable that injects code or moves ``~`` / the cwd."""
         if not name:
@@ -2083,6 +2235,13 @@ class _Parser:
         if name in _ASSIGNERS:
             for target in _assign_targets(name, args):
                 self._check_env_name(target)
+                # a listed variable written by a builtin: glued to its option (``printf
+                # -vGIT_REDIRECT_STDOUT``) the text check does not find it (revision 53, R52-7)
+                reason = env_named_variable(target)
+                if reason is not None:
+                    self._unshown_name(reason)
+        if name in ("set", "shopt") or name in _SHELLS:
+            self._note_modes(name, args)
         if name in _SUBSCRIPT_SINKS or (
             name == "printf" and any(a.word.text.startswith("-v") for a in args)
         ):
@@ -2274,6 +2433,8 @@ def parse_bash(
         if sh.quoted_subst and (sh.sink or "arithmetic" in sh.gray or "compound:[[" in sh.gray):
             # x='a[$(cmd)]' is inert text until something evaluates it as arithmetic / a subscript
             sh.add_gray("dynamic-code:subscript")
+        if sh.posix and sh.allexport:
+            sh.add_gray(POSIX_EXPORTED_GRAY)
         if not sh.commands and not sh.gray:
             sh.add_gray("no-command")
         return BashResult(

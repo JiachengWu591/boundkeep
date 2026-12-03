@@ -270,7 +270,9 @@ def test_an_unlisted_environment_prefix_makes_a_dev_tool_gray(tool: str, name: s
 @pytest.mark.parametrize("tool", TOOLS)
 @pytest.mark.parametrize("name", SAFE_ENV)
 def test_a_listed_environment_prefix_leaves_a_dev_tool_understood(tool: str, name: str) -> None:
-    info = _bash(tool, "-q", env=((name, "1"),))
+    # (spec revision 53: LANG and LC_* take C, POSIX or a UTF-8 character set only)
+    value = "C" if name.upper() == "LANG" or name.upper().startswith("LC_") else "1"
+    info = _bash(tool, "-q", env=((name, value),))
     assert not any(r.startswith(ENV_PREFIX) for r in info.gray), info.gray
 
 
@@ -285,8 +287,9 @@ def test_one_unlisted_name_is_enough() -> None:
 
 
 def test_the_safe_list_has_no_name_that_moves_output_or_caches() -> None:
-    for name in ("python_colors", "pytest_disable_plugin_autoload", "lc_all"):
+    for name in ("python_colors", "pytest_disable_plugin_autoload"):
         assert programs.devtool_env_is_safe(name)
+    assert programs.devtool_env_is_safe("lc_all", "C.UTF-8")  # (a locale needs its value: rev. 53)
     for bad in (
         "RUFF_OUTPUT_FILE",
         "COVERAGE_FILE",

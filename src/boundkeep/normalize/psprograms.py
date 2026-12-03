@@ -790,6 +790,8 @@ def param_takes_value(cmdlet: str, param: str) -> bool | None:
 
 
 PS_ENV_WRITE_GRAY = "ps-env-write"
+# (not the variable ``$env:TEMP`` / ``${env:TEMP}``: a file path under it is a file)
+_COMPUTED_ENV = re.compile(r"(?<![$\w{])env:|environment::", re.IGNORECASE)
 
 
 def _provider_of(text: str) -> tuple[str, str, bool] | None:
@@ -850,6 +852,11 @@ class _Ctx:
             self.a.target(w)
             return
         info = _provider_of(w.text)
+        if access != "read" and w.expands and _COMPUTED_ENV.search(w.text):
+            # ``Set-Item -Path ('env:LD_PRE' + 'LOAD') ...``: the path is computed, and its text
+            # names the environment provider (revision 53, review R52-7 of revision 52: only a
+            # literal ``Env:`` counted, and the line was sent to the LLM audit)
+            self.a.gray.append(PS_ENV_WRITE_GRAY)
         if info is None:
             self.a.path(w, access)
             return

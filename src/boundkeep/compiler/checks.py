@@ -924,9 +924,11 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
                 report.add(
                     "warn",
                     "shadowed",
-                    f"rule '{rule.id}' ({rule.action}) is overruled by a stricter rule on "
-                    f"{_where_tests(overruled, by_test, report.old_tests)} of the "
-                    f"{len({r.index for r in fired})} tests it matches"
+                    # the count first, then where (revision 53, review R52-12 of revision 52: "on
+                    # 3 tests (#1, #2, #3) on windows of the 3 tests it matches")
+                    f"rule '{rule.id}' ({rule.action}) matches "
+                    f"{len({r.index for r in fired})} tests; a stricter rule overrules it on "
+                    f"{_where_tests(overruled, by_test, report.old_tests)}"
                     + (
                         f"; another command of the same line decides on {elsewhere}"
                         if elsewhere

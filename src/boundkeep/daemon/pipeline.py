@@ -677,6 +677,10 @@ _UNSHOWN_REASONS: Final = (
     # revision 51 (review O-9): a variable the program reads as its own arguments
     # (``export GREP_OPTIONS=...; grep ...``); the request lists the arguments without them
     "env-arguments",
+    # revision 53 (review R52-3 of revision 52): POSIX mode with allexport exports
+    # POSIXLY_CORRECT, and GNU tools then read ``-e FILE`` after an operand as a file; the
+    # request's paths do not hold it
+    "posix-mode-exported",
 )
 
 

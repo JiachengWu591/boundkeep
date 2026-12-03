@@ -1926,7 +1926,7 @@ _UV_FLAGS = _fs(
     "--no-binary --no-build --no-env-file --no-managed-python --managed-python "
     "--no-python-downloads --exact --inexact --script -s --show-resolution --preview "
     "--no-preview --compile-bytecode --no-build-isolation --no-install-project "
-    "--no-install-workspace --no-group-default "
+    "--no-install-workspace --no-group-default --gui-script "
     "--no-sources"  # (revision 52, review R51-9: real uv runs the command after it)
 )
 _PIPX_VALUES = _fs("--spec --python --pip-args --index-url")
@@ -1945,6 +1945,8 @@ _RUNNER_TABLE: dict[str, tuple[tuple[str, ...], frozenset[str], frozenset[str], 
     "poetry": (("run",), _POETRY_VALUES, _POETRY_FLAGS, "poetry-run"),
 }
 _UV_RUN_WITH = _fs("--with --with-editable --with-requirements -w")
+# ``uv run`` runs the word after these as a Python script, whatever its name (measured, 0.7.11)
+_UV_SCRIPT = _fs("-s --script --gui-script")
 # The markers of runners that fetch what they run (``uv run`` only with --with or a URL). The action
 # is the inner program, which has no network of its own; a shell call with one is a taint source
 # (session.sources; S-2).
@@ -2005,49 +2007,94 @@ def peel_runner_options(
         return None
     subs, values, flags, marker = entry
     i = 1
-    if head == "uv" and len(argv) > 2 and argv[1].text == "tool" and argv[2].text == "run":
-        subs, i, marker = (), 3, "uvx"
+    valued = False
+    seen: set[str] = set()
+    if subs:
+        # the runner's own options before its subcommand: ``uv -q run CMD``, ``poetry -C dir run
+        # CMD`` (revision 53, review R52-5 of revision 52: real uv takes them there, and the
+        # runner was not peeled, so ``uv -q run rm -rf ~/Documents`` was only an ask). One the
+        # tables do not know leaves the line as it was: not read as a runner.
+        before = _runner_options(argv, 1, values, flags)
+        if before is None:
+            return None
+        i, valued, seen = before
+    if (
+        head == "uv"
+        and len(argv) > i + 1
+        and _literal(argv[i])
+        and argv[i].text == "tool"
+        and argv[i + 1].text == "run"
+    ):
+        subs, i, marker = (), i + 2, "uvx"
     elif subs:
         for s in subs:
             if i >= len(argv) or not _literal(argv[i]) or argv[i].text != s:
                 return None
             i += 1
     n = len(argv)
+    after = _runner_options(argv, i, values, flags)
+    if after is None:
+        return "unsure"
+    i, valued_after, seen_after = after
+    valued = valued or valued_after
+    seen |= seen_after
+    if i < n and argv[i].text == "--":
+        i += 1
+    if i >= n:
+        return None  # nothing to run (``uv run`` alone)
+    if marker == "uv-run" and seen & _UV_RUN_WITH:
+        marker = "uv-run-remote"
+    if marker == "uv-run" and "://" in argv[i].text:
+        marker = "uv-run-remote"  # ``uv run https://example.com/x.py``
+    synthetic: Word | None = None
+    if marker in ("uv-run", "uv-run-remote") and seen & _UV_SCRIPT:
+        # ``uv run -s FILE``: uv runs FILE as a Python script whatever its name (revision 53,
+        # review R52-2 of revision 52: measured, uv 0.7.11 ran ``.env.production``; the letters
+        # of ``-qs`` were split, ``-s`` was a plain flag and FILE became the program, with no
+        # path). Judged as ``python FILE ...``, like ``uv run python FILE``.
+        synthetic = Word("python")
+    return i, marker, synthetic, valued
+
+
+def _runner_options(
+    argv: Sequence[Word], i: int, values: frozenset[str], flags: frozenset[str]
+) -> tuple[int, bool, set[str]] | None:
+    """Skip a runner's own options from ``argv[i]`` on: (the index of the first word that is no
+    option, or of a ``--``; one of them took a value; the options seen, the letters of a
+    combined word one by one), or None when one is not in the tables or cannot be read."""
+    n = len(argv)
     valued = False
+    seen: set[str] = set()
     while i < n:
         w = argv[i]
         t = w.text
         if t == "--":
-            i += 1
             break
         if not (t.startswith("-") and len(t) > 1):
             if t[:1] in ("$", "`") and not _literal(w) and "/" not in t:
-                return "unsure"  # a lone ``$X`` may be an option or the command
+                return None  # a lone ``$X`` may be an option or the command
             break
         if not _literal(w):
-            return "unsure"
+            return None
         name, eq, _ = t.partition("=")
         if name in values:
             i += 1 if eq else 2
             valued = True
-            if marker == "uv-run" and name in _UV_RUN_WITH:
-                marker = "uv-run-remote"
+            seen.add(name)
         elif name in flags and not eq:
             i += 1
+            seen.add(name)
         elif (step := _combined_short(t, values, flags)) is not None:
             # ``uvx -qp 3.12 ruff``, ``uv run -qq cat f`` (revision 52, review R51-9)
             i += step
-            letters = {"-" + ch for ch in t[1:]}
-            valued = valued or bool(letters & values)
-            if marker == "uv-run" and letters & _UV_RUN_WITH:
-                marker = "uv-run-remote"
+            for ch in t[1:]:
+                seen.add("-" + ch)
+                if "-" + ch in values:
+                    valued = True
+                    break  # the rest of the word is its value, not letters
         else:
-            return "unsure"
-    if i >= n:
-        return None  # nothing to run (``uv run`` alone)
-    if marker == "uv-run" and "://" in argv[i].text:
-        marker = "uv-run-remote"  # ``uv run https://example.com/x.py``
-    return i, marker, None, valued
+            return None
+    return i, valued, seen
 
 
 def _combined_short(t: str, values: frozenset[str], flags: frozenset[str]) -> int | None:
@@ -2102,6 +2149,16 @@ def _peel_python_m(argv: Sequence[Word]) -> tuple[int, str, Word | None, bool] |
             program = _boundkeep_module(t[2:])
             return (i + 1, "python-m", Word(program), valued) if program is not None else None
         if t in _PY_VALUE_FLAGS:
+            i += 2
+            valued = True
+        elif (
+            t == "--check-hash-based-pycs"
+            and i + 1 < n
+            and _literal(argv[i + 1])
+            and argv[i + 1].text in _PYCS_MODES
+        ):
+            # (revision 53, review R52-5 of revision 52: any ``--`` option ended the reading, and
+            # ``python --check-hash-based-pycs default -m boundkeep mode audit-only`` was gray)
             i += 2
             valued = True
         elif t.startswith("-") and not t.startswith("--") and len(t) > 1 and "c" not in t[1:]:
@@ -2241,30 +2298,51 @@ def _pycs_invalid(args: Sequence[Word]) -> bool:
             i += 2
             continue
         if not t.startswith("--"):
+            # letter by letter: the value of ``-W``, ``-X``, ``-Q`` (attached, or the next word)
+            # holds no option (revision 53, review R52-9 of revision 52: the ``m`` of
+            # ``-Wmodule`` ended the search, and a line Python refuses was allowed by a user's
+            # ``python list`` rule)
             body = t[1:]
-            if any(ch in "mc" for ch in body):
-                return False  # the rest is the module's or the code's
-            if body[-1:] in ("W", "X") and len(body) == 1:
-                i += 1  # the value is the next word
+            for j, ch in enumerate(body):
+                if ch in "mc":
+                    return False  # the rest is the module's or the code's
+                if ch in "WXQ":
+                    if j == len(body) - 1:
+                        i += 1  # the value is the next word
+                    break
         i += 1
     return False
+
+
+# the first character of a word whose reading (option or operand) an expansion leaves open
+_UNREADABLE_START = frozenset("$`*?[{")
 
 
 def _script_before_module(args: Sequence[Word]) -> bool:
     """Does a Python command line name a script before any ``-m`` (revision 52, review R51-6 of
     revision 51)? Python stops reading its own options at the first operand: in ``python
     .env.local -m pip list`` the ``-m pip list`` are the script's arguments (measured: Python ran
-    the file and printed a line of it in the traceback)."""
+    the file and printed a line of it in the traceback).
+
+    Revision 53 (review R52-5 of revision 52, which gave up at any word that expands, a tilde
+    included: ``python ~/.ssh/id_ed25519 -m pip list`` was gray with no path, and Python ran the
+    file, measured). A word is an operand by its first character: anything but ``-``, ``$``, a
+    backtick or a wildcard starts one, whatever expands later in it (``~/x``, ``src/$N.py``). A
+    word that starts with ``-`` is an option even when its value expands (``-X$PWD``); only
+    letters that cannot be read (``-$X``) leave the reading as it was."""
     i = 0
     while i < len(args):
         t = args[i].text
-        if args[i].expands or args[i].glob:
+        dynamic = args[i].expands or args[i].glob
+        if dynamic and t[:1] in _UNREADABLE_START:
             return False  # ``python $X -m pytest``: $X may be options; the reading stays as it was
         if t == "--":
             return i + 1 < len(args)
         if t == "-" or not t.startswith("-"):
             return True
         if t.startswith("--"):
+            if dynamic:
+                return False
             takes = t == "--check-hash-based-pycs" and i + 1 < len(args)
             i += 2 if takes and args[i + 1].text in _PYCS_MODES else 1
             continue
@@ -2276,6 +2354,8 @@ def _script_before_module(args: Sequence[Word]) -> bool:
                 if j == len(body) - 1:
                     i += 1
                 break
+            if dynamic and ch in _UNREADABLE_START:
+                return False  # ``-$X``, ``-u*``: which letters these are is not known
         i += 1
     return False
 
@@ -2305,7 +2385,7 @@ def _after_module(args: Sequence[Word]) -> list[Word] | None:
                 return list(args[i + 2 :]) if j == len(body) - 1 else list(args[i + 1 :])
             if ch == "c":
                 return None
-            if ch in "WX":  # a value: attached, or the next word
+            if ch in "WXQ":  # a value: attached, or the next word (-Q: Python 2)
                 if j == len(body) - 1:
                     i += 1
                 break
@@ -3999,6 +4079,11 @@ def _written_options(
             elif bare:
                 out.append("--" + bare)
                 out.extend("-" + ch for ch in bare)
+                if bare.startswith("no-") and len(bare) > 3:
+                    # nopt reads ``--no-script-shell ./x.cmd`` as script-shell being set too
+                    # (revision 53, review R52-10 of revision 52; npm 11.6.1, a subagent's
+                    # measurement)
+                    out.append("--" + bare[3:])
         elif name.startswith("--"):
             out.append(name)
         elif len(name) > 2:
@@ -4845,6 +4930,9 @@ def devtool_exe_in_env(text: str) -> bool:
 _SAFE_ENV_VALUE = re.compile(r"[A-Za-z0-9_.@+-]*(?:/[A-Za-z0-9_.@+-]+)*")
 
 
+_UTF8_LOCALE = re.compile(r"C|POSIX|[A-Za-z0-9_]+\.utf-?8", re.IGNORECASE)
+
+
 def devtool_env_is_safe(name: str, value: str = "") -> bool:
     """May ``NAME=value`` stand in front of a dev tool? Only the listed names, and only values that
     are not a path (X1 re-review R-12: ``LC_ALL=/home/x`` makes the C library load data from there,
@@ -4853,6 +4941,13 @@ def devtool_env_is_safe(name: str, value: str = "") -> bool:
     low = name.lower()
     if low not in _DEVTOOL_SAFE_ENV and not low.startswith("lc_"):
         return False
+    if low == "lang" or low.startswith("lc_"):
+        # the locale's character set decides which file name the bytes of a path are for an MSYS
+        # program (revision 53, review R52-6 of revision 52: ``LC_ALL=zh_CN.GBK cat 'é.txt'``
+        # printed 茅.txt, past a deny rule on that name; measured with Git Bash's cat). Only C,
+        # POSIX and a UTF-8 character set read the bytes as they are written (measured: 25
+        # values for each of LC_ALL, LANG, LC_CTYPE; ``en_US`` alone is Latin-1, ``zh_CN`` GBK).
+        return _UTF8_LOCALE.fullmatch(value) is not None
     if low != "tz" and "/" in value:  # only a zone name (``Europe/Paris``) has a ``/`` (R2-5)
         return False
     return (
@@ -5319,7 +5414,9 @@ _GIT_PLAIN_ENV = frozenset(
         "git_merge_autoedit",
         "git_progress_delay",
         "git_advice",
-        "git_no_lazy_fetch",
+        # (``git_no_lazy_fetch`` left the list in revision 53, review R52-12 of revision 52:
+        # ``GIT_NO_LAZY_FETCH=0 git fetch <a partial clone>`` ran the program its
+        # remote.origin.uploadpack names, which git refuses without the variable; measured)
         "git_default_hash",
     }
 )
@@ -5402,12 +5499,36 @@ def _text_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
     return any_case, upper
 
 
+# That one is named matters, not how many: the reasons are copied into every action of the line
+# (revision 53, review R52-8 of revision 52: 2000 commands with 20,000 names in a comment ran
+# into the time budget, and a deny became an ask).
+ENV_NAMED_MAX = 8
+
+
 def env_names_in_text(text: str) -> tuple[str, ...]:
-    """``env-named:<NAME>`` for each listed variable the command text names (revision 52)."""
+    """``env-named:<NAME>`` for the listed variables the command text names (revision 52), the
+    first ``ENV_NAMED_MAX`` different ones."""
     any_case, upper = _text_patterns()
-    found = [m.group(0).upper() for m in any_case.finditer(text)]
-    found += [m.group(0) for m in upper.finditer(text)]
-    return tuple(f"{ENV_NAMED_UNSHOWN}:{name}" for name in dict.fromkeys(found))
+    found: dict[str, None] = {}
+    for pattern, fold in ((any_case, True), (upper, False)):
+        for m in pattern.finditer(text):
+            found.setdefault(m.group(0).upper() if fold else m.group(0), None)
+            if len(found) >= ENV_NAMED_MAX:
+                break
+    return tuple(f"{ENV_NAMED_UNSHOWN}:{name}" for name in list(found)[:ENV_NAMED_MAX])
+
+
+def env_named_variable(name: str) -> str | None:
+    """``env-named:<NAME>`` when ``name``, the variable a builtin writes (``printf -vNAME``,
+    ``read NAME``, ``wait -p NAME``), is on the list of ``env_names_in_text``; in any case, for
+    the position says it is a variable (revision 53, review R52-7 of revision 52: glued to
+    ``-v`` the name has a letter before it and the text check missed it; git wrote the file)."""
+    low = name.lower()
+    if low == "env" or not low:
+        return None
+    if low in _ARGUMENTS_ENV or low in _ENV_CODE or low.startswith(_TEXT_PREFIXES):
+        return f"{ENV_NAMED_UNSHOWN}:{name.upper()}"
+    return None
 
 
 def is_arguments_env(name: str) -> bool:
@@ -5604,6 +5725,10 @@ _LAUNCHERS = _fs(
 )
 
 
+# rustup's proxies besides cargo (which has its own check where its subcommand is read)
+_RUSTUP_PROXIES = _fs("rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver rust-analyzer")
+
+
 def _classify(
     program: str,
     args: Sequence[Word],
@@ -5644,6 +5769,16 @@ def _classify(
             handler(a, args)
         if name in _LAUNCHERS:
             a.gray.append(f"command-launcher:{name}")
+        if (
+            name in _RUSTUP_PROXIES
+            and args
+            and args[0].text.startswith("+")
+            and any(c in args[0].text for c in "/\\:")
+        ):
+            # ``rustc +<dir>``: rustup runs <dir>/bin/rustc, as for cargo (revision 53, review
+            # R52-10 of revision 52; a subagent measured rustc and rustfmt)
+            a.gray.append(TOOLCHAIN_PATH_GRAY)
+            a.exec_hint = True
     # `python --version` prints the version and stops; `python --version -c ...`, `node --version
     # x.js` and the like are not a probe (the programs differ in what they do with the rest):
     # anything but the single word marks the action, and the allow rule lists the marker.

@@ -261,12 +261,23 @@ def _convert(e: object, st: _State, depth: int = 0, *, sep: bool = False) -> lis
 
 _PAREN_SINGLE = re.compile(r"\(\s*(?:\[string\]\s*)?'((?:[^']|'')*)'\s*\)", re.IGNORECASE)
 _PAREN_DOUBLE = re.compile(r'\(\s*(?:\[string\]\s*)?"([^"$`]*)"\s*\)', re.IGNORECASE)
+# what PowerShell reads as a single quote (U+2018, U+2019, U+201A, U+201B) or a double quote
+# (U+201C, U+201D, U+201E) besides the ASCII ones
+_PS_TYPOGRAPHIC_QUOTES = frozenset("\u2018\u2019\u201a\u201b\u201c\u201d\u201e")
 
 
 def _paren_constant(text: str) -> str | None:
     """The string of ``('…')``, ``("…")`` or ``([string]'…')``: one constant in parentheses
     (revision 52, review R51-7 of revision 51). A double-quoted string with ``$`` or a backtick,
-    a concatenation or anything else is None."""
+    a concatenation or anything else is None.
+
+    PowerShell's tokenizer takes the typographic quotes for quotes as well (revision 53, review
+    R52-1 of revision 52: ``('q<U+2019> -replace <U+2018>q<U+2019>, <U+2018>D:\\')`` matched as
+    ONE constant, a path in the project, and ``Remove-Item -Recurse -Force`` on it went from deny
+    to gray; PowerShell 5.1 deleted the directory the expression evaluates to). A text with one of
+    them is no constant."""
+    if any(ch in _PS_TYPOGRAPHIC_QUOTES for ch in text):
+        return None
     m = _PAREN_SINGLE.fullmatch(text)
     if m is not None:
         return m.group(1).replace("''", "'")

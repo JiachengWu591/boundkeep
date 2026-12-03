@@ -730,7 +730,7 @@ def test_a_partial_shadow_counts_only_the_rules_on_its_own_action() -> None:
         _POLICY,
     )
     assert len(said) == 1, said
-    assert "on 1 test (#3) of the 5 tests it matches" in said[0], said
+    assert "matches 5 tests; a stricter rule overrules it on 1 test (#3)" in said[0], said
     assert "another command of the same line decides on 2 tests (#4, #5)" in said[0], said
 
 
@@ -833,6 +833,6 @@ def test_own_companions_are_judged_on_the_rules_own_action() -> None:
     said = _shadowed([allow, *companions], tests, _POLICY.replace("tests:\n", ask_q + "tests:\n"))
     mine = [s for s in said if "rule 'allow-npm-test'" in s]
     assert len(mine) == 1, said
-    assert "on 1 test (#2) of the 2 tests it matches" in mine[0], mine
+    assert "matches 2 tests; a stricter rule overrules it on 1 test (#2)" in mine[0], mine
     assert "another command" not in mine[0], mine
     assert "(not counting its companion rules)" in mine[0], mine

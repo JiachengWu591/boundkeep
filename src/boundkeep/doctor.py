@@ -1052,6 +1052,33 @@ def check_workspace_trust(project_dir: str) -> list[Check]:
     ]
 
 
+_BATCH_EXE_ENV = "BOUNDKEEP_DOCTOR_EXE"
+# the fixed arguments doctor passes: nothing cmd would read as its own syntax
+_PLAIN_ARGUMENT = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _command_line(executable: str, args: list[str], env: dict[str, str]) -> list[str] | str:
+    """What to hand ``subprocess.run`` so that ``executable`` itself runs.
+
+    A ``.cmd`` or ``.bat`` on Windows is run by cmd, which reads the command line as its own
+    syntax. Python quotes a path only when it has a space, so cmd split
+    ``…\\tools;bin\\claude.cmd`` at the ``;`` (also at ``,`` ``=`` ``(`` ``&``) and ran
+    ``…\\tools.cmd`` beside it, whose version doctor then reported (revision 53, review R52-11 of
+    revision 52; measured). Quotes are not enough: cmd expands ``%NAME%`` inside them, and ran
+    the program of the directory the path expanded to (measured). So doctor starts cmd itself
+    and passes the path in a variable of the child's environment (``env`` is changed), which cmd
+    expands once: ``cmd /d /v:off /s /c ""%VAR%" args"`` ran the file that was found for each of
+    17 kinds of directory names (measured). ``/d``: no AutoRun command from the registry."""
+    if sys.platform != "win32" or not executable.lower().endswith((".cmd", ".bat")):
+        return [executable, *args]
+    if not all(_PLAIN_ARGUMENT.fullmatch(arg) for arg in args):
+        raise OSError("an argument cmd would not read as written")
+    env[_BATCH_EXE_ENV] = executable
+    system_root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    cmd = os.path.join(system_root, "System32", "cmd.exe")
+    return f'"{cmd}" /d /v:off /s /c ""%{_BATCH_EXE_ENV}%" {" ".join(args)}"'
+
+
 def _run_version(executable: str) -> str | None:
     try:
         # a child the program leaves running (its working directory is this one) keeps the
@@ -1061,13 +1088,14 @@ def _run_version(executable: str) -> str | None:
             # not the current directory, not even for what the program starts: an npm
             # ``claude.cmd`` runs ``node``, and cmd looks in the current directory first (revision
             # 51, review R50-5 of revision 50: a planted node.cmd ran, measured)
+            env = _child_env()
             result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-                [executable, "--version"],
+                _command_line(executable, ["--version"], env),
                 capture_output=True,
                 timeout=20,
                 check=False,
                 cwd=empty,
-                env=_child_env(),
+                env=env,
             )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1217,8 +1245,14 @@ def _ask_git(args: list[str]) -> tuple[int, str] | None:
 
 
 def _run_git(git: str, args: list[str], cwd: str, env: dict[str, str]) -> tuple[int, str]:
+    env = dict(env)
     result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-        [git, *args], capture_output=True, timeout=20, check=False, cwd=cwd, env=env
+        _command_line(git, args, env),
+        capture_output=True,
+        timeout=20,
+        check=False,
+        cwd=cwd,
+        env=env,
     )
     return result.returncode, result.stdout.decode("utf-8", "replace")
 
