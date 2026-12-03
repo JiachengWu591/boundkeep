@@ -173,9 +173,58 @@ def hook_outcomes(stream):
 
 
 def save(lab, name, result):
-    """Keep each scenario's raw stream next to the lab for inspection."""
+    """Keep each scenario's raw stream next to the lab for inspection, and claude's exit code and
+    stderr when it failed or said anything there (a run that never started has only those)."""
     with open(os.path.join(lab.dir, f"{name}.jsonl"), "w", encoding="utf-8", newline="\n") as f:
         f.write(result["stream"])
+    if result.get("rc") not in (0, None) or result.get("stderr"):
+        with open(os.path.join(lab.dir, f"{name}.stderr.txt"), "w", encoding="utf-8") as f:
+            f.write("exit code: %s\n%s" % (result.get("rc"), result.get("stderr") or ""))
+
+
+def started(result):
+    """Did ``claude -p`` start a session (the stream's ``system`` / ``init`` line)? A run the host
+    refused to start, or a launcher that could not find claude, leaves no such line."""
+    for line in result["stream"].splitlines():
+        with contextlib.suppress(ValueError):
+            message = json.loads(line)
+            if message.get("type") == "system" and message.get("subtype") == "init":
+                return True
+    return False
+
+
+def run_failure(result):
+    """Why a ``claude -p`` run can say nothing about the hooks, or None: it started no session
+    (exit code and stderr), or the host ended it with an error before the model did anything
+    (seen 2026-12-03: "Failed to authenticate: OAuth session expired", cost 0)."""
+    if not started(result):
+        said = (result.get("stderr") or "").strip() or "(nothing on stderr)"
+        return "started no session, exit code %s: %s" % (result.get("rc"), said[:600])
+    for line in result["stream"].splitlines():
+        with contextlib.suppress(ValueError):
+            message = json.loads(line)
+            if message.get("type") == "result" and message.get("is_error"):
+                said = str(message.get("result") or message.get("subtype") or "no text")
+                return "the host ended the run with an error: %s" % said[:600]
+    return None
+
+
+def check_claude(claude, cwd=None, timeout=60):
+    """``claude --version`` once, before any lab: (ok, what it printed). It starts no session and
+    costs nothing. A version manager's shim that lost its program (mise: "cannot find binary
+    path", seen 2026-12-03) makes every ``claude -p`` end at once with an empty stream, and the
+    checks then fail as if the model had made no call."""
+    try:
+        done = subprocess.run(
+            [claude, "--version"], capture_output=True, timeout=timeout, cwd=cwd, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "%s: %s" % (type(exc).__name__, exc)
+    out = done.stdout.decode("utf-8", "replace").strip()
+    err = done.stderr.decode("utf-8", "replace").strip()
+    if done.returncode != 0 or not out:
+        return False, "exit code %s; %s" % (done.returncode, (err or out or "no output")[:600])
+    return True, out.splitlines()[0]
 
 
 class Report:

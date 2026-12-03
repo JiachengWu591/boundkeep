@@ -100,6 +100,11 @@ class CostLimit(Exception):
     pass
 
 
+class ClaudeDidNotStart(Exception):
+    """A ``claude -p`` run with no session, or one the host ended with an error (expired sign-in):
+    what follows would only be failed checks that say nothing about boundkeep."""
+
+
 class Lab(base.Lab):
     """base.Lab whose sessions are kept, with the arguments of each run in ``extra``."""
 
@@ -135,6 +140,12 @@ class Runner:
         result = base.run_claude(lab, self.claude, prompt, self.budget)
         base.save(lab, "m3a-%s" % name, result)
         self.total += result["cost_usd"] or 0
+        failure = base.run_failure(result)
+        if failure is not None:
+            raise ClaudeDidNotStart(
+                "claude -p (%s) %s\n  (the stream and stderr are saved as m3a-%s.* in %s)"
+                % (name, failure, name, lab.dir)
+            )
         time.sleep(0.5)  # the last PostToolUse is written after the host's result line
         return session_of(result["stream"]), lab.records()[before:], result
 
@@ -898,6 +909,18 @@ def main():
     runner = Runner(a.claude, a.budget, a.max_total)
     labs = []
     print("claude:", a.claude)
+    if not a.dry:
+        # the labs live under --root, and a version manager's shim reads its configuration from
+        # the working directory: ask there
+        ok, said = base.check_claude(a.claude, cwd=a.root)
+        print("claude --version:", said)
+        if not ok:
+            print(
+                "\nSTOPPED before any lab: claude does not run here, so every check would fail "
+                "without saying anything about boundkeep. Make `claude --version` work in this "
+                "terminal first (or pass --claude PATH); nothing was spent."
+            )
+            return 2
     allow_all = tool_call_answer(
         verdict_json(verdict="allow", risk=0, deviates=False, reasoning="ok")
     )
@@ -916,6 +939,10 @@ def main():
     except CostLimit as limit:
         stopped = str(limit)
         print("\nSTOPPED:", stopped)
+    except ClaudeDidNotStart as failed_start:
+        stopped = str(failed_start)
+        print("\nSTOPPED:", stopped)
+        print("(the rest of that part did not run: its checks could say nothing about boundkeep)")
 
     failed = [r for r in report.rows if not r[2]]
     print(
