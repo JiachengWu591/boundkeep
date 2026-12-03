@@ -726,7 +726,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - **教训：按名字堵一个变量时，问程序还能从哪里得到同一个状态：`POSIXLY_CORRECT` 可以由 bash 的 POSIX 模式加 `allexport` 设出来，行里不出现这个名字。**
   - **教训：修"找程序"时把"运行它"那一步一起量：找对了路径，交给 cmd 时没加引号，运行的还是别的文件。探针里要在拆开之后的位置真放一个文件，否则只看得到"does not run"。**
   - **教训：开头会删掉自己的目录的脚本（`rm -rf "$base"`），要自己检查那个目录的名字，并且要求参数齐全；记录用 Write、Edit 工具写，会话记录才重建得出来。**
-- **修订 52 复审之后的修复，规格修订 53**（2026-12-03，已提交、没有推送：代码 `a4ac6b1`，文档在其后一个提交，未打标签；使用者说"分两次提交"；记录 `docs/reports/M4-rev52-review-fixes.md`）：使用者说"按建议修"，即复审第 4 节的八条。先改规格 §8.1，再改代码。中途到过一次用量上限，停在代码改到一半；使用者说"继续修订 53"之后接着做。
+- **修订 52 复审之后的修复，规格修订 53**（2026-12-03，已提交并推送：代码 `a4ac6b1`，文档 `84aa7e2`，未打标签；记录 `docs/reports/M4-rev52-review-fixes.md`）：使用者说"按建议修"，即复审第 4 节的八条。先改规格 §8.1，再改代码。中途到过一次用量上限，停在代码改到一半；使用者说"继续修订 53"之后接着做。
   - 修订 52 带来的回退：
     - R52-1：PowerShell 括号里有弯引号（七个字符）时不当常量，`Remove-Item -Recurse -Force ('q’ -replace ‘q’, ‘D:\')` 回到拒绝。
     - R52-2：`uv run -s 文件`（`--script`、`--gui-script`、`-qs`）按 `python 文件` 判；`uv run`、`pipx run` 后面不带目录的程序词也按读路径记（`python` 这个词除外）。`uv run -qq .env.production` 回到拒绝。
@@ -747,11 +747,28 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 全量分六段跑：32458 passed、169 skipped、0 failed，合计与收集到的 32627 条相同，第一遍各段用时合计 1:30:05。第一遍第 2 段有 22 条失败，都是 `test_m1c2_review_fixes.py` 拿 `LC_ALL=1` 当无害的值；改了期望之后那一段整段重跑通过。`src`、`policies` 的哈希前后相同。
     - 自查查到并修了一处：`"$env:TEMP\out.txt"` 一度被算成写环境变量。
   - 代价：`LC_ALL=en_US ls`、`LANG=zh_CN.GBK git log` 要问；`uv run pytest` 多一个读路径；`sh -c 'set -a; …'` 直接问；`GIT_NO_LAZY_FETCH=… git status` 要问。
-  - 没有做：PowerShell 工具里 `bash -c '…'` 的字符串不拆开判（`uv run -nv bash -c 'cat .env'` 仍是灰色、送审）；`uv run -m 模块` 照旧"不确定"；复审里只列为信息的几处。pipx、poetry 没有实测。这次修复没有复审；真实宿主里没有跑。
+  - 没有做：PowerShell 工具里 `bash -c '…'` 的字符串不拆开判（`uv run -nv bash -c 'cat .env'` 仍是灰色、送审）；`uv run -m 模块` 照旧"不确定"；复审里只列为信息的几处。pipx、poetry 没有实测。复审见下一条；真实宿主里没有跑。
   - **教训：按文字认"写环境变量"之前，先想这几个字在日常写法里还出现在哪：PowerShell 里最常见的路径就是 `$env:TEMP\x.txt`。是自查看到的，大网格里没有这种写法。**
   - **教训：改一份名单的值规则之后，在全部测试里搜这些名字的用法，不要只跑最近几次修订的测试文件：`LC_ALL=1` 在 M1c-2 的旧测试里当无害的值用，新旧对比和变异都碰不到它，等到全量才失败。**
   - **教训：从别的修订拷来的脚本，先看它写死了哪棵旧树、哪个目录：`run_both.ps1` 用 sed 改路径没有改成，头一遍把结果写进了修订 52 复审的目录。脚本里的反斜杠路径用 Write 工具重写，不用 sed。**
-- **下一步**：修订 53 已提交，推送等使用者说；它还没有复审。之后回到里程碑。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **修订 53 的复审**（2026-12-03，`docs/reviews/M4-rev53-review.md`，已提交并推送，是 `84aa7e2` 之后的一个只有文档的提交；不是独立的，同一个会话做的。三个只拿代码差异、规格差异和新测试的子代理各看一处：Bash 解析器、运行器与 Python 的读法、PowerShell 一侧；`doctor` 和编译检查我自己看；它们报的每一条我换了输入在新旧两棵树上重新量过，要紧的用真实程序核对；再请一个子代理复核，20 条结论没有一条被驳倒。中途到过一次用量上限，两个子代理被打断后接着做完）：修订 53 修好了它说要修的，但自己又带来七处回退，其中两处不需要后端就把拒绝变成了问。都没有修。
+  - **修订 53 带来的回退**：
+    - R53-1（中）：`env`、`sudo` 把任何带 `=` 的词当赋值之后，`env {FOO=1,cat} .env.staging`、`touch cat; env [=c]at .env.staging` 由拒绝变成灰色、直接问（文件成了"程序"，没有路径）；bash 把花括号和通配符先展开，实测打印了文件。不需要后端。
+    - R53-2（中）：子命令之前带选项的运行器现在被剥掉（`uv -q run …`），四类写法因此变松：带通配符、花括号或变量的程序词不记路径（`uv -q run .env.staging.p[y]` 由拒绝变成灰色、送审，uv 实测运行了匹配的文件）；受保护的路径当运行器选项的值（`uv --directory ~/.aws run cat credentials`、`--config-file=.env`，拒绝变成不送审的灰色或问）；`uv -q run https://…` 由问变成灰色、送审、没有域名；PowerShell 里 `uv -q run bash -c 'cat .env'` 落进早就有的嵌套 shell 缺口。
+    - R53-3（中）：弯引号的检查比 PowerShell 的读法宽。另一类的弯引号在字符串里是普通字符：`Get-Content ("notes\D’Arcy\.env")` 由拒绝变成灰色、送审，PowerShell 5.1 实测读到了文件。
+    - R53-4（低到中，要后端）：`uv run '' boundkeep mode audit-only` 由不送审变成送审：空字符串的词记成了 key 为空的路径，"什么都没看懂"的检查不再成立。PowerShell 把空参数丢掉，后面的命令照常运行。
+    - 低：`env --default-signal $NOPE rm -rf ~/Documents` 由拒绝变成灰色、送审（R53-5）；语言环境的正则忽略大小写按 Unicode 折叠，`LC_ALL=poſix cat …` 由灰色变成放行，Git Bash 上没有量到效果（R53-6）；`python -Q --check-hash-based-pycs -m pip list` 在使用者的规则下由灰色变成放行，Python 3 拒绝这一行（R53-7）。
+  - **没写的代价**（R53-8）：内建命令写的变量名不分大小写，`while read -r path`、`read -r editor` 由送审变成不送审；`sh -c 'set -a; …'`、`set -a; . ./config.env; set +a; sh scripts/deploy.sh` 不送审，而真实的 bash 在这些写法下什么都不导出；PowerShell 里 `(Get-Item Env:TEMP).Value + '\out.txt'`、`"$dir\.env:Zone.Identifier"` 不送审；`uv run env` 由灰色变成拒绝（`<项目>/env` 是受保护的名字）。
+  - **早就有、没堵全的**（两棵树相同）：真的导出 `POSIXLY_CORRECT` 而仍然送审的写法（`set -o -a; set -o posix`、`bash -posix -a -c`、`export ${!POSIXLY*}`）；`time time { …; }`、`env` 的缩写选项和 `-S` 的字符串、`bash -oe pipefail -c`；Python 在脚本后面跟 `-c`、`-s` 时不记脚本的路径，`-um`、`-Wonce -m boundkeep` 不剥，`-X$E x -m pip` 在值为空时运行的是模块（规格那句"照样是脚本"说过头了）；PowerShell 的 `python -X: 文件 -m pip list` 在点名 `python list` 的规则下放行（不需要后端，Python 实测运行了那个文件）；拼出来的变量名（`GIT_${Q}REDIRECT_STDOUT`、`'En' + 'v:X'`）照常送审。
+  - 核对过：修订 52 复审点名的写法在三个子代理的网格（每棵树约 7.4 万行）里没有一条回到原来的结果；`time`、`env` 的新读法和真实的 bash 5.2、GNU env 8.32 一致（子代理约 4000 行都在真实程序里跑过）；`doctor` 另量了 20 加 16 种目录名；超长命令行的耗时没有变差。
+  - 一件事故：看 Bash 解析器的子代理有两条探测行（`env X=1` 不带命令）把会话的环境变量打印进了它的输出，里面有一个 LLM 密钥（`DEEPSEEK_API_KEY`）和 Claude Code 的令牌。我没有读，当时就告诉了使用者；要不要轮换由使用者定。之后的简报写明不许打印环境、子进程只给最小的环境。
+  - **教训：把"认"的范围放宽（任何带 `=` 的词都是赋值、更多写法下剥掉运行器）之前，先找出原来靠"不认"才被拒绝的行：花括号、通配符、变量、选项的值。新旧对比里要有这些形状，而且拒绝变成灰色的每一类都要有真实程序的依据，不能只归成"有意的读法"。这次的 986 行变松里就混着 R53-2。**
+  - **教训：按 ASCII 写的正则加 `re.IGNORECASE` 时一起加 `re.ASCII`：Python 按 Unicode 折叠，`ſ`、开尔文符号、`İ` 会匹配 ASCII 字母。**
+  - **教训：不分大小写去比变量名之前，想一想小写的同名词是不是日常的变量名：`path`、`editor` 都是。**
+  - **教训：用"同时出现就算"去近似一个条件时，量一下近似多算进来的是什么：`sh` 加 `set -a` 的读配置写法很常见，而它不导出任何东西。**
+  - **教训：给一个词新记路径时，空字符串、设备名（`con`）、受保护的名字（`env`）也是词。**
+  - **教训：让子代理跑真实程序的简报里要写明不许打印环境（`env 名字=值` 不带命令就是打印全部），并要求给子进程最小的环境。**
+- **下一步**：修订 53 的复审做完了，发现都没有修；建议先修它带来的回退（报告第 4 节的第 1 到 3 条），代价的几处要你先定取舍（第 4 条）。子代理输出里的那个密钥要不要轮换等你定。之后回到里程碑。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。M4 的在线模式（`policy add`，要你的密钥）与真实后端的基准（推送与标签等使用者说）；之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
