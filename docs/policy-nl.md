@@ -139,6 +139,12 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
     - **按文字的检查认得更全。** 用引号或反斜杠断开的变量名（`GIT_REDI''RECT_STDOUT`）、紧贴选项的名字（`printf -vGIT_REDIRECT_STDOUT`）、PowerShell 里拼出来的 `Env:` 路径（`Set-Item -Path ('env:LD_PRE' + 'LOAD') …`）现在也不送审。
     - 命令前缀里的 `名字+=值` 后面有程序时灰色（`TZ=. TZ+=./x ls -l` 原来放行）；npm 的 `--no-script-shell 值` 和 `--script-shell 值` 一样判；`rustc +<目录>`、`rustfmt +<目录>` 和 `cargo +<目录>` 一样判；`GIT_NO_LAZY_FETCH` 不再算 git 的无害变量。
     - `shadowed` 警告在只盖住一部分测试时，先说规则命中几条测试，再说在哪几条、哪台假机器上被盖住。
+  - 修订 54（修订 53 的复审查到修订 53 自己带来的回退）：
+    - **`env`、`sudo` 后面的赋值。** bash 先展开花括号、通配符和变量，再把词交给 `env`：`env {FOO=1,cat} .env.staging` 运行的是 `cat .env.staging`。修订 53 把 `{FOO=1,cat}` 整个当成赋值，后面的文件成了"程序"，由拒绝变成了问。现在 `=` 之前有 `{`、`*`、`?`、`[`、`$` 或反引号时，两种读法都算：照旧当赋值，后面的词另按读文件记。
+    - **`uv run`、`pipx run` 后面的那个词**带通配符、花括号或变量时也按读文件记（`uv -q run .env.staging.p[y]` 回到拒绝，`uv run .env.loca?` 也成了拒绝）；是空字符串时不记；是 `http://`、`https://` 的网址时按联网判（问）。
+    - **运行器自己的选项点名的文件和目录按路径判**，写在 `run` 前后都一样：`uv --directory ~/.aws run cat credentials`、`uv run --env-file .env.staging pytest`、`uvx -c .env.staging ruff`、`poetry -C ~/.ssh run pytest` 是拒绝。代价：`uv run --env-file .env pytest` 由问变成拒绝，没法当场批准（`cat .env`、`docker run --env-file .env 镜像` 本来就是拒绝）；要这样用，得在你自己的策略里把那个文件名从受保护的名字里放出来。
+    - **PowerShell 括号里的弯引号**只有和字符串同一类的才结束它：`Get-Content ("notes\D’Arcy\.env")` 回到拒绝（修订 53 把任何弯引号都当成结束，这一行成了灰色）。
+    - 语言环境的值只按 ASCII 比（`LC_ALL=poſix` 不再放行）；Python 3 没有的 `-Q` 选项让这一行灰色，点名 `python` 子命令的规则不放行它。
   - 另一面：只对接受缩写的程序（npm、pip、dnf、conda……）按前缀比；`uv sync --extra dev`、`npm ls --global`、`dnf list --repo x`、`conda list -c` 不再被当成名单里某个选项的缩写。
 - **没有堵的：`cd` 进一个长得像仓库的目录再跑 git。** git 把任何有 `HEAD`、`config`、`objects/`、`refs/` 的目录当成仓库，在里面跑 `git status`、`git show` 会运行那个 `config` 点名的程序。这样的目录可以由默认策略放行的几步在项目里建出来（`mkdir`、写两个文件、`cd`），也可能是克隆下来的仓库里本来就有的；读过不可信内容之后也一样放行。实测 git 自己的设置能拦住：
 
