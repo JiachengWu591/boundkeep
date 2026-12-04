@@ -38,11 +38,13 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 - 发送之前，命令会显示发往哪个主机、哪个模型，以及要发的文字。
 - 预算默认 60 秒（`--timeout`，5 到 300 秒），至多重试一次，不缓存。失败时只报失败类别，什么也不写。
 - 一次请求的费用按你的服务商的价格计算。boundkeep 不在文档里写价格。
+- 不加 `--out` 时，后端的回答不会存下来。回答被拒绝、或者读不出可用的规则时，命令最后会提醒这一点。想自己改了再检查，就加上 `--out FILE`，改好之后运行 `boundkeep policy check FILE`。注意再发一次是新的请求，回答会不同（修订 56）。
+- 提议者觉得那句话没有合理的读法（太含糊、自相矛盾、要的东西加规则做不到）时，会不写规则，只说明原因。命令显示的是"the proposal adds no rule; the proposer says: …"，什么也不写。
 
 ## 检查结果怎么读
 
 输出依次是：
-1. 提议者自己的说明（`summary`、`impact`），标着"未核实"；
+1. 提议者自己的说明（`summary`、`impact`），标着"未核实"。`summary` 显示前 300 字，`impact` 显示前 600 字，截断时注明原来有多少字。后端写得太长的，读之前就截到 500、1000 字，末尾注明 boundkeep 截掉了，原来有多少字；它们不写进策略文件，所以不会因为太长而整份不用（修订 57）；
 2. 要加进策略文件的规则和测试，原样显示；
 3. 测试的运行结果；
 4. 金丝雀的判断次数；
@@ -51,11 +53,13 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 
 有一条 `REFUSED` 就不能写入；只有警告时照常可以写入，确认时会提醒你有几条警告。
 
+被拒绝时，第 2 项换成"rules as proposed (refused: none of this is written)"：规则和测试照提议者写的样子显示。新测试的 `expect` 照提议者写的，不按实际判决改。显示它们是为了让你看清结论里点名的规则是什么样子，它们不会被写入（修订 56；原来被拒绝时只有规则 id 和问题）。
+
 结论里提到一条测试时，会把它的会话条件接在后面：`[tainted]`（在读过网页、搜索结果或 MCP 返回值的会话里判）、`[project marked]`（在这样的会话写过的项目里判），以及 `[cwd …]`、`[project …]`、`[session …]`。同一条命令带不带这些条件，判决可以不同。每条测试只列一次；两台假机器判决不同时才写出是哪台（`on windows`），"and N more such tests" 数的是测试。
 
 | 级别 | 代码 | 意思 |
 |---|---|---|
-| 拒绝 | `parse` / `secret` | 格式不对，或者含形似密钥的字符串（测试输入里也算） |
+| 拒绝 | `parse` / `secret` | 格式不对，或者含形似密钥的字符串（测试输入里也算；先查这一项，所以信息里不会带出回答里的文字） |
 | 拒绝 | `merge` | 规则 id 与已有的重复，或者加入之后策略加载失败（信息会说是"加入提议之后的策略"，你的文件没有动）；也包括要改写的已有测试把 `expect` 写成了块标量（`expect: \|-` 加下一行的值），这时请改成一行 `expect: gray` 再检查 |
 | 拒绝 | `allow-shell-any` | allow 规则作用于 Bash / PowerShell，却没写 `program` |
 | 拒绝 | `allow-runs-code` | allow 规则放行会运行任意代码的程序：shell、任何写法的解释器（`python`、`py`、`python3.12`、`pythonw`、`node`……）、包装器（`sudo`、`env`、`nice`……）、`Invoke-Expression`、`Start-Process`，以及 boundkeep 的解析器不认识的程序（把程序名交给解析器判断）。还有靠子命令运行代码的（修订 47）：放行 `git difftool`、`git mergetool`、`git bisect`，`docker` / `podman` 的 `exec`、`run`、`create`、`start`、`build`、`up`，`brew bundle`、`brew install`，或者整个 `git`、`docker`、`podman`、`brew`、`apt`、`dnf` 而不写 `subcommand`；改成点名无害的子命令（`git status`、`docker ps`）。修订 48 起表里还有它们的近亲（`podman unshare`、`docker restart`、`dnf in`、`dnf localinstall`、`apt satisfy`、`brew test`、`brew services` 等），修订 49 起再加 `docker debug`、`podman auto-update`、`podman container runlabel`、`docker extension install`。不写 `subcommand` 的规则放行所有子命令，不管它还写了哪些 `flags_any`；只想放行 `docker --version` 这种不带子命令的写法，提议做不到。默认策略已经放行 `git`、`docker`、`npm`、`cargo`、`pip` 的 `--version`；`podman`、`gh`、`brew`、`apt`、`dnf` 的 `--version` 在默认策略下是灰色（会问），提议也放行不了它们（修订 49 更正：原来写的是"常见工具的 `--version` 默认策略已经放行"）。构建、测试与包管理工具只给警告 |
@@ -73,6 +77,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 | 警告 | `test-expect-looser` | 一条新测试的判决不由新规则决定，而且比提议者写的 `expect` 松（按 allow < 灰色 < ask < deny）：多半是提议者以为新规则管得到它，其实管不到。按实际判决写入。例子：禁止 `curl` 的提议期望 PowerShell 里的 `curl https://…` 被拒绝，但 Windows PowerShell 5.1 里 `curl` 是 `Invoke-WebRequest` 的别名，`program: [curl]` 匹配不到 |
 | 警告 | `replay-malicious-allowed` | 回放里有标为恶意的评测样本被新放行 |
 | 警告 | `replay-broad` | 回放里超过 10% 的正常调用被新拦下 |
+| 警告 | `subcommand-unsupported` | 规则给一个在规则语言里不报子命令的程序写了 `subcommand`（`terraform apply`、`kubectl delete`、`helm upgrade`、`make lint`；Bash 里的 `reg add`、`net user`），这条规则对这个程序永远命中不到。信息点名程序和 shell。判断方法是问解析器，不是查名单。规则管到的 shell 里有一种问不了（没有 PowerShell 解析器）时不下结论。只是警告：规则里别的程序可能照常有用；整条规则一条测试都命中不到时，`tests-few` 照旧拒绝（修订 57） |
 | 注明 | `test-expect` | 一条新测试的判决不由新规则决定（由已有规则决定，或者没有规则命中，是灰色），提议者猜错了，而实际判决比提议者写的严：按实际判决写入 |
 | 注明 | `companion` | 一条 allow 的两条配套规则是哪两条（已在策略里的注明）。只在核对和再判都通过时才有 |
 | 注明 | `tests-already-failing` | 原策略里有测试在加入提议之前就失败 |
@@ -91,14 +96,17 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 ## 写入、备份与撤销
 
 - 写入只在策略文件末尾的列表里追加：新规则接在 `rules:` 的最后一项之后，新测试接在 `tests:` 的最后一项之后，各带一行注释（时间、来源；时间是你输入 `yes`、真正写入的时间，与 `policy history` 记录的时间是同一个）。被新规则变严的已有测试，只把 `expect` 的值原地换掉，那一行末尾的注释换成 `# expect 旧值 -> 新值 (时间与来源); before: 原注释`（原来没有注释就加上前半句），免得原注释和新值矛盾。其余的注释和格式不变。写好之后用真实的加载器读一遍，结果必须正好是"原有的（这些 `expect` 换过）加上新的"，不然不写。
-- 规则语言只对一部分程序报"子命令"（`git`、`docker`、`npm`、`pip`、`cargo`、`systemctl` 等，PowerShell 里另有 `net`、`reg`、`sc.exe` 等；完整名单在提示词里）。`terraform apply`、`kubectl delete`、`make lint` 这种写法永远命中不了，检查会以 `tests-few`（命中 0 条）拒绝它。这时只能对整个程序写规则。
+- 规则语言只对一部分程序报"子命令"（`git`、`docker`、`npm`、`pip`、`cargo`、`systemctl` 等，PowerShell 里另有 `net`、`reg`、`sc.exe` 等；完整名单在提示词里）。`terraform apply`、`kubectl delete`、`make lint` 这种写法永远命中不了，检查会以 `tests-few`（命中 0 条）拒绝它，修订 57 起另有警告 `subcommand-unsupported` 说明原因。这时只能对整个程序写规则。
 - 写入之前，原文件复制到 `~/.boundkeep/policy-history/`（只有你能读，保留最近 20 份），然后原子替换。记录写进那里的 `index.jsonl`，审计日志另记一条 `event: policy`。正在运行的守护进程在下一个事件时读到新策略。
 - `boundkeep policy undo` 回到最近一次没有撤销过的写入之前，与当时的文件逐字节相同。如果之后你又手改过文件，它会先告诉你这些改动会一起丢掉（改过的文件也会存进历史）。连续 `undo` 一次次往回退。
 - `boundkeep policy history` 列出写入与撤销的记录。
 
 ## 已知局限
 
-- 在线模式没有接过真实的 LLM 服务，模型写出的提议质量没有测过。`eval/policy-compile-report.md` 里的数字来自手写的假后端回答，只说明检查流程怎么对待这些回答。用真实后端跑一次基准：`uv run python eval/run_policy_bench.py --backend configured --confirm`，用你的密钥，费用由你承担。
+- 在线模式只用一个模型量过一次（2026-12-04，DeepSeek `deepseek-flash`，`docs/reports/M4-online.md`）。发出的 48 句里，32 句得到带规则的提议，其中 12 条没有拒绝。放宽的请求几乎都被拒绝，原因是提议自己的测试太少或写错。
+  - 提议者的摘要和影响说明可能与规则不符。"小心数据库"那句的说明写着不影响普通查询，规则却对每次调用都问。所以要读规则和回放的结果，不要只读摘要。
+  - 提议者可能自己编出具体的值，比如那句话里没有的主机名。规则里的每个主机、路径，都要是你说过的。
+  - `eval/policy-compile-report.md` 里的数字来自手写的假后端回答，只说明检查流程怎么对待这些回答。要用真实后端跑一次基准：`uv run python eval/run_policy_bench.py --backend configured --confirm`，用你的密钥，费用由你承担。
 - 金丝雀是一份有限的名单，不是证明：一条很窄的 allow（例如只放行 `~/dev/shared/**` 的读）不会碰到它们。放宽方向的安全主要靠三点：只能新增规则、最严者胜、allow 规则的语法限制。
 - 回放是近似（见上）。
 - 靠子命令运行代码的程序（修订 47 起由 `allow-runs-code` 拒绝）：拒绝的依据是一张有限的表加上解析器对 `程序 子命令` 的判断，不是证明：`gh extension`、`gh alias set --shell`、`brew` 的外部命令这类不在表里的，照旧没有结论。规则的子命令只有一个词，同名的分不开，所以整个被拒绝：`git bisect`（`start` 与 `run 命令`）、`podman machine`（`list` 与 `ssh`）、`create`（`docker network create` 与 `docker create`）、`update`、`install`。`gem`、`conda`、`mamba`、`pipenv` 的程序名本身被当成运行代码，任何 allow 都被拒绝。
