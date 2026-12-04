@@ -266,9 +266,35 @@ def _convert(e: object, st: _State, depth: int = 0, *, sep: bool = False) -> lis
 _PAREN_SINGLE = re.compile(r"\(\s*(?:\[string\]\s*)?'((?:[^']|'')*)'\s*\)", re.IGNORECASE)
 _PAREN_DOUBLE = re.compile(r'\(\s*(?:\[string\]\s*)?"([^"$`]*)"\s*\)', re.IGNORECASE)
 # what PowerShell reads as a single quote (U+2018, U+2019, U+201A, U+201B) or a double quote
-# (U+201C, U+201D, U+201E) besides the ASCII ones
-_PS_SINGLE_QUOTES = frozenset("\u2018\u2019\u201a\u201b")
+# (U+201C, U+201D, U+201E) besides the ASCII ones; with the ASCII one, one kind each (the ASCII
+# double quote never gets as far: ``_PAREN_DOUBLE`` has none inside)
+_PS_SINGLE_QUOTES = frozenset("'\u2018\u2019\u201a\u201b")
 _PS_DOUBLE_QUOTES = frozenset("\u201c\u201d\u201e")
+
+
+def _unpair(body: str, kind: frozenset[str]) -> str | None:
+    """The value of a quoted string's ``body``: two quotes of the string's ``kind`` in a row are
+    one, the second of them; a single one ends the string, so the text is no one constant (None).
+
+    Revision 55 (review R54-3 of revision 54, which took ANY typographic quote of the kind for an
+    end: ``('notes\\D<U+2019><U+2019>Arcy\\.env')`` went from deny to gray and sent, and
+    PowerShell 5.1 read ``notes\\D<U+2019>Arcy\\.env``). Measured with PowerShell 5.1: any two of
+    the kind pair up, the value keeps the second (``('a<U+2018><U+2019>b')`` is ``a<U+2019>b``,
+    ``('a''<U+2019><U+2019>b')`` is ``a'<U+2019>b``); a pair and one more is a syntax error."""
+    out: list[str] = []
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if ch in kind:
+            if i + 1 < n and body[i + 1] in kind:
+                out.append(body[i + 1])
+                i += 2
+                continue
+            return None
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _paren_constant(text: str) -> str | None:
@@ -284,18 +310,15 @@ def _paren_constant(text: str) -> str | None:
     Only a quote of the string's own kind ends it (revision 54, review R53-3 of revision 53, which
     took a text with ANY of the seven for no constant: ``Get-Content ("x\\D<U+2019>Arcy\\.env")``
     went from deny to gray, and PowerShell 5.1 read that file; measured, ``("a<U+201D> +
-    <U+201C>b")`` is ``ab`` and so is the single-quoted twin). A single-quoted string with a
-    typographic single quote in it is no constant, a double-quoted one with a typographic double
-    quote neither; the other kind is an ordinary character."""
+    <U+201C>b")`` is ``ab`` and so is the single-quoted twin). The other kind is an ordinary
+    character; two of the string's own kind in a row are one quote (revision 55, ``_unpair``)."""
     m = _PAREN_SINGLE.fullmatch(text)
     if m is not None:
-        if any(ch in _PS_SINGLE_QUOTES for ch in m.group(1)):
-            return None
-        return m.group(1).replace("''", "'")
+        return _unpair(m.group(1), _PS_SINGLE_QUOTES)
     m = _PAREN_DOUBLE.fullmatch(text)
-    if m is None or any(ch in _PS_DOUBLE_QUOTES for ch in m.group(1)):
+    if m is None:
         return None
-    return m.group(1)
+    return _unpair(m.group(1), _PS_DOUBLE_QUOTES)
 
 
 # ---------------------------------------------------------------------------------------------

@@ -826,6 +826,12 @@ def _provider_of(text: str) -> tuple[str, str, bool] | None:
     return None
 
 
+# ``C://Users/x``: a drive and more than one slash is a path, not a URL (revision 55, review R54-8
+# of revision 54: ``Get-Content C://Users/x/.aws/credentials`` was a network target on the host
+# ``users`` and only asked, and PowerShell 5.1 read the file, measured; ``C:/...`` was denied)
+_DRIVE_SLASHES = re.compile(r"\s*[A-Za-z]:[/\\]{2}")
+
+
 class _Ctx:
     """The accumulator of one classification (wraps programs._Acc plus what it lacks)."""
 
@@ -848,7 +854,7 @@ class _Ctx:
                 self.a.path(w, access)
                 self.a.gray.append("ps-file-url")
             return
-        if "://" in w.text:
+        if "://" in w.text and _DRIVE_SLASHES.match(w.text) is None:
             self.a.target(w)
             return
         info = _provider_of(w.text)
@@ -1266,7 +1272,15 @@ def _apply_redirects(ctx: _Ctx, redirects: Sequence[Redirect]) -> None:
             continue
         if tgt.text.lower() in ("$null", "${null}") and not tgt.glob:
             continue
-        ctx.put(tgt, "read" if "<" in r.op else "write")
+        access: Access = "read" if "<" in r.op else "write"
+        if r.fd == programs.RUNNER_PATH_FD:
+            # what a peeled runner's own option names (``uv --directory X run ...``): an argument
+            # of a native program, which knows no PowerShell provider (revision 55, review R54-2
+            # of revision 54: ``variable:y\..\.env`` went to the provider rules and named no
+            # file; uv opened ``.env``, measured, as Windows folds ``name:y\..`` away)
+            ctx.a.path(tgt, access)
+            continue
+        ctx.put(tgt, access)
 
 
 def _tag_union(*groups: Sequence[RiskTag]) -> tuple[RiskTag, ...]:

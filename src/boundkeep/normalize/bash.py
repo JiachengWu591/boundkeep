@@ -551,10 +551,12 @@ def _assign_cut(a: _W) -> int | None:
 
 
 # What bash may turn into other words before ``env`` sees them, when it stands before the ``=``
-# of an assignment operand: a brace expansion, a file name pattern, an expansion that splits.
-_REWRITTEN_BEFORE_EQ = frozenset("{*?[$`")
+# of an assignment operand: a brace expansion, a file name pattern (``@(...)``, ``+(...)``,
+# ``!(...)`` with extglob: revision 55), an expansion that splits.
+_REWRITTEN_BEFORE_EQ = frozenset("{*?[($`")
+_VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # ``Redirect.fd`` of the synthetic READ redirects that carry such an operand's following words to
-# the path layer (see ``_Parser._strip``)
+# the path layer (revision 54; see ``_Parser._emit``)
 WORD_AS_PATH_FD = "word"
 
 
@@ -564,10 +566,18 @@ def _assign_unsure(a: _W, cut: int) -> bool:
     Revision 54 (review R53-1 of revision 53): bash expands braces, variables and file names
     before env reads the word. ``{FOO=1,cat}`` is ``FOO=1 cat``, and ``[=c]at`` is ``cat`` where
     a file of that name exists (measured with bash 5.2 and GNU env 8.32: ``env {FOO=1,cat} F``
-    printed F, which revision 53 took for the program, with no path). Only text BEFORE the ``=``
+    printed F, which revision 53 took for the program, with no path). Text BEFORE the ``=``
     counts: every word ``K=*`` or ``FOO={1,cat}`` expands to starts with the same ``NAME=``.
-    Quoted or not: saying yes only records more paths."""
-    return not _REWRITTEN_BEFORE_EQ.isdisjoint(a.word.text[:cut])
+    Quoted or not: saying yes only adds the other reading.
+
+    Revision 55 (review R54-1 of revision 54): ``(`` too (``env @(=|c)at F`` with extglob ran
+    ``cat F``, measured); and a name that is no variable name with an expansion in the value
+    (``env Q.R=2${IFS}head F`` ran ``head F``, measured): revision 52 read such a word as the
+    program, so the line was denied, and only a valid name was an assignment then."""
+    text = a.word.text
+    if not _REWRITTEN_BEFORE_EQ.isdisjoint(text[:cut]):
+        return True
+    return _VAR_NAME.fullmatch(text[:cut]) is None and ("$" in text[cut:] or "`" in text[cut:])
 
 
 def _canon(text: str) -> str:
@@ -624,8 +634,11 @@ class _Stripped(NamedTuple):
     # to its option (``xargs -i{}``, ``sudo --preserve-env=LIST``), the operand of ``timeout
     # 60`` / ``gosu user``
     taken: bool = False
-    # an assignment operand that bash may expand to more than an assignment (``_assign_unsure``)
-    unsure: bool = False
+    # from the first assignment operand that bash may expand to more than an assignment
+    # (``_assign_unsure``) on: those words read as a command, as revision 52 read them; and how
+    # many assignments come before it (revision 55)
+    other: list[_W] | None = None
+    other_after: int = 0
 
 
 class _IScanResult(NamedTuple):
@@ -1954,7 +1967,8 @@ class _Parser:
             taken = True
         i = min(n, i + spec.operands)
         assigns: list[tuple[str, Word]] = []
-        unsure = False
+        other: list[_W] | None = None
+        other_after = 0
         if spec.assigns:
             while i < n:
                 # env and sudo read the word after quote removal: ``env "NAME=v"``,
@@ -1967,16 +1981,18 @@ class _Parser:
                 # names that start with the same ``NAME=``).
                 # Revision 54 (review R53-1 of revision 53): that holds for a wildcard AFTER the
                 # ``=`` only. With a brace, a pattern or an expansion before it the word is still
-                # read as an assignment, and ``unsure`` has the caller record the words after it
-                # as paths too: both readings count.
+                # read as an assignment, and the other reading counts too: revision 55 (review
+                # R54-1 of revision 54) has the caller emit the words from there on as a command
+                # of their own (``other``).
                 cut = _assign_cut(args[i])
                 if cut is None:
                     break
-                unsure = unsure or _assign_unsure(args[i], cut)
+                if other is None and _assign_unsure(args[i], cut):
+                    other, other_after = args[i:], len(assigns)
                 w = args[i].word
                 assigns.append((w.text[:cut], Word(w.text[cut + 1 :], w.expands, w.glob, w.quoted)))
                 i += 1
-        return _Stripped(args[i:], assigns, seen, optargs, taken, unsure)
+        return _Stripped(args[i:], assigns, seen, optargs, taken, other, other_after)
 
     def _emit(
         self,
@@ -2025,7 +2041,8 @@ class _Parser:
             return
         cur = words
         afs = args_from_stdin
-        # words that are also paths, as synthetic redirects of the command (revision 54)
+        # words that are also paths, as synthetic redirects of the command (revision 54): what a
+        # peeled runner's own options name, the words after an uncertain env assignment
         also_read: list[Redirect] = []
         # ``time`` is the reserved word while only ``time`` words came before it (``time time
         # NAME=v cmd``, ``time -p time ...``: parse.y accepts TIME after TIME and TIMEOPT)
@@ -2111,14 +2128,41 @@ class _Parser:
             ) or (name == "wsl" and not res.seen & {"-e", "--exec"})  # wsl: the rest is a LINE
             for aname, _ in res.assigns:
                 self._check_env_name(aname)
-            if res.unsure:
-                # ``env {FOO=1,cat} FILE``: the word before may hold the program, and then the
-                # words after it are that program's arguments (revision 54, see _assign_unsure)
+            if res.other is not None and not kept_whole:
+                # ``env {FOO=1,cat} FILE``: the word may hold the program, and then the words after
+                # it are that program's arguments (see _assign_unsure). Both readings count: the
+                # word stays an assignment for the command below, and the words from it on are a
+                # command of their own too, read as revision 52 read them: an uncertain program
+                # with the arguments of one no table knows (revision 55, review R54-1 of revision
+                # 54: revision 54 recorded the words after it as READ paths only, and skipped
+                # those with a ``-`` or an ``=``; ``env {K=v,tee} .claude/settings.json``,
+                # ``env {K=v,sort} -o.claude/settings.json f`` went from deny to an ask, and real
+                # bash with GNU env wrote the file). Also when nothing but assignments follow
+                # (``env -u X {K=v,dd} if=F of=G``, review R54-14: env was not peeled, and the
+                # line was sent with no reason at all).
+                # Revision 54's READ paths for the words after it stay as well: the reading of
+                # revision 52 lists a bare name (``id_rsa``, ``env``) as no path.
                 also_read += [
                     Redirect("<", w.word, WORD_AS_PATH_FD)
                     for w in res.rest
                     if w.word.text and not w.word.text.startswith("-")
                 ]
+                head = res.other[0]
+                if head.dyn or head.word.glob:
+                    self._gray("dynamic-command-name")
+                if res.taken or res.optargs:
+                    self._gray(WRAPPER_OPTION_VALUE_GRAY)  # ``env -u X ...``: as revision 52
+                self._add(
+                    SimpleCmd(
+                        tuple(w.word for w in res.other),
+                        (*envl, *res.assigns[: res.other_after]),
+                        (),
+                        (*wrappers, name),
+                        org,
+                        afs,
+                        raw,
+                    )
+                )
             if shell_mode and res.rest:
                 self._exec(f"wrapper-shell:{name}")
                 text = " ".join(w.word.text for w in res.rest)

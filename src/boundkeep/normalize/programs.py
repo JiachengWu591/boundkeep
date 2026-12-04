@@ -45,6 +45,7 @@ __all__ = [
     "peel_runner",
     "peel_runner_options",
     "runner_option_paths",
+    "runner_url",
 ]
 
 _ALL_TAGS: tuple[RiskTag, ...] = (
@@ -2018,9 +2019,13 @@ def runner_option_paths(argv: Sequence[Word]) -> list[Redirect]:
     (``_RUNNER_PATH_VALUES``), as synthetic redirects of the inner command (``fd`` is
     ``RUNNER_PATH_FD``; READ ones, a WRITE one for the cache directory), which is how the path
     layer gets to see them (revision 54, review R53-2 of revision 53): ``uv --directory ~/.aws
-    run cat credentials`` reads ``~/.aws``, before the subcommand or after it. A URL
-    (``--find-links https://...``), ``-`` and an empty value are no path. Empty when ``argv`` is
-    not peeled."""
+    run cat credentials`` reads ``~/.aws``, before the subcommand or after it. ``-`` and an
+    empty value are no path. Empty when ``argv`` is not peeled.
+
+    A value with ``://`` is a path as well (revision 55, review R54-2 of revision 54, which
+    skipped it as a URL: on Windows ``C://Users/x/.aws`` and ``d/x://..`` are paths, and uv
+    0.7.11 read them, measured). A real URL (``--find-links https://...``) becomes a path in the
+    project that no rule names; the line is held for the option value anyway."""
     peeled = _peel_runner(argv)
     if not isinstance(peeled, tuple):
         return []
@@ -2028,8 +2033,22 @@ def runner_option_paths(argv: Sequence[Word]) -> list[Redirect]:
     return [
         Redirect(">" if name in _RUNNER_WRITTEN_VALUES else "<", w, RUNNER_PATH_FD)
         for name, w in peeled[4]
-        if name in names and w.text not in ("", "-") and "://" not in w.text
+        if name in names and w.text not in ("", "-")
     ]
+
+
+_RUNNER_URL = re.compile(r"(https?):[/\\]+", re.IGNORECASE | re.ASCII)
+
+
+def runner_url(text: str) -> str | None:
+    """The URL uv fetches for a script word written ``https://h/x``, ``https:/h/x`` or
+    ``https:\\\\h\\x`` (any case, one slash or more, slashes or backslashes): ``scheme://h/x``,
+    or None for any other word (revision 55, review R54-4 of revision 54: uv 0.7.11 fetched all
+    of them, measured offline, and revision 54 knew ``http://`` and ``https://`` only)."""
+    m = _RUNNER_URL.match(text)
+    if m is None:
+        return None
+    return f"{m.group(1).lower()}://" + text[m.end() :].replace("\\", "/")
 
 
 def _runner_head(text: str) -> str:
@@ -2097,8 +2116,8 @@ def _peel_runner(
         return None  # nothing to run (``uv run`` alone)
     if marker == "uv-run" and seen & _UV_RUN_WITH:
         marker = "uv-run-remote"
-    if marker == "uv-run" and "://" in argv[i].text:
-        marker = "uv-run-remote"  # ``uv run https://example.com/x.py``
+    if marker == "uv-run" and ("://" in argv[i].text or runner_url(argv[i].text) is not None):
+        marker = "uv-run-remote"  # ``uv run https://example.com/x.py``, ``https:/...`` (rev. 55)
     synthetic: Word | None = None
     if marker in ("uv-run", "uv-run-remote") and seen & _UV_SCRIPT:
         # ``uv run -s FILE``: uv runs FILE as a Python script whatever its name (revision 53,

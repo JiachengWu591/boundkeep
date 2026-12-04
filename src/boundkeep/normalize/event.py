@@ -2491,11 +2491,20 @@ def _runner_url(cmd: SimpleCmd) -> tuple[str, ...]:
     """``uv run https://host/x.py`` downloads the script and runs it: the word is a URL of the
     action (revision 54, review R53-2 of revision 53: with the runner peeled the line was gray
     with no destination and was sent; revision 52 asked, through the network rule on ``uv``).
-    The path the word was recorded as before stays: nothing gets looser by this."""
+    The path the word was recorded as before stays: nothing gets looser by this.
+
+    Revision 55 (review R54-4 of revision 54): the spellings uv fetches as well, ``https:/h/x``
+    and ``https:\\\\h\\x`` (``programs.runner_url``); and the word after ``uv run -s`` /
+    ``--script`` / ``--gui-script``, which is judged as ``python WORD`` (the marker is
+    ``uv-run-remote`` for it). An explicit ``uv run python URL`` opens no URL (python takes it for
+    a file name, measured), but with ``--with`` it has the same marker and counts as well."""
     word = _runner_word(cmd)
-    if word is None or not word.text.lower().startswith(("http://", "https://")):
+    if word is None:
         return ()
-    return (word.text,)
+    words = [word]
+    if cmd.wrappers[-1] == "uv-run-remote" and word.text.lower() == "python" and len(cmd.argv) > 1:
+        words.append(cmd.argv[1])
+    return tuple(url for w in words if (url := programs.runner_url(w.text)) is not None)
 
 
 def _command_action(
