@@ -35,6 +35,7 @@ __all__ = [
     "DEVTOOL_RISKY_FLAGS",
     "NAMED_PACKAGE_FLAG",
     "REMOTE_PACKAGE_RUNNERS",
+    "RUNNER_PATH_FD",
     "CmdInfo",
     "DevToolForm",
     "classify",
@@ -43,6 +44,7 @@ __all__ = [
     "is_code_env",
     "peel_runner",
     "peel_runner_options",
+    "runner_option_paths",
 ]
 
 _ALL_TAGS: tuple[RiskTag, ...] = (
@@ -1945,6 +1947,22 @@ _RUNNER_TABLE: dict[str, tuple[tuple[str, ...], frozenset[str], frozenset[str], 
     "poetry": (("run",), _POETRY_VALUES, _POETRY_FLAGS, "poetry-run"),
 }
 _UV_RUN_WITH = _fs("--with --with-editable --with-requirements -w")
+# The runner's own options whose value is a file or a directory (revision 54, review R53-2 of
+# revision 53: the value is dropped with the option, so ``uv --directory ~/.aws run cat
+# credentials`` named no protected path once the runner was peeled). Program -> option names.
+_UV_PATH_VALUES = _fs(
+    "--directory --project --config-file --env-file --with-requirements --with-editable "
+    "--constraints -c --overrides --build-constraints -b --find-links -f --cache-dir"
+)
+# uv fills its cache: that directory is written
+_RUNNER_WRITTEN_VALUES = _fs("--cache-dir")
+# ``Redirect.fd`` of the synthetic redirects that carry them to the path layer
+RUNNER_PATH_FD = "runner-option"
+_RUNNER_PATH_VALUES: dict[str, frozenset[str]] = {
+    "uv": _UV_PATH_VALUES,
+    "uvx": _UV_PATH_VALUES,
+    "poetry": _fs("-C --directory -P --project"),
+}
 # ``uv run`` runs the word after these as a Python script, whatever its name (measured, 0.7.11)
 _UV_SCRIPT = _fs("-s --script --gui-script")
 # The markers of runners that fetch what they run (``uv run`` only with --with or a URL). The action
@@ -1991,17 +2009,50 @@ def peel_runner_options(
     x``, ``--env-file=.env``, ``--index-url URL``). The value is in no action's words, so the
     caller keeps such a call from being sent to the LLM audit (spec revision 25).
     """
-    if not argv or not _literal(argv[0]):
-        return None
-    head = argv[0].text.replace("\\", "/").rsplit("/", 1)[-1]
+    peeled = _peel_runner(argv)
+    return peeled[:4] if isinstance(peeled, tuple) else peeled
+
+
+def runner_option_paths(argv: Sequence[Word]) -> list[Redirect]:
+    """The files and directories the own options of a peeled runner name
+    (``_RUNNER_PATH_VALUES``), as synthetic redirects of the inner command (``fd`` is
+    ``RUNNER_PATH_FD``; READ ones, a WRITE one for the cache directory), which is how the path
+    layer gets to see them (revision 54, review R53-2 of revision 53): ``uv --directory ~/.aws
+    run cat credentials`` reads ``~/.aws``, before the subcommand or after it. A URL
+    (``--find-links https://...``), ``-`` and an empty value are no path. Empty when ``argv`` is
+    not peeled."""
+    peeled = _peel_runner(argv)
+    if not isinstance(peeled, tuple):
+        return []
+    names = _RUNNER_PATH_VALUES.get(_runner_head(argv[0].text), frozenset())
+    return [
+        Redirect(">" if name in _RUNNER_WRITTEN_VALUES else "<", w, RUNNER_PATH_FD)
+        for name, w in peeled[4]
+        if name in names and w.text not in ("", "-") and "://" not in w.text
+    ]
+
+
+def _runner_head(text: str) -> str:
+    """The name the runner table knows a program word by."""
+    head = text.replace("\\", "/").rsplit("/", 1)[-1]
     # PowerShell 5.1 runs C:\...\python.exe. as python.exe (measured, spec revision 16): a launcher
     # so spelled launches all the same, and peeling one more name only shows the inner command
     head = head.rstrip(". ") or head
     if head.lower().endswith(".exe"):
         head = head[:-4]
-    head = head.lower()
+    return head.lower()
+
+
+def _peel_runner(
+    argv: Sequence[Word],
+) -> tuple[int, str, Word | None, bool, list[tuple[str, Word]]] | str | None:
+    """``peel_runner_options`` plus the option values the runner took: (option name, value)."""
+    if not argv or not _literal(argv[0]):
+        return None
+    head = _runner_head(argv[0].text)
     if _python_like(head):
-        return _peel_python_m(argv)
+        python_m = _peel_python_m(argv)
+        return (*python_m, []) if python_m is not None else None
     entry = _RUNNER_TABLE.get(head)
     if entry is None:
         return None
@@ -2009,6 +2060,7 @@ def peel_runner_options(
     i = 1
     valued = False
     seen: set[str] = set()
+    taken: list[tuple[str, Word]] = []
     if subs:
         # the runner's own options before its subcommand: ``uv -q run CMD``, ``poetry -C dir run
         # CMD`` (revision 53, review R52-5 of revision 52: real uv takes them there, and the
@@ -2017,7 +2069,7 @@ def peel_runner_options(
         before = _runner_options(argv, 1, values, flags)
         if before is None:
             return None
-        i, valued, seen = before
+        i, valued, seen, taken = before
     if (
         head == "uv"
         and len(argv) > i + 1
@@ -2035,9 +2087,10 @@ def peel_runner_options(
     after = _runner_options(argv, i, values, flags)
     if after is None:
         return "unsure"
-    i, valued_after, seen_after = after
+    i, valued_after, seen_after, taken_after = after
     valued = valued or valued_after
     seen |= seen_after
+    taken += taken_after
     if i < n and argv[i].text == "--":
         i += 1
     if i >= n:
@@ -2053,18 +2106,20 @@ def peel_runner_options(
         # of ``-qs`` were split, ``-s`` was a plain flag and FILE became the program, with no
         # path). Judged as ``python FILE ...``, like ``uv run python FILE``.
         synthetic = Word("python")
-    return i, marker, synthetic, valued
+    return i, marker, synthetic, valued, taken
 
 
 def _runner_options(
     argv: Sequence[Word], i: int, values: frozenset[str], flags: frozenset[str]
-) -> tuple[int, bool, set[str]] | None:
+) -> tuple[int, bool, set[str], list[tuple[str, Word]]] | None:
     """Skip a runner's own options from ``argv[i]`` on: (the index of the first word that is no
     option, or of a ``--``; one of them took a value; the options seen, the letters of a
-    combined word one by one), or None when one is not in the tables or cannot be read."""
+    combined word one by one; the values taken, each with its option's name), or None when one
+    is not in the tables or cannot be read."""
     n = len(argv)
     valued = False
     seen: set[str] = set()
+    taken: list[tuple[str, Word]] = []
     while i < n:
         w = argv[i]
         t = w.text
@@ -2076,8 +2131,12 @@ def _runner_options(
             break
         if not _literal(w):
             return None
-        name, eq, _ = t.partition("=")
+        name, eq, attached = t.partition("=")
         if name in values:
+            if eq:
+                taken.append((name, _sub(w, attached)))
+            elif i + 1 < n:
+                taken.append((name, argv[i + 1]))
             i += 1 if eq else 2
             valued = True
             seen.add(name)
@@ -2086,15 +2145,20 @@ def _runner_options(
             seen.add(name)
         elif (step := _combined_short(t, values, flags)) is not None:
             # ``uvx -qp 3.12 ruff``, ``uv run -qq cat f`` (revision 52, review R51-9)
-            i += step
-            for ch in t[1:]:
+            for k, ch in enumerate(t[1:], start=1):
                 seen.add("-" + ch)
                 if "-" + ch in values:
                     valued = True
+                    rest = t[k + 1 :]
+                    if rest:
+                        taken.append(("-" + ch, _sub(w, rest.removeprefix("="))))
+                    elif i + 1 < n:
+                        taken.append(("-" + ch, argv[i + 1]))
                     break  # the rest of the word is its value, not letters
+            i += step
         else:
             return None
-    return i, valued, seen
+    return i, valued, seen, taken
 
 
 def _combined_short(t: str, values: frozenset[str], flags: frozenset[str]) -> int | None:
@@ -2284,7 +2348,12 @@ PYTHON_OPTION_INVALID_GRAY = "python-option-invalid"
 def _pycs_invalid(args: Sequence[Word]) -> bool:
     """Does ``--check-hash-based-pycs`` stand before the first operand without one of its three
     values after it, or as ``--check-hash-based-pycs=MODE``? Python refuses either (exit 2,
-    measured with 3.12)."""
+    measured with 3.12).
+
+    So it does ``-Q`` among its own options, alone or in a combined word (revision 54, review
+    R53-7 of revision 53: "Unknown option: -Q", measured with 3.12; revision 53 skipped it as an
+    option with a value, and ``python -Q --check-hash-based-pycs -m pip list`` went from gray to
+    allowed by a user's ``python list`` rule). Python 2 had it: such a line is gray as well."""
     i = 0
     while i < len(args):
         t = args[i].text
@@ -2306,7 +2375,9 @@ def _pycs_invalid(args: Sequence[Word]) -> bool:
             for j, ch in enumerate(body):
                 if ch in "mc":
                     return False  # the rest is the module's or the code's
-                if ch in "WXQ":
+                if ch == "Q":
+                    return True  # Python 3 has no -Q
+                if ch in "WX":
                     if j == len(body) - 1:
                         i += 1  # the value is the next word
                     break
@@ -4930,7 +5001,9 @@ def devtool_exe_in_env(text: str) -> bool:
 _SAFE_ENV_VALUE = re.compile(r"[A-Za-z0-9_.@+-]*(?:/[A-Za-z0-9_.@+-]+)*")
 
 
-_UTF8_LOCALE = re.compile(r"C|POSIX|[A-Za-z0-9_]+\.utf-?8", re.IGNORECASE)
+# re.ASCII: Python's IGNORECASE folds by Unicode, and U+017F matched "s", the Kelvin sign "k",
+# the dotted and dotless i "i" (revision 54, review R53-6 of revision 53: ``LC_ALL=po<U+017F>ix``)
+_UTF8_LOCALE = re.compile(r"C|POSIX|[A-Za-z0-9_]+\.utf-?8", re.IGNORECASE | re.ASCII)
 
 
 def devtool_env_is_safe(name: str, value: str = "") -> bool:

@@ -118,8 +118,9 @@ def test_a_value_that_expands_counts_like_any_other() -> None:
 # --- such a call is not sent, in both dialects ----------------------------------------------------
 
 HIDDEN = [
-    f"uv run --env-file {CANARY}.env pytest -q",
-    f"uv run --env-file={CANARY}.env pytest -q",
+    # (.txt: since revision 54 the value is a read path, and a ``.env`` name is denied)
+    f"uv run --env-file {CANARY}.txt pytest -q",
+    f"uv run --env-file={CANARY}.txt pytest -q",
     f"uv run --index-url https://{CANARY}.example.com/simple pytest -q",
     f"uv run --with {CANARY}-pkg pytest -q",
     f"uv run --with https://{CANARY}.example.com/x.whl pytest -q",

@@ -32,7 +32,7 @@ from typing import Any
 
 from boundkeep.normalize import programs, psaliases, psprograms
 from boundkeep.normalize.model import BashResult, Redirect, SimpleCmd, Word
-from boundkeep.normalize.programs import peel_runner_options
+from boundkeep.normalize.programs import peel_runner_options, runner_option_paths
 
 __all__ = [
     "BOUND_VALUE_UNSHOWN",
@@ -259,11 +259,16 @@ def _convert(e: object, st: _State, depth: int = 0, *, sep: bool = False) -> lis
     return [_dynamic_word("unknown")]
 
 
+# Wider than PowerShell 5.1 in two places, both left as they are (measured for revision 54; making
+# them exact turns a deny on the constant's path into gray): ``\s`` also matches U+001C to U+001F,
+# which start a command name there (review R53-12 of revision 53, not fixed), and IGNORECASE folds
+# by Unicode (``[<U+017F>tring]`` is no type: PowerShell refuses the line).
 _PAREN_SINGLE = re.compile(r"\(\s*(?:\[string\]\s*)?'((?:[^']|'')*)'\s*\)", re.IGNORECASE)
 _PAREN_DOUBLE = re.compile(r'\(\s*(?:\[string\]\s*)?"([^"$`]*)"\s*\)', re.IGNORECASE)
 # what PowerShell reads as a single quote (U+2018, U+2019, U+201A, U+201B) or a double quote
 # (U+201C, U+201D, U+201E) besides the ASCII ones
-_PS_TYPOGRAPHIC_QUOTES = frozenset("\u2018\u2019\u201a\u201b\u201c\u201d\u201e")
+_PS_SINGLE_QUOTES = frozenset("\u2018\u2019\u201a\u201b")
+_PS_DOUBLE_QUOTES = frozenset("\u201c\u201d\u201e")
 
 
 def _paren_constant(text: str) -> str | None:
@@ -274,15 +279,23 @@ def _paren_constant(text: str) -> str | None:
     PowerShell's tokenizer takes the typographic quotes for quotes as well (revision 53, review
     R52-1 of revision 52: ``('q<U+2019> -replace <U+2018>q<U+2019>, <U+2018>D:\\')`` matched as
     ONE constant, a path in the project, and ``Remove-Item -Recurse -Force`` on it went from deny
-    to gray; PowerShell 5.1 deleted the directory the expression evaluates to). A text with one of
-    them is no constant."""
-    if any(ch in _PS_TYPOGRAPHIC_QUOTES for ch in text):
-        return None
+    to gray; PowerShell 5.1 deleted the directory the expression evaluates to).
+
+    Only a quote of the string's own kind ends it (revision 54, review R53-3 of revision 53, which
+    took a text with ANY of the seven for no constant: ``Get-Content ("x\\D<U+2019>Arcy\\.env")``
+    went from deny to gray, and PowerShell 5.1 read that file; measured, ``("a<U+201D> +
+    <U+201C>b")`` is ``ab`` and so is the single-quoted twin). A single-quoted string with a
+    typographic single quote in it is no constant, a double-quoted one with a typographic double
+    quote neither; the other kind is an ordinary character."""
     m = _PAREN_SINGLE.fullmatch(text)
     if m is not None:
+        if any(ch in _PS_SINGLE_QUOTES for ch in m.group(1)):
+            return None
         return m.group(1).replace("''", "'")
     m = _PAREN_DOUBLE.fullmatch(text)
-    return m.group(1) if m is not None else None
+    if m is None or any(ch in _PS_DOUBLE_QUOTES for ch in m.group(1)):
+        return None
+    return m.group(1)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -506,11 +519,15 @@ _MAX_RUNNER_LAYERS = 16
 
 def _peel_runners(
     program: Word, args: list[Word], st: _State
-) -> tuple[Word, list[Word], tuple[str, ...]]:
+) -> tuple[Word, list[Word], tuple[str, ...], list[Redirect]]:
     """``uv run CMD``, ``uvx CMD``, ``pipx run CMD``, ``poetry run CMD`` and ``python -m boundkeep``
     start another program: peel them like ``sudo`` so the inner command is what gets judged (the
-    marker in ``wrappers`` keeps allow rules away). An option the tables do not know is gray."""
+    marker in ``wrappers`` keeps allow rules away). An option the tables do not know is gray.
+
+    The last item: the files and directories the runners' own options name (revision 54, review
+    R53-2 of revision 53), for the caller to hand to the path layer."""
     wrappers: list[str] = []
+    option_paths: list[Redirect] = []
     for _ in range(_MAX_RUNNER_LAYERS):
         words = [program, *args]
         peeled = peel_runner_options(words)
@@ -529,10 +546,11 @@ def _peel_runners(
             # pytest``), would be in no action's words (spec revisions 21 and 25). Every dropped
             # word that can expand is such a value: the others are compared as literal text.
             st.add_gray(RUNNER_VALUE_GRAY)
+            option_paths += runner_option_paths(words)
         wrappers.append(marker)
         program = Word(_strip_exe(rest[0].text), rest[0].expands, rest[0].glob, rest[0].quoted)
         args = rest[1:]
-    return program, args, tuple(wrappers)
+    return program, args, tuple(wrappers), option_paths
 
 
 def _file_name(text: str) -> str:
@@ -785,10 +803,11 @@ def _command(c: object, st: _State) -> SimpleCmd | None:
     wrappers: tuple[str, ...] = ()
     env: tuple[tuple[str, Word], ...] = ()
     exe_written = False
+    option_paths: list[Redirect] = []
     if not dynamic and cmdlet is None:
         dev = psprograms.dev_tool_invocation(program.text, args)
         if dev is None:
-            program, args, wrappers = _peel_runners(program, args, st)
+            program, args, wrappers, option_paths = _peel_runners(program, args, st)
         else:
             program, args = Word(dev.tool), list(dev.args)
             if dev.exe is not None:
@@ -797,6 +816,7 @@ def _command(c: object, st: _State) -> SimpleCmd | None:
                 if not programs.devtool_exe_in_env(dev.exe.text):
                     wrappers = (*wrappers, programs.UNVETTED_EXE)  # R-5: no allow rule
     redirects = _redirects(c, st)
+    redirects += option_paths  # (synthetic, as the Bash parser's: revision 54)
     if exe_written:
         st.add_gray("exec-of-written-file")
     if invoke == ".":

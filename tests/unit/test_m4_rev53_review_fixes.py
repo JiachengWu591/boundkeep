@@ -89,10 +89,16 @@ _DENY_MAO = (
 
 @pytest.mark.parametrize("quote", sorted("\u2018\u2019\u201a\u201b\u201c\u201d\u201e"))
 def test_a_parenthesis_with_a_typographic_quote_is_no_constant(quote: str) -> None:
-    # PowerShell reads each of the seven as a quote: the text is an expression, not one string
-    assert pscmd._paren_constant(f"('q{quote} -replace {quote}q{quote}, {quote}D:\\')") is None
-    assert pscmd._paren_constant(f'("q{quote} + {quote}D:\\")') is None
-    assert pscmd._paren_constant(f"([string]'a{quote}b')") is None
+    # PowerShell reads each of the seven as a quote: the text is an expression, not one string.
+    # Revision 54: a quote of the string's own kind only (the other kind is an ordinary
+    # character there: test_m4_rev54_review_fixes.py).
+    if quote in "\u2018\u2019\u201a\u201b":
+        text = f"('q{quote} -replace {quote}q{quote}, {quote}D:\\')"
+        assert pscmd._paren_constant(text) is None
+        assert pscmd._paren_constant(f"([string]'a{quote}b')") is None
+    else:
+        assert pscmd._paren_constant(f'("q{quote} + {quote}D:\\")') is None
+        assert pscmd._paren_constant(f'([string]"a{quote}b")') is None
 
 
 def test_ascii_constants_in_parentheses_are_still_read() -> None:

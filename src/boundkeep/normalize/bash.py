@@ -106,6 +106,7 @@ from boundkeep.normalize.programs import (
     is_arguments_env,
     is_code_env,
     peel_runner_options,
+    runner_option_paths,
 )
 
 __all__ = [
@@ -549,6 +550,26 @@ def _assign_cut(a: _W) -> int | None:
     return am.end() - 1 if am is not None else None
 
 
+# What bash may turn into other words before ``env`` sees them, when it stands before the ``=``
+# of an assignment operand: a brace expansion, a file name pattern, an expansion that splits.
+_REWRITTEN_BEFORE_EQ = frozenset("{*?[$`")
+# ``Redirect.fd`` of the synthetic READ redirects that carry such an operand's following words to
+# the path layer (see ``_Parser._strip``)
+WORD_AS_PATH_FD = "word"
+
+
+def _assign_unsure(a: _W, cut: int) -> bool:
+    """May the assignment operand ``a`` (its ``=`` at ``cut``) be more than one word to ``env``?
+
+    Revision 54 (review R53-1 of revision 53): bash expands braces, variables and file names
+    before env reads the word. ``{FOO=1,cat}`` is ``FOO=1 cat``, and ``[=c]at`` is ``cat`` where
+    a file of that name exists (measured with bash 5.2 and GNU env 8.32: ``env {FOO=1,cat} F``
+    printed F, which revision 53 took for the program, with no path). Only text BEFORE the ``=``
+    counts: every word ``K=*`` or ``FOO={1,cat}`` expands to starts with the same ``NAME=``.
+    Quoted or not: saying yes only records more paths."""
+    return not _REWRITTEN_BEFORE_EQ.isdisjoint(a.word.text[:cut])
+
+
 def _canon(text: str) -> str:
     """Program name for table lookups: basename, ``.exe`` stripped (case-folded for ``.exe``)."""
     j = max(text.rfind("/"), text.rfind("\\"))
@@ -603,6 +624,8 @@ class _Stripped(NamedTuple):
     # to its option (``xargs -i{}``, ``sudo --preserve-env=LIST``), the operand of ``timeout
     # 60`` / ``gosu user``
     taken: bool = False
+    # an assignment operand that bash may expand to more than an assignment (``_assign_unsure``)
+    unsure: bool = False
 
 
 class _IScanResult(NamedTuple):
@@ -1931,6 +1954,7 @@ class _Parser:
             taken = True
         i = min(n, i + spec.operands)
         assigns: list[tuple[str, Word]] = []
+        unsure = False
         if spec.assigns:
             while i < n:
                 # env and sudo read the word after quote removal: ``env "NAME=v"``,
@@ -1941,13 +1965,18 @@ class _Parser:
                 # ``=x``: measured with GNU env; such a name is on no list, so the action is
                 # gray), and a wildcard in it does not end the assignments (it can only match
                 # names that start with the same ``NAME=``).
+                # Revision 54 (review R53-1 of revision 53): that holds for a wildcard AFTER the
+                # ``=`` only. With a brace, a pattern or an expansion before it the word is still
+                # read as an assignment, and ``unsure`` has the caller record the words after it
+                # as paths too: both readings count.
                 cut = _assign_cut(args[i])
                 if cut is None:
                     break
+                unsure = unsure or _assign_unsure(args[i], cut)
                 w = args[i].word
                 assigns.append((w.text[:cut], Word(w.text[cut + 1 :], w.expands, w.glob, w.quoted)))
                 i += 1
-        return _Stripped(args[i:], assigns, seen, optargs, taken)
+        return _Stripped(args[i:], assigns, seen, optargs, taken, unsure)
 
     def _emit(
         self,
@@ -1996,6 +2025,8 @@ class _Parser:
             return
         cur = words
         afs = args_from_stdin
+        # words that are also paths, as synthetic redirects of the command (revision 54)
+        also_read: list[Redirect] = []
         # ``time`` is the reserved word while only ``time`` words came before it (``time time
         # NAME=v cmd``, ``time -p time ...``: parse.y accepts TIME after TIME and TIMEOPT)
         reserved = not self.pipe_rhs
@@ -2056,6 +2087,10 @@ class _Parser:
                     # the runner's own options go with the runner: ``uv run --env-file .env
                     # pytest`` would be judged, and shown to the LLM audit, as ``pytest``
                     self._gray(RUNNER_OPTION_VALUE_GRAY)
+                    # ... and the path rules still see the files and directories they name
+                    # (revision 54, review R53-2 of revision 53: ``uv --directory ~/.aws run
+                    # cat credentials`` went from deny to an ask once the runner was peeled)
+                    also_read += runner_option_paths([w.word for w in cur])
                 lead = [_W(synthetic, False, synthetic.text)] if synthetic is not None else []
                 wrappers.append(marker)
                 cur = lead + cur[n_drop:]
@@ -2076,6 +2111,14 @@ class _Parser:
             ) or (name == "wsl" and not res.seen & {"-e", "--exec"})  # wsl: the rest is a LINE
             for aname, _ in res.assigns:
                 self._check_env_name(aname)
+            if res.unsure:
+                # ``env {FOO=1,cat} FILE``: the word before may hold the program, and then the
+                # words after it are that program's arguments (revision 54, see _assign_unsure)
+                also_read += [
+                    Redirect("<", w.word, WORD_AS_PATH_FD)
+                    for w in res.rest
+                    if w.word.text and not w.word.text.startswith("-")
+                ]
             if shell_mode and res.rest:
                 self._exec(f"wrapper-shell:{name}")
                 text = " ".join(w.word.text for w in res.rest)
@@ -2099,7 +2142,7 @@ class _Parser:
         # ``pytest`` with the arguments ``-q``. The interpreter flags and ``-m`` are dropped, and a
         # path-qualified executable keeps its path as an extra READ redirect (a synthetic one,
         # ``fd="program"``) so the path rules see it without a gray "program-path-qualified".
-        cmd_redirs = tuple(redirs)
+        cmd_redirs = (*redirs, *also_read)
         form = devtool_form([w.word for w in cur])
         if (
             form is not None

@@ -2453,6 +2453,51 @@ def _has_dynamic_args(
 _FILE_RUNNERS: Final = frozenset({"uv-run", "uv-run-remote", "pipx-run"})
 
 
+def _runner_word(cmd: SimpleCmd) -> Word | None:
+    """The program word of a command that ``uv run`` / ``pipx run`` was peeled from (None for any
+    other command, and when the word is a dev tool's name that stands for its path)."""
+    if not (cmd.argv and cmd.wrappers and cmd.wrappers[-1] in _FILE_RUNNERS):
+        return None
+    if any(r.fd == "program" for r in cmd.redirects):
+        return None  # a dev tool written with its path: the word is the tool's name now
+    return cmd.argv[0]
+
+
+def _runner_reads_word(word: Word, shell: str) -> bool:
+    """Is the program word after ``uv run`` / ``pipx run`` a file that is read as well?
+
+    ``uv run NAME``: uv looks for NAME in the working directory and runs a ``.py``, a ``.pyw``, a
+    zipapp of any name or a directory with ``__main__.py`` as Python (measured, 0.7.11); pipx runs
+    any local file as a script (its documentation). Revision 53 (review R52-2 of revision 52: once
+    the runner was peeled, ``uv run -qq .env.production`` went from deny to gray, no path).
+    Not the word ``python``: uv starts the interpreter for it and looks at no file (measured with
+    a zipapp and a directory of that name).
+
+    Revision 54 (review R53-2 and R53-4 of revision 53):
+    - a word with a wildcard, a brace or a variable is read too, with a directory or without
+      (``uv -q run .env.staging.p[y]`` went from deny to gray and sent, and uv ran the file the
+      pattern matched, measured; such a word has no ``program-path-qualified``);
+    - not the empty word (its path had an empty key, and ``uv run '' boundkeep mode audit-only``
+      was no longer a line nothing was understood of: it was sent)."""
+    text = word.text
+    if not text:
+        return False
+    if _dynamic(word, shell=shell):
+        return True
+    return not any(sep in text for sep in "/\\") and text.lower() != "python"
+
+
+def _runner_url(cmd: SimpleCmd) -> tuple[str, ...]:
+    """``uv run https://host/x.py`` downloads the script and runs it: the word is a URL of the
+    action (revision 54, review R53-2 of revision 53: with the runner peeled the line was gray
+    with no destination and was sent; revision 52 asked, through the network rule on ``uv``).
+    The path the word was recorded as before stays: nothing gets looser by this."""
+    word = _runner_word(cmd)
+    if word is None or not word.text.lower().startswith(("http://", "https://")):
+        return ()
+    return (word.text,)
+
+
 def _command_action(
     ctx: _Ctx, tool: str, st: _Line, cmd: SimpleCmd, common: dict[str, Any]
 ) -> Action:
@@ -2537,32 +2582,17 @@ def _command_action(
             dialect=st.shell,
             dynamic=False,
         )
-    elif (
-        cmd.argv
-        and cmd.wrappers
-        and cmd.wrappers[-1] in _FILE_RUNNERS
-        and not _dynamic(cmd.argv[0], shell=st.shell)
-        and not any(sep in cmd.argv[0].text for sep in "/\\")
-        and cmd.argv[0].text.lower() != "python"
-        # (a dev tool written with its path: the word is the tool's name now, the path a redirect)
-        and not any(r.fd == "program" for r in cmd.redirects)
-    ):
-        # ``uv run NAME``: uv looks for NAME in the working directory and runs a ``.py``, a
-        # ``.pyw``, a zipapp of any name or a directory with ``__main__.py`` as Python (measured,
-        # 0.7.11); pipx runs any local file as a script (its documentation). The word is a file
-        # that is read as well as a program (revision 53, review R52-2 of revision 52: once the
-        # runner was peeled, ``uv run -qq .env.production`` went from deny to gray, no path).
-        # Not the word ``python``: uv starts the interpreter for it and looks at no file
-        # (measured with a zipapp and a directory of that name).
+    elif (word := _runner_word(cmd)) is not None and _runner_reads_word(word, st.shell):
+        # the word is a file that is read as well as a program
         refs += _refs(
             ctx,
             notes,
-            cmd.argv[0].text,
+            word.text,
             "read",
             cwds=st.cwds,
             expanded_cwds=st.expanded_cwds,
             dialect=st.shell,
-            dynamic=False,
+            dynamic=_dynamic(word, globs=False, shell=st.shell),
         )
     recursive = bool(getattr(info, "recursive", False))  # reads the whole subtree of a directory
     for word, access in (*info.paths, *_top_words(ctx, st, info)):
@@ -2598,14 +2628,15 @@ def _command_action(
         and _add_may_stage_protected(ctx, st, info, notes)
     ):
         gray_reasons.append("git-add-may-stage-protected")
-    names, unknown_host = _domains_of(info.urls)
+    urls = (*info.urls, *_runner_url(cmd))
+    names, unknown_host = _domains_of(urls)
     if unknown_host:
         gray_reasons.append("unparseable-url")
     unc_names, unc_unknown = _unc_refs(ctx, refs)
     if unc_names or unc_unknown:
         names = tuple(dict.fromkeys([*names, *unc_names]))
         gray_reasons.append("unc-network")
-    network = info.network or bool(info.urls) or bool(unc_names) or unc_unknown
+    network = info.network or bool(urls) or bool(unc_names) or unc_unknown
     tags: list[RiskTag] = list(info.tags)
     if (not info.known or _runs_project_code(program)) and "exec" not in tags:
         # A program the tables do not classify (a build tool, a project script, a path-qualified

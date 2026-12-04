@@ -733,7 +733,8 @@ def readings_probes(lab):
          "BK_SMOKE_DEFAULT",
          {"verdict": "gray", "gray_reasons": "ps-dynamic-arg", "decided_by": "llm"},
          "revision 24: the default value of a parameter is judged as Write-Output and sent"),
-        ("rev25 runner option", "uv run --env-file BK_SMOKE.env pytest -q", "BK_SMOKE.env",
+        # (.txt: since revision 54 the value is a read path, and a ``.env`` name is denied)
+        ("rev25 runner option", "uv run --env-file BK_SMOKE.txt pytest -q", "BK_SMOKE.txt",
          {"verdict": "gray", "gray_reasons": "ps-runner-value", "decision": protocol.DECISION_ASK},
          "revision 25: a runner with an option that has a value is asked, not sent"),
         (R30_PROBE, "Get-Date; $env:BK_SMOKE_R30 # %s" % R30_MARKER, R30_MARKER,
