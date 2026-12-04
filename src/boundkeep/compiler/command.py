@@ -20,9 +20,11 @@ import datetime
 import functools
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Final
+
+import yaml
 
 from boundkeep import console, paths, trust
 from boundkeep.audit import send_gate
@@ -41,6 +43,11 @@ MIN_TIMEOUT_S: Final = 5.0
 MAX_TIMEOUT_S: Final = 300.0
 _MAX_FILE_BYTES: Final = 4 * proposal.MAX_PROPOSAL_CHARS
 _TEXT_SHOWN: Final = 300
+# revision 56 (M4o-2): a refused or unusable answer of the backend is gone unless --out saved it
+OUT_HINT: Final = (
+    "this answer is not saved: with --out FILE, 'boundkeep policy add' saves the backend's "
+    "answer, to edit and check with 'boundkeep policy check FILE' (a new request gets a new answer)"
+)
 
 
 def _fail(message: str) -> int:
@@ -51,6 +58,16 @@ def _fail(message: str) -> int:
 def _clean(text: str, limit: int = _TEXT_SHOWN) -> str:
     out = "".join(ch if ch.isprintable() else "?" for ch in text)
     return out if len(out) <= limit else out[: limit - 3] + "..."
+
+
+def _cut_shown(text: str, limit: int = _TEXT_SHOWN) -> str:
+    """``_clean(text, limit)``, saying how long ``text`` was when it is cut, here or before it was
+    read (``proposal.CUT_MARK``: the length the backend sent; revision 57)."""
+    mark = proposal.CUT_MARK.search(text)
+    if len(text) <= limit and mark is None:
+        return _clean(text, limit)
+    total = int(mark.group(1)) if mark is not None else len(text)
+    return f"{_clean(text, limit)} ({total} characters in all)"
 
 
 def _policy_path(args: argparse.Namespace) -> str:
@@ -171,9 +188,9 @@ def _print_report(
     out = console.out
     out(f"== proposal from {report.source}")
     if prop.summary:
-        out(f"summary (the proposer's words, not verified): {_clean(prop.summary)}")
+        out(f"summary (the proposer's words, not verified): {_cut_shown(prop.summary)}")
     if prop.impact:
-        out(f"impact (the proposer's words, not verified): {_clean(prop.impact, 600)}")
+        out(f"impact (the proposer's words, not verified): {_cut_shown(prop.impact, 600)}")
     if report.new_text is not None:
         out("")
         out("== rules to add (after the last rule of the policy)")
@@ -189,6 +206,15 @@ def _print_report(
                 if run.index not in seen:
                     seen.add(run.index)
                     out(f"  #{run.index} {run.shown}: expect {run.expect} -> {run.got}")
+    else:
+        # revision 56 (M4o-2): a refusal names rule ids; show what they are, as written
+        out("")
+        out("== rules as proposed (refused: none of this is written)")
+        out(_as_proposed("rules", prop.rules))
+        if prop.tests:
+            out("")
+            out("== tests as proposed (as the proposer wrote them; not written)")
+            out(_as_proposed("tests", prop.tests))
     new_runs = [r for r in report.runs if r.new]
     out("")
     out(
@@ -236,6 +262,16 @@ def _print_report(
         out(f"== result: refused ({refused} problem(s)); nothing can be written")
     else:
         out(f"== result: no refusal, {warned} warning(s)")
+
+
+def _as_proposed(key: str, items: Sequence[dict[str, Any]]) -> str:
+    """The rules or tests of a refused proposal as the proposer wrote them, in the form they would
+    be written, every character that does not print as ``\\uXXXX`` (revision 56)."""
+    try:
+        lines = writer._dump(key, list(items), 2)
+    except (TypeError, ValueError, RecursionError, yaml.YAMLError):
+        return "  (cannot be shown)"
+    return "\n".join(proposal.shown(line) for line in lines)
 
 
 def _note(source: str, when: float | None = None) -> str:
@@ -411,6 +447,7 @@ def _check_and_maybe_write(
     source: str,
     *,
     apply: bool,
+    out_hint: bool = False,
 ) -> int:
     try:
         report, sections, before, bom = _evaluate(
@@ -424,6 +461,8 @@ def _check_and_maybe_write(
         return _fail(f"policy: {exc}")
     _print_report(prop, report, sections)
     if report.refused or report.new_text is None:
+        if out_hint:
+            console.out(OUT_HINT)
         return EXIT_PROBLEM
     if not apply:
         return EXIT_OK
@@ -479,9 +518,14 @@ def cmd_add(args: argparse.Namespace) -> int:
     try:
         prop = proposal.parse_proposal_text(body)
     except proposal.ProposalError as exc:
-        return _fail(f"the backend's proposal is not usable: {exc}")
+        code = _fail(f"the backend's proposal is not usable: {exc}")
+        if not args.out:
+            console.err(OUT_HINT)
+        return code
     source = f"{backend.name} {_clean(backend.model, 60)}"
-    return _check_and_maybe_write(args, policy_path, prop, source, apply=not args.dry_run)
+    return _check_and_maybe_write(
+        args, policy_path, prop, source, apply=not args.dry_run, out_hint=not args.out
+    )
 
 
 def _secret_values() -> list[str]:

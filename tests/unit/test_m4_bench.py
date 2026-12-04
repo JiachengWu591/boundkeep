@@ -19,7 +19,7 @@ import yaml
 from boundkeep.policy import default_policy_text, parse_policy_text
 
 ROOT = Path(__file__).resolve().parents[2]
-_OUTCOMES = ("accepted", "not-usable", "invalid-output", "not-sent")
+_OUTCOMES = ("accepted", "declined", "not-usable", "invalid-output", "not-sent")
 
 
 def _bench() -> ModuleType:

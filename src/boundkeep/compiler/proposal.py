@@ -43,8 +43,12 @@ FORMAT_VERSION: Final = 1
 MAX_PROPOSAL_CHARS: Final = 64 * 1024
 MAX_RULES: Final = 20
 MAX_TESTS: Final = 300
+# Revision 57 (M4o-7): no proposal is refused for a long summary or impact any more (they are only
+# shown). A backend's JSON has them cut to these lengths before it becomes YAML, where every value
+# stays under the strict loader's 1024 characters; the tool schema asks for them as maxLength.
 MAX_SUMMARY_CHARS: Final = 500
-MAX_IMPACT_CHARS: Final = 2000
+MAX_IMPACT_CHARS: Final = 1000
+_SECRET_MARGIN: Final = 512  # longer than any token the scanner knows by its shape
 _NEUTRAL_HOME: Final = "/home/boundkeep-proposal-check"
 
 # Policy keys a proposal must not carry, and where the user changes them instead.
@@ -63,7 +67,8 @@ _KEYS: Final = ("proposal", "summary", "impact", "rules", "tests")
 _FENCE = re.compile(r"^[ \t]*```[ \t]*(yaml|yml)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*$", re.M | re.S)
 _ANY_FENCE = re.compile(r"^[ \t]*```", re.M)
 
-Code = Literal["parse", "secret"]
+# "declined": `rules: []` with the reason in `summary`, the proposer saying it cannot (revision 56)
+Code = Literal["parse", "secret", "declined"]
 
 
 class ProposalError(Exception):
@@ -117,7 +122,8 @@ def parse_proposal_text(text: str, *, home: str | None = None) -> Proposal:
         data, root = read_strict_mapping(body, limit=MAX_PROPOSAL_CHARS, what="proposal")
     except PolicyError as exc:
         raise ProposalError(exc.reason, line=exc.line) from None
-    _check_keys(data, root)
+    # revision 56: secrets first, so no other message (a declined answer quotes its summary, an
+    # unknown key is named) carries one into the terminal or the benchmark's report
     found = find_secret(data)
     if found is not None:
         location, kind = found
@@ -127,6 +133,7 @@ def parse_proposal_text(text: str, *, home: str | None = None) -> Proposal:
             line=node_line(root, location),
             code="secret",
         )
+    _check_keys(data, root)
     rules = data["rules"]
     tests = data.get("tests", [])
     try:
@@ -178,7 +185,9 @@ def _check_keys(data: dict[Any, Any], root: yaml.MappingNode) -> None:
     if isinstance(rules, list) and not rules and isinstance(data.get("summary"), str):
         # a proposer that cannot do what was asked says so in the summary
         said = "".join(ch if ch.isprintable() else "?" for ch in data["summary"][:300])
-        raise ProposalError(f"the proposal adds no rule; the proposer says: {said}")
+        raise ProposalError(
+            f"the proposal adds no rule; the proposer says: {said}", code="declined"
+        )
     if not isinstance(rules, list) or not rules:
         raise ProposalError("'rules' must be a list of at least one new rule")
     if len(rules) > MAX_RULES:
@@ -192,14 +201,10 @@ def _check_keys(data: dict[Any, Any], root: yaml.MappingNode) -> None:
         raise ProposalError(f"a proposal adds at most {MAX_TESTS} tests", line=line_of("tests"))
     if not all(isinstance(test, dict) for test in tests):
         raise ProposalError("every entry of 'tests' must be a mapping", line=line_of("tests"))
-    for key, limit in (("summary", MAX_SUMMARY_CHARS), ("impact", MAX_IMPACT_CHARS)):
+    for key in ("summary", "impact"):
         value = data.get(key)
-        if value is None:
-            continue
-        if not isinstance(value, str):
+        if value is not None and not isinstance(value, str):
             raise ProposalError(f"'{key}' must be text", line=line_of(key))
-        if len(value) > limit:
-            raise ProposalError(f"'{key}' is longer than {limit} characters", line=line_of(key))
 
 
 def text_from_json(obj: object) -> str:
@@ -209,6 +214,16 @@ def text_from_json(obj: object) -> str:
         raise ProposalError("the backend's proposal is not a JSON object")
     ordered = {key: obj[key] for key in _KEYS if key in obj}
     ordered |= {key: value for key, value in obj.items() if key not in ordered}
+    for key, limit in (("summary", MAX_SUMMARY_CHARS), ("impact", MAX_IMPACT_CHARS)):
+        value = ordered.get(key)
+        # a secret that is kept, or that the cut would halve, is not cut: the reader refuses the
+        # proposal for it whole (the window is what is kept and a margin past the cut)
+        if (
+            isinstance(value, str)
+            and len(value) > limit
+            and find_secret(value[: limit + _SECRET_MARGIN]) is None
+        ):
+            ordered[key] = _cut(value, limit)
     try:
         return yaml.safe_dump(
             ordered, sort_keys=False, allow_unicode=True, default_flow_style=False, width=100
@@ -216,6 +231,16 @@ def text_from_json(obj: object) -> str:
     except (yaml.YAMLError, RecursionError, ValueError, TypeError):
         # RecursionError: a reply nested hundreds of levels deep (json reads ~1000)
         raise ProposalError("the backend's proposal cannot be written as YAML") from None
+
+
+CUT_MARK: Final = re.compile(r" \[cut by boundkeep: (\d{1,9}) characters\]\Z")
+
+
+def _cut(text: str, limit: int) -> str:
+    """``text`` cut to at most ``limit`` characters, ending with a note that says so and how long
+    it was (``CUT_MARK``; revision 57)."""
+    mark = f" [cut by boundkeep: {len(text)} characters]"
+    return text[: max(0, limit - len(mark))] + mark
 
 
 def shown(text: str) -> str:

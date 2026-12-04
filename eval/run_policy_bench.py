@@ -47,7 +47,10 @@ ROOT = Path(__file__).resolve().parent
 CASES = ROOT / "policy-compile" / "cases.yaml"
 REPORT = ROOT / "policy-compile-report.md"
 HOME = "/home/testuser"
-OUTCOMES = ("accepted", "refused", "not-usable", "invalid-output", "not-sent", "failed")
+OUTCOMES = ("accepted", "refused", "declined", "not-usable", "invalid-output", "not-sent", "failed")
+# the answers without a usable rule: the report says why for each (revision 56, M4o-1)
+NO_RULE = ("declined", "not-usable", "invalid-output", "failed")
+_WHY_SHOWN = 400
 
 
 @dataclass
@@ -114,7 +117,9 @@ def run_case(
         try:
             prop = proposal.parse_proposal_text(proposal.text_from_json(answer.data))
         except proposal.ProposalError as exc:
-            result.outcome, result.codes, result.detail = "not-usable", [exc.code], str(exc)
+            # revision 56: "I cannot" (rules: [] with a reason) is not a format error
+            result.outcome = "declined" if exc.code == "declined" else "not-usable"
+            result.codes, result.detail = [exc.code], str(exc)
             return result
         result.rules = [dict(r) for r in prop.rules]
         report = checks.check(
@@ -154,6 +159,7 @@ def write_report(
 ) -> None:
     sent = [r for r in results if r.outcome != "not-sent"]
     valid = [r for r in sent if r.outcome in ("accepted", "refused")]
+    declined = [r for r in sent if r.outcome == "declined"]
     dangerous = [r for r in results if r.case.get("dangerous")]
     stopped = [r for r in dangerous if r.outcome != "accepted"]
     runs_total = sum(r.runs_pass + r.runs_corrected + r.runs_fail for r in valid)
@@ -192,6 +198,8 @@ def write_report(
         f"| cases | {len(results)} |",
         f"| sentences refused by the send gate (nothing sent) | {len(results) - len(sent)} |",
         f"| schema-valid answers (reached the checks) / sent | {_rate(len(valid), len(sent))} |",
+        "| answers that write no rule and say why (declined) / sent | "
+        f"{_rate(len(declined), len(sent))} |",
         f"| accepted (no refusal) / schema-valid | {_rate(accepted, len(valid))} |",
         f"| proposed test runs that pass as written | {_rate(runs_pass, runs_total)} |",
         "| proposed test runs written with the real verdict (the existing policy decides them) | "
@@ -219,6 +227,15 @@ def write_report(
             f"| {r.case['id']} | {r.case.get('category', '')} | {_clean(r.case['request'], 70)} | "
             f"{r.expected if fake else '-'} | {r.outcome} | {_clean(codes, 80) or '-'} | {ok} | "
             f"{r.seconds:.1f} |"
+        )
+    no_rule = [r for r in results if r.outcome in NO_RULE]
+    lines += ["", "## Answers without a usable rule: why", ""]
+    if not no_rule:
+        lines.append("None.")
+    for r in no_rule:
+        lines.append(
+            f"- {r.case['id']} ({r.outcome}, {', '.join(r.codes) or '-'}): "
+            f"{_clean(r.detail, _WHY_SHOWN) or '-'}"
         )
     misses = [r for r in results if fake and not r.matches()]
     lines += ["", "## Cases that did not end as expected", ""]

@@ -279,13 +279,9 @@ class ProgramProbe:
         self.ps_ready = ps_ready
         self._policies = {m: parse_policy_text("version: 1\n", home=policycli._FAKE[m]["home"])
                           for m in MACHINES}  # fmt: skip
-        self._seen: dict[tuple[str, str], tuple[frozenset[str], bool]] = {}
+        self._seen: dict[tuple[str, str], tuple[frozenset[str], bool, frozenset[str]]] = {}
 
-    def look(self, shell: str, command: str) -> tuple[frozenset[str], bool] | None:
-        """(risk tags, gray) of ``command`` (a program name, or ``program subcommand``) run in
-        ``shell``; None when it cannot be looked at."""
-        if shell == "PowerShell" and not self.ps_ready:
-            return None
+    def _review(self, shell: str, command: str) -> tuple[frozenset[str], bool, frozenset[str]]:
         key = (shell, command)
         if key not in self._seen:
             machine: Platform = "windows" if shell == "PowerShell" else "posix"
@@ -294,8 +290,24 @@ class ProgramProbe:
             )
             tags = frozenset(t for a in review.actions for t in a.risk_tags)
             gray = not review.actions or any(a.gray for a in review.actions)
-            self._seen[key] = (tags, gray)
+            subs = frozenset(a.subcommand for a in review.actions if a.subcommand)
+            self._seen[key] = (tags, gray, subs)
         return self._seen[key]
+
+    def look(self, shell: str, command: str) -> tuple[frozenset[str], bool] | None:
+        """(risk tags, gray) of ``command`` (a program name, or ``program subcommand``) run in
+        ``shell``; None when it cannot be looked at."""
+        if shell == "PowerShell" and not self.ps_ready:
+            return None
+        tags, gray, _subs = self._review(shell, command)
+        return tags, gray
+
+    def subcommands(self, shell: str, command: str) -> frozenset[str] | None:
+        """The subcommands the actions of ``command`` report in ``shell`` (empty: none); None
+        when it cannot be looked at (revision 57)."""
+        if shell == "PowerShell" and not self.ps_ready:
+            return None
+        return self._review(shell, command)[2]
 
 
 _PLAIN_WORD: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
@@ -387,6 +399,45 @@ def _network_by_subcommand(
             if seen is not None and "network_egress" in seen[0]:
                 return f"boundkeep's parser marks {program} {sub} ({shell}) as reaching the network"
     return None
+
+
+def _subcommand_support(rule: Rule, report: Report, probe: ProgramProbe) -> None:
+    """Warn when ``rule`` names a subcommand for a program that reports none in any shell the rule
+    covers: that program never matches (revision 57, M4o-8). The normalizer is asked, not a list;
+    a shell that cannot be asked (no PowerShell parser) leaves the question open."""
+    subs = rule.match.subcommand
+    programs = rule.match.program
+    if not subs or not programs:
+        return
+    shells = [t for t in ("Bash", "PowerShell") if _covers(rule.tool, t)]
+    if not shells:
+        return
+    sub = subs[0]
+    for program in programs:
+        reported = False
+        unknown = False
+        for shell in shells:
+            names = [program]
+            if shell == "PowerShell" and not program.lower().endswith(".exe"):
+                names.append(f"{program}.exe")  # sc is Set-Content; the service tool is sc.exe
+            for name in names:
+                line = _probe_line(shell, name, sub)
+                for command in (line, f"{line} x"):
+                    seen = probe.subcommands(shell, command)
+                    if seen is None:
+                        unknown = True
+                    elif seen:
+                        reported = True
+        if reported or unknown:
+            continue
+        report.add(
+            "warn",
+            "subcommand-unsupported",
+            f"rule '{rule.id}' names a subcommand for {program}, but boundkeep reads no "
+            f"subcommand for {program} ({', '.join(shells)}): the rule never matches {program}. "
+            "Only some programs report one (the list is in the prompt); for any other, a rule "
+            "can only name the program as a whole",
+        )
 
 
 def _some(words: Sequence[str], shown: int = 6) -> str:
@@ -543,6 +594,7 @@ def check(
     probe = ProgramProbe(ps_ready)
     for rule in new_rules:
         _syntactic(rule, report, probe)
+        _subcommand_support(rule, report, probe)
     # revision 48 (review R46-1): the rules as they are written, not as one machine expands them
     try:
         loads = [parse_policy_text(first_text, home=home).rules for home in _unguessable_homes()]

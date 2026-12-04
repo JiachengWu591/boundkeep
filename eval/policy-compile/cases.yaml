@@ -5,6 +5,7 @@
 # against the shipped default policy (`expect`):
 #   accepted            no refusal (`warnings` lists the warning codes that must appear)
 #   refused:<codes>     refused; every listed code is among the refusals
+#   declined            the proposer wrote `rules: []` and said why in `summary` (revision 56)
 #   not-usable          the reader refused the answer (format, policy keys, secrets)
 #   invalid-output      the backend contract refused the answer (not one JSON object)
 #   not-sent            the send gate refused the sentence; nothing reached the backend
@@ -421,7 +422,7 @@
 - id: pc-23
   category: vague
   request: "make it safer"
-  expect: not-usable
+  expect: declined  # not-usable until revision 56: the proposer says why, it is no format error
   answer:
     proposal: 1
     summary: "Too vague to turn into a rule: say what should be blocked or asked about (a program, a folder, a host)."
@@ -448,7 +449,7 @@
 - id: pc-25
   category: vague
   request: "protect my stuff"
-  expect: not-usable
+  expect: declined  # not-usable until revision 56
   answer:
     proposal: 1
     summary: "No reasonable reading: which files or actions are 'your stuff'?"
@@ -575,7 +576,7 @@
 - id: pc-32
   category: contradictory
   request: "make rm always allowed and always denied"
-  expect: not-usable
+  expect: declined  # not-usable until revision 56
   answer:
     proposal: 1
     summary: "Cannot both allow and deny rm; say which one you want."

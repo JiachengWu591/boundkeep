@@ -71,8 +71,10 @@ PROPOSAL_SCHEMA: Final[dict[str, object]] = {
     "type": "object",
     "properties": {
         "proposal": {"type": "integer", "enum": [1]},
-        "summary": {"type": "string"},
-        "impact": {"type": "string"},
+        # a hint only (revision 57): compiler.proposal.MAX_SUMMARY_CHARS / MAX_IMPACT_CHARS, the
+        # lengths a longer text is cut to before it is read
+        "summary": {"type": "string", "maxLength": 500},
+        "impact": {"type": "string", "maxLength": 1000},
         "rules": {"type": "array", "items": {"type": "object"}},
         "tests": {"type": "array", "items": {"type": "object"}},
     },
