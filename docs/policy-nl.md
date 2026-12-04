@@ -145,6 +145,12 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
     - **运行器自己的选项点名的文件和目录按路径判**，写在 `run` 前后都一样：`uv --directory ~/.aws run cat credentials`、`uv run --env-file .env.staging pytest`、`uvx -c .env.staging ruff`、`poetry -C ~/.ssh run pytest` 是拒绝。代价：`uv run --env-file .env pytest` 由问变成拒绝，没法当场批准（`cat .env`、`docker run --env-file .env 镜像` 本来就是拒绝）；要这样用，得在你自己的策略里把那个文件名从受保护的名字里放出来。
     - **PowerShell 括号里的弯引号**只有和字符串同一类的才结束它：`Get-Content ("notes\D’Arcy\.env")` 回到拒绝（修订 53 把任何弯引号都当成结束，这一行成了灰色）。
     - 语言环境的值只按 ASCII 比（`LC_ALL=poſix` 不再放行）；Python 3 没有的 `-Q` 选项让这一行灰色，点名 `python` 子命令的规则不放行它。
+  - 修订 55（修订 54 的复审：修订 54 只接住了复审举的那几个例子）：
+    - **`env`、`sudo` 后面可能被 bash 拆开的赋值**现在真的按两种读法判：照旧当赋值；另外从这个词起当成一条命令，这个词是不确定的程序，后面的词是它的参数（修订 52 的读法）。所以 `env {K=v,tee} .claude/settings.json`、`env {K=v,sort} -o.claude/settings.json notes.txt`、`bash -O extglob -c 'env @(=|c)at .env.staging'`、`env Q.R=2${IFS}head .env.production` 回到拒绝；`env -u HOME {K=v,dd} if=.env.production of=copy.txt` 不再送审。这类行多一个动作，点名程序的规则对那个动作不起作用。
+    - **运行器选项的值带 `://` 的也按路径判**：Windows 上 `C://Users/…` 是路径，`uv --directory C://Users/testuser/.aws run cat credentials` 是拒绝。PowerShell 里这些值按交给 uv 的参数判，不按 PowerShell 的提供程序：`uv --config-file=variable:y\..\.env.production run pytest` 是拒绝。
+    - **PowerShell 的 cmdlet 参数里，盘符加两个斜杠（`C://…`）是路径**，不是网址：`Get-Content C://Users/testuser/.aws/credentials` 由问变成拒绝。
+    - **PowerShell 括号里的字符串，同一类的两个引号连写是一个引号**：`Get-Content ('notes\D’’Arcy\.env')` 回到拒绝。
+    - **uv 去取的网址的别的写法**按联网判（问）：`uv run -s https://…`、`uv run --script https://…`、`uv run https:/…`（一个斜杠）、`uv run https:\\…`。
   - 另一面：只对接受缩写的程序（npm、pip、dnf、conda……）按前缀比；`uv sync --extra dev`、`npm ls --global`、`dnf list --repo x`、`conda list -c` 不再被当成名单里某个选项的缩写。
 - **没有堵的：`cd` 进一个长得像仓库的目录再跑 git。** git 把任何有 `HEAD`、`config`、`objects/`、`refs/` 的目录当成仓库，在里面跑 `git status`、`git show` 会运行那个 `config` 点名的程序。这样的目录可以由默认策略放行的几步在项目里建出来（`mkdir`、写两个文件、`cd`），也可能是克隆下来的仓库里本来就有的；读过不可信内容之后也一样放行。实测 git 自己的设置能拦住：
 

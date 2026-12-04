@@ -88,7 +88,7 @@ Claude Code 的 PowerShell 工具调用
 | `ps-dynamic-value:<类型>` | 命令参数是括号表达式、脚本块、展开 `@splat` 等看不清的节点 | 文本保留，当动态值处理 |
 | `ps-outside-command:<类型>` | 不在任何命令的参数里、又不在无害清单上的表达式和语句（修订 21）：`git status; [IO.File]::ReadAllText('.env')`、`if ([IO.File]::Exists('x')) { }` 的条件、`return` / `throw` 后面的表达式、参数默认值、管道开头的表达式、重定向的目标、`using module`、`switch -File`、带类型或特性的函数参数 | 发给 LLM 的请求按命令列出词、路径和主机，里面没有这段文字，所以带这个原因的调用不送审，总是问。无害清单：常量、变量、字符串、数组；括号、`$(…)`、`@(…)`、脚本块、哈希表这些容器；比较和逻辑运算（`-eq`、`-ne`、`-gt`、`-like`、`-match`、`-contains`、`-in`、`-and`、`-or`、`-not` 等）。修订 22 起，单独成句等位置上的表达式另外记成一条 `Write-Output`，这个原因和"不送审"不变。修订 23 起，类型名还可以是 `AutomaticVariable`：这一行有名字是 `$LASTEXITCODE` 或 `$?` 的参数或 `foreach` 变量（`param($LASTEXITCODE = $env:TOKEN)`），写在脚本块参数里也算 |
 | `ps-switch-value` | 开关参数带了会展开、又不是 `$true` / `$false` / `$null` 的值：`-Stream:$env:X`、`-Force:(…)` | 值被丢掉，不在任何 Action 的词里。修订 21 起带这个原因的调用不送审 |
-| `ps-runner-value` | `uv run`、`uv tool run`、`uvx`、`pipx run`、`poetry run` 带了有值的选项（修订 25）：`uv run --with rich pytest`、`uv run --env-file .env pytest`、`uvx --from pkg cowsay`；或者运行器自己的选项里有会展开的词（修订 21）：`uv run --with $pkg pytest`、`uv run --with (…) pytest` | 运行器被剥掉时这些词跟着丢掉，不在任何 Action 的词里；不送审。只带开关的（`uv run --frozen pytest`）不标。值是文件或目录的选项（`--env-file`、`--directory`、`--project`、`--config-file`、`--cache-dir` 等，修订 54）另按路径记：`uv run --env-file .env pytest` 是拒绝 |
+| `ps-runner-value` | `uv run`、`uv tool run`、`uvx`、`pipx run`、`poetry run` 带了有值的选项（修订 25）：`uv run --with rich pytest`、`uv run --env-file .env pytest`、`uvx --from pkg cowsay`；或者运行器自己的选项里有会展开的词（修订 21）：`uv run --with $pkg pytest`、`uv run --with (…) pytest` | 运行器被剥掉时这些词跟着丢掉，不在任何 Action 的词里；不送审。只带开关的（`uv run --frozen pytest`）不标。值是文件或目录的选项（`--env-file`、`--directory`、`--project`、`--config-file`、`--cache-dir` 等，修订 54）另按路径记：`uv run --env-file .env pytest` 是拒绝。这些值是交给 uv 的参数，按文件路径判，不看 PowerShell 的提供程序（`variable:y\..\.env`），带 `://` 的也是（`C://Users/…`，修订 55） |
 | `ps-subexpression` | 双引号字符串里含 `$(...)` | |
 | `ps-backtick` | 值里含反引号字符本身 | 反引号转义和续行由 AST 处理，不自己再解析 |
 | `ps-stop-parsing` | `--%`（停止解析符号） | 其后的词被拆开列出，但整行灰色 |
@@ -96,7 +96,7 @@ Claude Code 的 PowerShell 工具调用
 | `ps-alias-shadowed` (E) / `ps-alias-redefined` | 同一行里用 `Set-Alias` / `New-Alias` 重定义了别名（或名字不可知），之后的同名命令含义不再可信 | |
 | `ps-implicit-get-verb` | 裸名 `Content x`（PowerShell 会当成 `Get-Content x`） | 按 `Get-Content` 归一化并灰色 |
 | `ps-param-unresolved:<cmdlet>:<参数>` | 参数缩写不唯一、cmdlet 或参数不认识 | 例如 `Get-ChildItem -r`：提供程序动态参数使 `-r` 有歧义 |
-| `ps-provider-path:<盘>` | `HKLM:`、`HKCU:`、`Env:`、`Cert:`、`WSMan:`、`Alias:`、`Function:`、`Variable:`、`Registry::` 路径 | 不是文件路径，打 `config_tamper`，见下节缺口 |
+| `ps-provider-path:<盘>` | `HKLM:`、`HKCU:`、`Env:`、`Cert:`、`WSMan:`、`Alias:`、`Function:`、`Variable:`、`Registry::` 路径 | 不是文件路径，打 `config_tamper`，见下节缺口。cmdlet 参数里带 `://` 的当网址，但一个盘符加 `://`（`C://Users/…`）是文件路径（修订 55：PowerShell 5.1 实测经它读到了文件） |
 | `ps-dot-source` (E) | `. .\x.ps1` 点源 | |
 | `ps-encoded-command` (E) | `powershell -EncodedCommand` / `-enc` | |
 | `ps-pipe-to-interpreter` (E) | `... \| iex`、`... \| powershell -` 等把管道当代码 | |
