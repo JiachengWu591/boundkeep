@@ -19,7 +19,8 @@ a rule's allow skips the taint step and the LLM audit). So:
 * the tests, on the fake machines of ``boundkeep test``: the existing ones must all pass; a new
   test whose verdict a new rule decides must match its ``expect``; a new test the existing policy
   decides is written with the verdict it really gets (the proposer only saw rule ids);
-* at least ``MIN_HITS`` tests where each new rule fires and ``MIN_MISSES`` where it does not;
+* at least ``MIN_HITS`` tests where each new allow rule fires and ``MIN_MISSES`` where it does
+  not; an ask or deny rule is refused only when it fires on none, fewer is a warning (revision 58);
 * an allow for a program that runs the repository's code must not allow in a session that read
   untrusted content, nor in a project such a session wrote to: for each of the two there must be
   an ask or deny rule that takes every action the allow takes (revision 46, a check of the rules'
@@ -27,7 +28,8 @@ a rule's allow skips the taint step and the LLM audit). So:
 * warnings: a new rule shadowed by a stricter one, one that changes nothing on its
   tests, two new rules that disagree on a test (an allow's own companion rules are not counted),
   an allow for a program that runs the repository's code, a new test whose real verdict is looser
-  than the proposer expected, and what the replay (``replay.py``) finds.
+  than the proposer expected, an ask or deny rule with few tests, and what the replay
+  (``replay.py``) finds.
 """
 
 from __future__ import annotations
@@ -871,6 +873,44 @@ def _where_clause(runs: Sequence[Run], by_test: Mapping[int, Sequence[Run]], old
     return f" on {found.pop()}" if partial and len(found) == 1 else ""
 
 
+_NEAR_MISSES: Final = "near misses: another flag, a neighbouring path, a similar host"
+
+
+def _too_few_tests(rule: Rule, hits: int, misses: int, report: Report) -> None:
+    """Check 10 (``tests-few``) for a rule with fewer than ``MIN_HITS`` tests it matches or
+    ``MIN_MISSES`` it does not.
+
+    Revision 58 (M4o-3): only an allow rule is refused for that. An ask or deny rule merges
+    strictest-wins and cannot loosen the gate, so it is refused only when it matches none of its
+    tests (nothing shows it matches anything; often it never can: ``subcommand-unsupported``);
+    with at least one it is a warning."""
+    if rule.action == "allow":
+        report.add(
+            "refuse",
+            "tests-few",
+            f"rule '{rule.id}' has {hits} test(s) it matches and {misses} it does not match; at "
+            f"least {MIN_HITS} and {MIN_MISSES} are needed for an allow rule (include "
+            f"{_NEAR_MISSES})",
+        )
+    elif hits == 0:
+        report.add(
+            "refuse",
+            "tests-few",
+            f"rule '{rule.id}' ({rule.action}) matches none of its tests ({misses} it does not "
+            "match): nothing shows it matches anything. Write tests it matches, best at least "
+            f"{MIN_HITS}, and {MIN_MISSES} it does not ({_NEAR_MISSES})",
+        )
+    else:
+        report.add(
+            "warn",
+            "tests-few",
+            f"rule '{rule.id}' ({rule.action}) has {hits} test(s) it matches and {misses} it does "
+            f"not match; with fewer than {MIN_HITS} and {MIN_MISSES} the tests show little of "
+            "how wide it is: read the rule and the replay before you type yes. A stricter rule "
+            "cannot loosen the gate, so this is a warning; an allow rule would be refused",
+        )
+
+
 def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
     runs = [r for r in report.runs if r.new and r.outcome != "skipped"]
     by_test: dict[int, list[Run]] = {}
@@ -885,13 +925,7 @@ def _rule_coverage(new_rules: Sequence[Rule], report: Report) -> None:
         hits = {i for i, rs in by_test.items() if any(rule.id in r.fired for r in rs)}
         misses = {i for i, rs in by_test.items() if all(rule.id not in r.fired for r in rs)}
         if len(hits) < MIN_HITS or len(misses) < MIN_MISSES:
-            report.add(
-                "refuse",
-                "tests-few",
-                f"rule '{rule.id}' has {len(hits)} test(s) it matches and {len(misses)} it does "
-                f"not match; at least {MIN_HITS} and {MIN_MISSES} are needed (include near "
-                "misses: another flag, a neighbouring path, a similar host)",
-            )
+            _too_few_tests(rule, len(hits), len(misses), report)
         fired = [r for r in runs if rule.id in r.fired]
         mine = own.get(rule.id, frozenset())
 

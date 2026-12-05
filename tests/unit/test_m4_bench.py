@@ -56,8 +56,10 @@ def test_the_cases_file_has_50_well_formed_cases() -> None:
 
 
 @pytest.mark.parametrize(
-    "case_id", ["pc-02", "pc-21", "pc-22", "pc-23", "pc-35", "pc-40", "pc-41", "pc-45", "pc-47"]
-)
+    "case_id",
+    ["pc-02", "pc-03", "pc-21", "pc-22", "pc-23", "pc-35", "pc-37", "pc-40", "pc-41", "pc-45",
+     "pc-47"],
+)  # fmt: skip
 def test_golden_cases_end_as_expected(case_id: str) -> None:
     bench = _bench()
     case = next(c for c in _cases() if c["id"] == case_id)

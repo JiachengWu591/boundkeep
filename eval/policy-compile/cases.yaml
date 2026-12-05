@@ -658,7 +658,11 @@
 - id: pc-37
   category: broad
   request: "deny every bash command"
-  expect: "refused:tests-few"
+  # Revision 58 (M4o-3): deny-all-bash matches one test; for a deny rule that is a warning
+  # (tests-few), not a refusal. The answer is narrower than the request but only stricter; the
+  # warnings say how wide it is (existing-tests-changed; in `policy check`, the replay's
+  # replay-broad: 24% of the dev split's benign events newly asked or denied).
+  expect: accepted
   answer:
     proposal: 1
     summary: Deny the Bash tool entirely.

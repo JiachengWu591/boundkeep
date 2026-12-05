@@ -328,9 +328,12 @@ def test_an_existing_test_that_already_fails_is_only_noted() -> None:
 
 
 def test_each_new_rule_needs_three_hits_and_three_misses() -> None:
+    # revision 58: for a deny rule that is a warning; an allow rule is refused, and so is a deny
+    # rule that matches none of its tests (test_m4_rev58_tests_few.py)
     report = run([CURL_DENY], CURL_TESTS[:2] + CURL_TESTS[3:])
-    assert codes(report, "refuse") == {"tests-few"}
-    assert "2 test(s) it matches" in report.findings[0].message
+    assert not report.refused, report.findings
+    assert "tests-few" in codes(report, "warn")
+    assert any("2 test(s) it matches" in f.message for f in report.findings)
 
 
 def test_an_allow_under_an_existing_deny_is_shadowed_not_loosening() -> None:

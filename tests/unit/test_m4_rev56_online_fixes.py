@@ -22,9 +22,10 @@ from tests.unit.test_m4_bench import _bench, _cases
 from tests.unit.test_m4_checks import CURL_DENY, CURL_TESTS, MINI, bash
 from tests.unit.test_m4_command import Env, env, proposal_file  # noqa: F401 - the fixture
 
-# two tests the rule matches (three are needed: tests-few), three it does not; the wget guess is
+# no test the rule matches (a deny rule that matches none is refused: tests-few; revision 58 made
+# two of them a warning, which these tests used before), three it does not; the wget guess is
 # wrong on purpose (the policy gives gray): shown as written, not corrected
-FEW_TESTS = [CURL_TESTS[0], CURL_TESTS[1], bash("wget https://x.example", "allow"), *CURL_TESTS[4:]]
+FEW_TESTS = [bash("wget https://x.example", "allow"), *CURL_TESTS[4:]]
 AS_PROPOSED = "== rules as proposed (refused: none of this is written)"
 TESTS_AS_PROPOSED = "== tests as proposed (as the proposer wrote them; not written)"
 
