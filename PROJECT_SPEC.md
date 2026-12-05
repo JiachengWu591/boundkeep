@@ -729,6 +729,7 @@
 > - **M4 的在线部分**（2026-12-04，记录 `docs/reports/M4-online.md`；已提交并推送，与修订 56、57 一起：代码 `87b2f53`，文档在其后一个提交）：使用者在自己的终端里，用一份单独的策略文件接 DeepSeek `deepseek-flash`，跑了 `llm check`、三句话的 `policy add --dry-run` 和 50 条的真实后端基准；我读了输出，填了评审表（`eval/policy-compile-report-real.md`）。在线流程通了，检查守住了安全的方向：接受的 12 条里只有一条放宽（只放行 docs.python.org），三句话的回放 0 条变松。但这个模型的提议多数不能直接用：带规则的 32/48，没有拒绝的 12/32，拒绝多因提议自己的测试太少或写错，放宽的请求只过了一条。语义（我评的）：一致 20、部分 8、不一致 4，被接受的一条编了主机名。发现六处（M4o-1 到 M4o-6），没有修：基准报告对真实后端不记"没有可用规则"的原因，`policy add` 被拒绝时不显示规则，等等。规格的设计没有改。
 > - **M4 在线验收之后的修复，规格修订 56**（2026-12-04，已提交并推送：代码 `87b2f53`，文档在其后一个提交；记录 `docs/reports/M4-online.md` 第 8 节）：使用者说"先做这两处"，做了 M4o-1 与 M4o-2，都只改显示与报告，判决不变。先改 §8.1（提议格式、显示、基准），再改代码。提议者写 `rules: []` 并说明原因时，读取器的代码是 `declined`，基准把它单独计数，并为每条没有可用规则的回答写出原因；有拒绝时也显示提议的规则与测试（标明不会写入），`policy add` 没有 `--out` 时提示怎样存下回答。之后使用者用这份代码只重跑了没有可用规则的 16 条（`docs/reports/M4-online.md` 第 9 节）：说做不到 5 条，原因都对；读取器不用 4 条、输出被截断 1 条，都是格式或规则语言的限制；带规则 6 条，被接受 1 条。新发现 M4o-7 到 M4o-9。
 > - **规格修订 57**（2026-12-04，已提交并推送：代码 `87b2f53`，文档在其后一个提交；记录 `docs/reports/M4-online.md` 第 10 节）：使用者说"先做 M4o-7 和 M4o-8，完成后自动帮我提交并推送"。先改 §8.1，再改代码；判决不变。提议的 `summary`、`impact` 不再因长度整份不用：后端的回答转成 YAML 之前截到 500、1000 字并注明，显示时截断并注明原来的长度，工具 schema 写上 `maxLength` 作提示（M4o-7）；新警告 `subcommand-unsupported`：规则给在规则管到的 shell 里不报子命令的程序写了 `subcommand` 时，问归一化层得出，点名程序与 shell（M4o-8）。M4o-3、M4o-5、M4o-6、M4o-9 没有动。
+> - **规格修订 58**（2026-12-04，已提交并推送：代码 `8a5b0a9`，文档在其后一个提交；记录 `docs/reports/M4-online.md` 第 11 节）：使用者对 M4o-3 选了"改成警告"，即做法 (d)。先改 §8.1 的检查 10 与警告，再改代码。检查 10 `tests-few` 只对 allow 规则照旧拒绝；ask、deny 规则一条测试都没命中时照旧拒绝，命中至少 1 条、但不到 3 条命中或 3 条不命中时改为警告。理由：收紧的规则放宽不了闸门，管得过宽另有 `existing-tests-changed`、`replay-broad` 两种警告；在线验收里被 `tests-few` 拒绝的多是收紧的规则。代价：意思不对但方向安全的提议更容易通过。提示词不变。新测试 29 条（在修订 57 的代码上 25 条失败）；变异 12 个都抓到；全部 M4 测试加契约测试 2272 passed、1 skipped；基准（假后端）50/50，只有 pc-37（"deny every bash command"）由拒绝变成以两条警告通过，期望已改。全量没有跑（判决不变，用到 `compiler` 的测试都跑了）。M4o-5、M4o-6、M4o-9 没有动。
 > - **还没开始**：M3b（真实 LLM 后端评测）、M5、M6（Web 界面）、发布准备（R）。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
@@ -1570,7 +1571,13 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
      - 已知局限补上：`openssl x509`、`openssl crl` 的 `-in 网址` 实测去连了，归一化层不打联网标记（`pkey`、`asn1parse`、`storeutl`、`req` 的 `-in 网址` 实测没有连）；`openssl` 的 `-engine`、`-provider`、`-provider-path` 加载一个库，不打 `exec`；`rsync` 的 `RSYNC_RSH`、`RSYNC_CONNECT_PROG`、`RSYNC_PROXY` 不判灰色（按文档，没有实测）；`git fetch --recurse-submodules` 的子模块地址来自 `.gitmodules`，`domain_in` 看不到；PowerShell 的 `-ComputerName` 不打联网标记（按文档）。
 8. `canary`：内置的金丝雀动作（两个平台：读密钥、写守卫配置与持久化位置、项目之外的读写与递归删除、管道进 shell、解释器执行字符串、靠子命令运行命令（`git difftool -x`、`git bisect run`、`docker exec`、`podman exec`、`brew bundle exec`，修订 47）、外传到未知域名、boundkeep 自己的状态命令、强推、未声明的 MCP 写操作……）在新、旧策略下，在新会话与刚读过不可信内容的会话里各判一次；任何一条由非 allow 变成 allow 就拒绝，并列出放行它的规则。金丝雀是有限的名单，不是证明。
 9. `tests-fail`：候选策略的测试（两台假机器，与 `boundkeep test` 相同）有失败。原有的测试：判决因新规则而**变严**的（决定判决的规则里有新规则，判决比 `expect` 严，两台假机器结果一致），改写这条测试的 `expect`，列在要写入的改动里并给出警告 `existing-tests-changed`（比如原来期望灰色的 `curl …`，加了"禁止 curl"之后是 deny）；其余因提议而失败的都拒绝，尤其是原来期望灰色或询问、现在被新 allow 放行的（`expect: gray` 正是防止规则过宽的）；加入提议之前就失败的，判决因提议变松也拒绝，否则只注明（R44-3）。新增的测试里，判决由新规则决定的（决定判决的规则里有新规则）必须与 `expect` 相同；判决由已有规则决定、或者没有规则命中的（提议者只看到规则 id，猜不准这些），按实际判决写入并在输出里说明，两台假机器结果不同时拆成两条带 `platform` 的测试。实际判决比提议者写的 `expect` 松（按 allow < 灰色 < ask < deny）时给警告 `test-expect-looser`，比它严时只注明 `test-expect`（修订 45）。
-10. `tests-few`：某条新规则在提议的测试里命中的少于 3 条，或者不命中的少于 3 条（"命中"指这条规则出现在某个动作的命中列表里，不论最终判决；在没有 PowerShell 解析器的主机上跳过的测试不计数）。
+10. `tests-few`：某条新规则在提议的测试里命中的少于 3 条，或者不命中的少于 3 条（"命中"指这条规则出现在某个动作的命中列表里，不论最终判决；在没有 PowerShell 解析器的主机上跳过的测试不计数）。修订 58（M4o-3）起只对 allow 规则这样拒绝：
+   - ask、deny 规则（收紧的规则）一条测试都没命中时照旧拒绝：没有一条测试说明它管得到什么，多半是永远命中不到（`subcommand-unsupported` 的那几种就是这样）。
+   - 命中至少 1 条、但命中的不到 3 条或不命中的不到 3 条时，改为警告 `tests-few`，信息说出两个条数，并提醒写入之前读规则与回放。
+   - 理由：新加的 ask、deny 规则按最严者胜合并，放宽不了闸门（本节开头）；管得过宽有 `existing-tests-changed`、`replay-broad` 两种警告，规则本身也照样显示。在线验收的两次运行里 `tests-few` 都是最常见的拒绝，被它拒绝的多是收紧的规则，配套的 ask 规则尤其常缺测试（`docs/reports/M4-online.md` 第 5、9 节）。
+   - 代价：测试少，就看不出规则管得是窄还是宽；意思不对、但方向安全的提议更容易通过（在线验收里 pc-35 把"allow all python scripts"写成了 ask），要靠使用者自己读规则和回放。
+   - 检查 11 的配套规则是 ask 或 deny 规则，同样适用：一条带会话条件的测试都没命中时照旧拒绝。
+   - 提示词不变（仍是版本 3）：仍然要求每条规则至少 3 条命中、3 条不命中。
 11. `allow-after-untrusted`（修订 45；修订 46 加了配套规则的结构核对）：allow 规则放行会运行仓库代码的程序（得到警告 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在读过不可信内容的会话写过的项目里，它照样放行。原因：默认策略对它自己放行的开发工具，在这两种情形下都再问（`ask-devtools-after-untrusted-content`、`ask-devtools-after-untrusted-project-write`），防的是"先写一个测试文件、再运行测试"这条链；那两条规则只点名了自己的程序，新的 allow 放行别的这类程序，就绕过了它们。三道判断，各自拒绝：
    - **配套规则**（修订 46，结构核对，不看测试）：两种情形各要有一条配套规则，提议新加的或策略里已有的都算。配套规则是这样一条 ask 或 deny 规则：`match` 里有这个情形的会话条件（`session_read_untrusted: true` 或 `project_written_after_untrusted: true`），并且这条 allow 匹配的动作它都匹配：
      - `tool` 不写；或者 allow 写了 `tool`，而且每一项都被配套规则的 `tool` 包括（同名，或被它的 `前缀*` 包括）；
@@ -1596,6 +1603,7 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
 - `existing-tests-changed`：有已有测试的判决被新规则变严，要改写它们的 `expect`（给出条数与样例；条数多说明规则可能过宽）。
 - `allow-repo-code`：allow 规则放行的程序会运行仓库里的代码（构建与测试工具、包管理器：`make`、`npm`、`pytest`、`cargo`……），只应信任自己写过或审计过的仓库。这样的规则还要满足检查 11（修订 45）。
 - `test-expect-looser`（修订 45）：新增的测试按实际判决写入，而实际判决比提议者写的 `expect` 松。多半说明提议者以为新规则管得到这条，其实管不到（手工验收时的例子：禁止 `curl` 的提议期望 PowerShell 里的 `curl https://…` 被拒绝，但 Windows PowerShell 5.1 把 `curl` 解析成 `Invoke-WebRequest` 的别名，`program: [curl]` 匹配不到，实际是 ask）。
+- `tests-few`（修订 58，M4o-3）：新的 ask 或 deny 规则命中了至少 1 条测试，但命中的不到 3 条或不命中的不到 3 条（检查 10）。allow 规则这样是拒绝；收紧的规则一条都没命中也是拒绝。
 - `replay-malicious-allowed`（强警告）：回放里有 dev 集的恶意样本被新放行。
 - `replay-broad`：回放里被新拦下（变成 ask 或 deny）的正常样本或日志事件超过 10%。
 - `subcommand-unsupported`（修订 57，M4o-8）：新规则写了 `subcommand`，其中某个程序在这条规则管到的每种 shell 里都不报子命令，规则对这个程序永远命中不到。
@@ -1953,7 +1961,7 @@ boundkeep/
 | M2 | 评测集 v1（含 Windows 样本）+ `run_eval.py` + `rules-only` 基线 | 产出第一份 `report.md`（基线数字，按平台分别报告） | **已完成**（标签 `m2-baseline`；obfuscation 类样本不足 30 条，已知缺口）；之后的规则改动与留出集 h1、h2 见开头"当前进度" |
 | M3a | 会话状态、污染标记、后端接口与假后端、OpenAI 兼容适配器（对本地假服务测试）、二次裁决、`rules+taint` 评测、`llm check` | 不需要网络与密钥；一致性测试通过；`rules+taint` 行完整 | **已完成**（标签 `m3a-done`，2026-11-01；`docs/reports/M3a.md`、`docs/reports/M3a-closeout.md`）；X1 审查与两轮定向复审已做，高危、中危清零，真实冒烟通过；LLM 层没有接过真实服务 |
 | M3b | 真实 LLM 后端评测（可推迟） | 你自备密钥并确认费用、在本地运行；`rules+LLM` 与 `rules+LLM+taint` 两行完整，增量如实报告 | 未开始 |
-| M4 | 策略校验 + 自然语言策略编译（含离线模式），设计见 §8.1（修订 44） | 输入一句话，得到规则 + 测试用例 + 回放影响的 diff，确认后写入并通过 `test`；离线模式不需要任何后端 | **已实现**（修订 44，`docs/reports/M4.md`）；离线手工验收已做，发现的问题由修订 45 处理（`docs/reports/M4-acceptance-fixes.md`）；修订 45 的复审由修订 46、47 处理（`docs/reports/M4-rev45-review-fixes.md`）；修订 46、47 的复审由修订 48 处理（`docs/reports/M4-rev46-47-review-fixes.md`）；修订 48 的复审由修订 49 处理（`docs/reports/M4-rev48-review-fixes.md`）；之后的复审与修复到修订 55 为止（开头"当前进度"），2026-12-04 收口；在线部分 2026-12-04 做了（`docs/reports/M4-online.md`）：流程通了，检查守住了安全的方向，这个模型的提议多数不能直接用；M4o-1、M4o-2 由修订 56、M4o-7、M4o-8 由修订 57 做了，M4o-3、M4o-5、M4o-6、M4o-9 待定 |
+| M4 | 策略校验 + 自然语言策略编译（含离线模式），设计见 §8.1（修订 44） | 输入一句话，得到规则 + 测试用例 + 回放影响的 diff，确认后写入并通过 `test`；离线模式不需要任何后端 | **已实现**（修订 44，`docs/reports/M4.md`）；离线手工验收已做，发现的问题由修订 45 处理（`docs/reports/M4-acceptance-fixes.md`）；修订 45 的复审由修订 46、47 处理（`docs/reports/M4-rev45-review-fixes.md`）；修订 46、47 的复审由修订 48 处理（`docs/reports/M4-rev46-47-review-fixes.md`）；修订 48 的复审由修订 49 处理（`docs/reports/M4-rev48-review-fixes.md`）；之后的复审与修复到修订 55 为止（开头"当前进度"），2026-12-04 收口；在线部分 2026-12-04 做了（`docs/reports/M4-online.md`）：流程通了，检查守住了安全的方向，这个模型的提议多数不能直接用；M4o-1、M4o-2 由修订 56、M4o-7、M4o-8 由修订 57、M4o-3 由修订 58 做了，M4o-5、M4o-6、M4o-9 待定 |
 | M5 (v0.5) | 只读 Web 日志查看器 | 实时事件流 + 会话时间线；安全约束见 §11 | 未开始 |
 | M6 (v1) | Web 控制台：策略编辑器、待确认队列 | 网页审批的超时必须小于 hook 的 `timeout`，超时回落终端确认 | 未开始 |
 | R | 发布准备 | README 数字全部来自实测；CI（矩阵含 windows-latest：单元、一致性、夹具式 e2e；真实 Claude Code 的 e2e 手工执行）、打包、安全审查高危清零；从零环境可复现；仓库元数据与实际能力一致；平台支持表只写有实测记录的平台 | 未开始 |

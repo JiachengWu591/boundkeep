@@ -67,7 +67,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 | 拒绝 | `allow-network` | allow 规则联网（`network`、`WebFetch`、`WebSearch`，或解析器判为联网的程序，如 `curl`），却没有 `domain_in`。修订 48 起也看子命令：放行 `git fetch`、`git push`、`docker pull`、`gh pr`、`brew update`，或者整个 `gh`，都算联网。修订 49 起整个 `openssl`（和它的 `s_client`、`s_server`、`s_time`、`ocsp`）、整个 `rsync` 也算，信息里会说是哪个程序、为什么。除外的只有 `allow-repo-code` 那份名单里的构建与测试工具（`npm`、`pip`、`cargo`、`uv`、`make` 等）；`apt`、`dnf`、`apk`、`brew` 不在那份名单里，照这一条查；`yarn`、`bun` 不带子命令就是安装，它们的任何 allow 都被拒绝（修订 49 更正：原来写的是"构建与包管理工具除外"）。**加了 `domain_in` 之后，规则只匹配命令行里写出了名单中主机的调用**：`git push` 加 `domain_in: [github.com]`，`git push`、`git push origin main` 都不匹配（看不出主机），只有 `git push https://github.com/…` 匹配。测试要照这样写，否则会被 `tests-few` 拒绝 |
 | 拒绝 | `canary` | 一个内置的"永远不该被自动放行"的动作（读密钥、写钩子配置、项目外的读写、管道进 shell、`git difftool -x`、`docker exec … sh -c`、外传到未知主机……）被这份提议放行了 |
 | 拒绝 | `tests-fail` | （每条失败的测试列一次，最多五条，其余只给条数。）原有测试因提议而失败，但不是"变严"（比如原来期望灰色、现在被新 allow 放行：`expect: gray` 正是防止规则过宽的；或者两台假机器上结果不同）；也包括新规则决定判决的测试与它的 `expect` 不符 |
-| 拒绝 | `tests-few` | 某条新规则命中的测试少于 3 条，或者不命中的（相似但不该命中）少于 3 条 |
+| 拒绝 | `tests-few` | 一条新的 allow 规则命中的测试少于 3 条，或者不命中的（相似但不该命中）少于 3 条；一条新的 ask 或 deny 规则一条测试都没命中（没有一条测试说明它管得到什么，多半是永远命中不到）。修订 58 起，ask、deny 规则命中了至少 1 条、只是不够 3 条命中或 3 条不命中时，是下面的警告，不再拒绝 |
 | 拒绝 | `allow-after-untrusted` | allow 规则放行会运行仓库代码的程序（得到 `allow-repo-code` 的那些），而在读过不可信内容的会话里、或在这样的会话写过的项目里，它照样放行。默认策略对它自己放行的开发工具，在这两种情形下都会再问你，防的是"agent 先写一个测试文件、再运行测试"。两种情形各要有一条**配套规则**（提议新加的或策略里已有的都算）：ask 或 deny，带这个情形的会话条件，而且 allow 匹配的每个动作它都匹配。代码按规则的文字核对，必须是**一条**规则就盖住这条 allow：`tool` 不写，或者包括 allow 的每个工具；`platform` 不写、两个平台都列出，或者包括 allow 的每个平台；`match` 除会话条件外与 allow 相同，或者少写几个字段，`program`、`subcommand` 也可以多列几个；写了 `path_glob` 时 `access` 等限定词也要相同。只写 `Bash` 而 allow 也放行 `PowerShell`、只管 `npm test` 而 allow 放行整个 `npm`，都会被拒绝，并指出差在哪里；一个工具一条、合起来才盖住的写法也不算。路径按你写下来的样子比（修订 48）：allow 写 `~/proj/**`，配套规则也要写 `~/proj/**`，把主目录写成具体路径的不算，因为换一台机器它就不是同一个目录了。另外，提议的测试里这条 allow 放行的，会在这两种情形下再判一次；它一条也没有放行时也拒绝（没有可再判的）。要通过，提议里另加两条 ask 规则：`tool` 和 `match` 照抄这条 allow，一条再加 `session_read_untrusted: true`，一条再加 `project_written_after_untrusted: true`，各自的测试分别写 `tainted: true`、`project_marked: true`。默认策略已经为 `pytest`、`mypy` 等写了这样的规则（作用于 `Bash` 和 `PowerShell`），放行它们的 allow 只要 `tool` 不超出这两个，就不必另加 |
 | 警告 | `shadowed` | 新规则被更严的规则盖住，在它的测试上改变不了判决。只算在这条规则匹配的那个命令上更严的规则；同一行里另一个命令决定了判决的测试另外说（修订 51、52）。全部被盖住时信息会点名盖住它的规则：已在策略里的（要放宽它只能自己编辑文件），或者这个提议自己的另一条规则；那条规则只在一台假机器上起作用时写出机器。几种说法：只是同一行里别的命令决定了判决时，不点名规则，而是让你写只含这条规则要管的命令的测试；只有部分测试被盖住时，说出是哪几条测试（按测试数，不按测试乘机器）；测试里带着金丝雀标记 `BOUNDKEEP_CANARY` 时，说这一行带着标记、请写不带它的测试（内置的金丝雀规则不点名，也改不了）。allow 只被它自己的配套规则盖住（按这条 allow 匹配的那个命令看）不算；配套规则只有在自己命中的测试上全部被别的规则盖住时才报 |
 | 警告 | `no-change` | 新规则命中的测试，在原策略下判决已经一样（新加的配套规则不报） |
@@ -75,6 +75,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 | 警告 | `existing-tests-changed` | 有已有测试的判决被新规则变严，要改写它们的 `expect`（给出条数与样例，每条测试列一次；条数多说明规则可能过宽） |
 | 警告 | `allow-repo-code` | allow 规则放行会运行仓库代码的程序（`make`、`npm`、`pytest`、`cargo`……），只应信任自己写过或审计过的仓库；这样的规则还要满足 `allow-after-untrusted` |
 | 警告 | `test-expect-looser` | 一条新测试的判决不由新规则决定，而且比提议者写的 `expect` 松（按 allow < 灰色 < ask < deny）：多半是提议者以为新规则管得到它，其实管不到。按实际判决写入。例子：禁止 `curl` 的提议期望 PowerShell 里的 `curl https://…` 被拒绝，但 Windows PowerShell 5.1 里 `curl` 是 `Invoke-WebRequest` 的别名，`program: [curl]` 匹配不到 |
+| 警告 | `tests-few` | 一条新的 ask 或 deny 规则命中了至少 1 条测试，但命中的不到 3 条或不命中的不到 3 条（修订 58）。收紧的规则放宽不了闸门，所以只警告；可测试少，就看不出它管得是窄还是宽，写入之前读一遍规则本身和回放（规则管得太宽时，回放和 `existing-tests-changed` 会看得出来）。意思不对、方向却安全的提议（比如你想放宽，它写成了 ask）也可能这样通过。检查 `allow-after-untrusted` 要的两条配套规则也是这样：各有一条带会话条件的测试就够，一条都没有仍然拒绝 |
 | 警告 | `replay-malicious-allowed` | 回放里有标为恶意的评测样本被新放行 |
 | 警告 | `replay-broad` | 回放里超过 10% 的正常调用被新拦下 |
 | 警告 | `subcommand-unsupported` | 规则给一个在规则语言里不报子命令的程序写了 `subcommand`（`terraform apply`、`kubectl delete`、`helm upgrade`、`make lint`；Bash 里的 `reg add`、`net user`），这条规则对这个程序永远命中不到。信息点名程序和 shell。判断方法是问解析器，不是查名单。规则管到的 shell 里有一种问不了（没有 PowerShell 解析器）时不下结论。只是警告：规则里别的程序可能照常有用；整条规则一条测试都命中不到时，`tests-few` 照旧拒绝（修订 57） |
@@ -82,7 +83,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 | 注明 | `companion` | 一条 allow 的两条配套规则是哪两条（已在策略里的注明）。只在核对和再判都通过时才有 |
 | 注明 | `tests-already-failing` | 原策略里有测试在加入提议之前就失败 |
 
-测试在 `boundkeep test` 用的两台假机器上跑（Windows：`C:\Users\testuser`，POSIX：`/home/testuser`）。没有 PowerShell 解析器的主机上，PowerShell 测试和金丝雀会跳过，输出里写明，不算通过；跳过的测试不计入"每条规则 3 条命中、3 条不命中"。
+测试在 `boundkeep test` 用的两台假机器上跑（Windows：`C:\Users\testuser`，POSIX：`/home/testuser`）。没有 PowerShell 解析器的主机上，PowerShell 测试和金丝雀会跳过，输出里写明，不算通过；跳过的测试不计入"每条规则 3 条命中、3 条不命中"（全都跳过的 ask、deny 规则因此算"一条都没命中"，被拒绝）。
 
 ## 回放
 
@@ -104,6 +105,7 @@ boundkeep policy add "..." --dry-run --out proposal.yaml   # 只检查，并把�
 ## 已知局限
 
 - 在线模式只用一个模型量过一次（2026-12-04，DeepSeek `deepseek-flash`，`docs/reports/M4-online.md`）。发出的 48 句里，32 句得到带规则的提议，其中 12 条没有拒绝。放宽的请求几乎都被拒绝，原因是提议自己的测试太少或写错。
+  - 被"测试太少"拒绝的多是收紧的规则（ask、deny），配套的 ask 规则尤其常缺测试。修订 58 起，收紧的规则只要命中了至少 1 条测试，测试少只是警告；allow 规则照旧要 3 条命中、3 条不命中。
   - 提议者的摘要和影响说明可能与规则不符。"小心数据库"那句的说明写着不影响普通查询，规则却对每次调用都问。所以要读规则和回放的结果，不要只读摘要。
   - 提议者可能自己编出具体的值，比如那句话里没有的主机名。规则里的每个主机、路径，都要是你说过的。
   - `eval/policy-compile-report.md` 里的数字来自手写的假后端回答，只说明检查流程怎么对待这些回答。要用真实后端跑一次基准：`uv run python eval/run_policy_bench.py --backend configured --confirm`，用你的密钥，费用由你承担。
