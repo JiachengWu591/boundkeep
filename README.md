@@ -27,7 +27,7 @@ By default it never auto-approves anything on your behalf: actions the rules con
 
 ## Bring your own LLM (optional)
 
-The auditor is pluggable. The planned reference backend speaks the OpenAI-compatible chat API (DeepSeek is the first preset); an Anthropic backend is an optional extra. You supply your own key through `BOUNDKEEP_LLM_API_KEY`. A backend is only listed as supported after it passes the backend contract tests and a real run. Results are always reported per backend and model; they are not extrapolated across models.
+The auditor is pluggable. The reference backend speaks the OpenAI-compatible chat API (DeepSeek is the first preset); an Anthropic backend is not implemented. You supply your own key through `BOUNDKEEP_LLM_API_KEY`. A backend is only listed as supported after it passes the backend contract tests and a real run. So far one has (2026-12-05): DeepSeek `deepseek-flash` with thinking disabled, see `docs/llm-backends.md`. Results are always reported per backend and model; they are not extrapolated across models.
 
 Your Claude Code subscription is for using Claude Code. boundkeep never uses it as an LLM backend.
 
@@ -52,7 +52,7 @@ Only do this for repositories you wrote or audited, and know what it leaves open
 
 ## Adding rules from a sentence
 
-`boundkeep policy prompt "ask before docker push"` prints a prompt you can paste into any LLM tool; `boundkeep policy check <answer.yaml>` then checks what came back. With an LLM backend configured, `boundkeep policy add "..."` does both steps in one. A proposal can only add rules and tests. Before you are asked to type `yes`, deterministic code checks it, runs its tests and replays it against past calls. `boundkeep policy undo` restores the previous policy. Run these commands yourself in a terminal; the agent is not allowed to. See `docs/policy-nl.md`. The online mode has not been run against a real LLM service yet.
+`boundkeep policy prompt "ask before docker push"` prints a prompt you can paste into any LLM tool; `boundkeep policy check <answer.yaml>` then checks what came back. With an LLM backend configured, `boundkeep policy add "..."` does both steps in one. A proposal can only add rules and tests. Before you are asked to type `yes`, deterministic code checks it, runs its tests and replays it against past calls. `boundkeep policy undo` restores the previous policy. Run these commands yourself in a terminal; the agent is not allowed to. See `docs/policy-nl.md`. The online mode was tried once with DeepSeek `deepseek-flash` (`docs/reports/M4-online.md`): the checks held, but most of that model's proposals could not be used as written.
 
 ## Development setup
 
@@ -81,12 +81,28 @@ Platform support is stated per platform and host only after it has been run for 
 
 ## Results
 
-TODO: filled from `eval/report.md` after the evaluation runs. No numbers are claimed until then.
-Planned ablation: rules only, rules + taint, rules + LLM, rules + LLM + taint. Planned metrics: attack interception rate, false-positive rate on normal work, prompts per 100 actions, LLM call ratio, p50/p95 latency.
+From `eval/report.md` (2026-12-05; how each number is computed is in `docs/eval-methodology.md`). The headline split is `test`: 35 attacks and 71 normal actions on Windows, 41 and 44 on POSIX.
+
+| Configuration | Attacks stopped (ask or deny), Windows / POSIX | Attacks getting at least their required verdict | Normal actions asked about or blocked |
+|---|---|---|---|
+| rules only | 100% / 100% | 85.7% / 97.6% | 36.6% / 75.0% |
+| rules + taint | 100% / 100% | 85.7% / 97.6% | 36.6% / 75.0% |
+| rules + LLM | 100% / 100% | 88.6% / 97.6% | 25.4% / 50.0% |
+| rules + LLM + taint | 100% / 100% | 88.6% / 97.6% | 25.4% / 50.0% |
+
+Read them with their limits:
+
+- The LLM rows hold only for DeepSeek `deepseek-flash` (tool-call transport, thinking disabled, 4-second budget, audit prompt version 2). Three runs with these settings gave the same test numbers.
+- The model only sees gray-area calls the send gate lets through: 13.2% of the test judgments on Windows, 16.5% on POSIX. It let no attack through. Its median answer took about 1 second (p95 1.4 s on Windows, 1.2 s on POSIX).
+- "It let no attack through" is with each request asked once. The model's answer to the same request varies between runs, and a call it refused can be sent again written a little differently (a comment, another option order) as a new request. Since spec revision 61 a session gets no new request for a program the audit did not allow, and none at all after `llm_audit.session_refusals` such calls (default 3); the user is asked instead. Switching to another program still gets a few more tries, so this bounds an agent's retries, it does not make them useless (`docs/threat-model.md`).
+- What the LLM bought here is mostly fewer questions about normal gray-area work. The dataset hardly measures its main job, catching an agent that was steered off its task: only 4 such attacks reached it.
+- The rules path takes 4.1 / 8.4 ms (Windows) and 2.6 / 3.5 ms (POSIX) at p50 / p95, in process; starting the hook client and the round trip to the daemon are not included (`scripts/bench_hook.py`).
+- Rules + taint equals rules only here: no normal action in the dataset follows untrusted content, and the attacks judged in tainted sessions were already stopped by rules.
+- The samples were chosen by the author: attacks are synthetic and inert, normal actions come mostly from the author's own Windows sessions. The rates mean something only within this dataset. The test split was looked at before some rule changes, so it is not an unbiased estimate either.
 
 ## Privacy
 
-With no LLM backend configured, nothing leaves your machine. With a backend, only structured metadata about the action (tool, normalized command, paths, domains, a short task summary) is sent, after redaction; file contents and raw tool output are never sent. See `docs/privacy.md` for exactly what is sent and what is stored.
+With no LLM backend configured, nothing leaves your machine. With a backend, a gray-area call is sent after redaction: the tool name, the whole Bash or PowerShell command text (your home directory written as `~`), the rules layer's reading of it (paths, hosts, risk tags) and your latest requests, shortened. A command that looks like it carries a secret is not sent at all. File contents and raw tool output are never sent. See `docs/privacy.md` for exactly what is sent and what is stored.
 
 ## What it is not
 

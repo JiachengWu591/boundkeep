@@ -1,6 +1,6 @@
 # 隐私：什么离开本机，什么留在本机
 
-> 状态：2026-10-30（M3a）。boundkeep 默认**不配置任何 LLM 后端**（`llm_audit.backend: none`），这时没有任何数据离开本机。M3a 实现了 OpenAI 兼容接口的适配器，但**没有接过任何真实服务**（只对本地假服务做过一致性测试），所以这里不声明支持任何厂商，也不替任何厂商的数据保留与训练条款做承诺：配置一个后端之前，请自己读那家服务的条款。哪些后端实测过、版本与结论，M3b 起记在 `docs/llm-backends.md`。
+> 状态：2026-10-30（M3a）；2026-12-04 加了第 1b 节（M3b，DeepSeek 的条款链接）。boundkeep 默认**不配置任何 LLM 后端**（`llm_audit.backend: none`），这时没有任何数据离开本机。M3a 实现了 OpenAI 兼容接口的适配器，但**没有接过任何真实服务**（只对本地假服务做过一致性测试），所以这里不声明支持任何厂商，也不替任何厂商的数据保留与训练条款做承诺：配置一个后端之前，请自己读那家服务的条款。哪些后端实测过、版本与结论，M3b 起记在 `docs/llm-backends.md`。
 
 ## 1. 发给 LLM 后端的内容（只在配置了后端时，只对规则判不了的动作）
 
@@ -28,12 +28,22 @@
 
 只在你自己运行 `boundkeep policy add` 时才发，每次一个请求，经同一个发送出口（`gate_policy_request`）。用户消息只有：你那句话（不超过 2000 字，主目录写成 `~`，规则同上表 `command` 的替换）、当前策略的规则 id 列表、一个格式标记。不发策略的其他内容（规则的内容、受信任的项目、设置），不发文件内容、审计日志或会话状态。那句话经过脱敏会变（看起来带着秘密），或者带着守护进程环境里秘密变量的值时，什么都不发。系统提示词固定在 `src/boundkeep/compiler/prompts/propose.md`，带版本与哈希。`policy prompt` 与 `policy check` 不联网（`docs/policy-nl.md`）。
 
+### 1b. 按后端：DeepSeek（M3b，2026-12-04 核对）
+
+配置了 `openai_compatible`、`base_url: https://api.deepseek.com` 时，上面这些内容发往 DeepSeek 的服务。它的隐私政策写明，服务由 Hangzhou DeepSeek Artificial Intelligence Co., Ltd. 提供与控制，注册地在中国。数据怎样保留、会不会用于训练，以它自己的条款为准，这里不转述，也不替它做承诺；配置之前请自己读：
+
+- 隐私政策：<https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html>（页面写的最后更新：2026-02-10）
+- 开放平台服务条款：<https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html>（2026-04-22 发布，2026-04-29 生效）
+- 总的使用条款：<https://cdn.deepseek.com/policies/en-US/deepseek-terms-of-use.html>
+
+M3b 的评测（`eval/run_eval.py --llm-config`）把评测集里送审的灰色样本按同样的出口发出去：合成的样本，加上 6 次来自使用者自己会话的正常样本（导入时已脱敏，使用者确认过，也同意了发送）。哪些实测过、哪个版本，见 `docs/llm-backends.md`。
+
 ## 2. 留在本机的内容（`~/.boundkeep/`，只有当前用户能读）
 
 | 文件 | 内容 | 保留 |
 |---|---|---|
-| `logs/audit.jsonl` | 每个事件一条：判决、命中的规则、shell 命令（脱敏、截断）、工具名、会话 id；提示词只记长度；M3a 起另有污染状态（是否被污染、来源工具名），以及 LLM 审计的摘要（后端、模型、提示词版本、是否命中缓存、结果、token 数、模型写的理由，清洗并截断到 300 / 200 字） | 5 MiB 轮转，保留 5 份；`boundkeep log --purge` 删除 |
-| `session.sqlite`（及 `-wal`、`-shm`） | 每个会话：首次与最近出现的时间（修订 8 起，会话一开始就记一行，SessionStart）、上次污染来源调用之后被批准并执行了的污染询问的次数、来源名（最多 16 个：工具名，`shell-network:<程序名>`，`inherited:<SessionStart 的 source>`，或漏记 SessionStart 时的 `inherited:unknown`）、还在等 PostToolUse 的污染询问的 `tool_use_id`（每个会话最多 64 个，修订 8）；**只在配置了 LLM 后端且 `send_task_intent` 为 true 时**，另存最近几条任务意图（与上面发送的是同一份文字）。另有项目上的标记（规格修订 7、8）：读过不可信内容的会话写过的位置，即项目目录的路径，写到项目之外时那个文件的路径，或开发工具配置文件所在目录的路径（最多 1000 个），以及标记的时间、来源名与打标记的调用的类别（固定的三个词：`write`、`hidden-write`、`run`；规格修订 9）；不含文件内容，不含命令行 | 30 天没有活动的会话删除（连同它的待确认询问）；最多 5000 个会话；`boundkeep log --purge` 同时删除所有任务意图（污染标记保留：删掉它会让已读过不可信内容的会话变回"干净"）；项目上的标记不随清理与 `--purge` 删除，只由 `boundkeep taint clear` 删除（`boundkeep taint list` 查看）；库开着 `secure_delete`，删除之后截断 WAL，删掉的文字不留在文件的旧页里 |
+| `logs/audit.jsonl` | 每个事件一条：判决、命中的规则、shell 命令（脱敏、截断）、工具名、会话 id；提示词只记长度；M3a 起另有污染状态（是否被污染、来源工具名），以及 LLM 审计的摘要（后端、模型、提示词版本、是否命中缓存、结果、token 数、模型写的理由，清洗并截断到 300 / 200 字；规格修订 60 起另有响应里的模型名与 `system_fingerprint`，只收短的纯字符，失败的请求也记尝试次数与 token） | 5 MiB 轮转，保留 5 份；`boundkeep log --purge` 删除 |
+| `session.sqlite`（及 `-wal`、`-shm`） | 每个会话：首次与最近出现的时间（修订 8 起，会话一开始就记一行，SessionStart）、上次污染来源调用之后被批准并执行了的污染询问的次数、来源名（最多 16 个：工具名，`shell-network:<程序名>`，`inherited:<SessionStart 的 source>`，或漏记 SessionStart 时的 `inherited:unknown`）、还在等 PostToolUse 的污染询问的 `tool_use_id`（每个会话最多 64 个，修订 8）；LLM 审计没有放行的调用（规格修订 61，只在配置了后端、`enforce` 下才有）：每次一条，记灰色动作的程序名（最多 8 个，或 `tool:<工具名>`）、询问的 `tool_use_id` 与时间，每个会话最多 64 条，不含命令文字与参数；**只在配置了 LLM 后端且 `send_task_intent` 为 true 时**，另存最近几条任务意图（与上面发送的是同一份文字）。另有项目上的标记（规格修订 7、8）：读过不可信内容的会话写过的位置，即项目目录的路径，写到项目之外时那个文件的路径，或开发工具配置文件所在目录的路径（最多 1000 个），以及标记的时间、来源名与打标记的调用的类别（固定的三个词：`write`、`hidden-write`、`run`；规格修订 9）；不含文件内容，不含命令行 | 30 天没有活动的会话删除（连同它的待确认询问与审计没有放行的记录）；最多 5000 个会话；`boundkeep log --purge` 同时删除所有任务意图（污染标记保留：删掉它会让已读过不可信内容的会话变回"干净"）；项目上的标记不随清理与 `--purge` 删除，只由 `boundkeep taint clear` 删除（`boundkeep taint list` 查看）；库开着 `secure_delete`，删除之后截断 WAL，删掉的文字不留在文件的旧页里 |
 | `policy-history/` | `boundkeep policy` 每次写入或撤销之前的策略文件副本（最近 20 份），以及 `index.jsonl`（时间、操作、来源、前后的 SHA-256、新增的规则 id、策略文件路径）；M4 | 只保留最近 20 份副本；不随 `--purge` 删除 |
 | 内存 | LLM 结论的缓存（键是发送内容的哈希） | `cache_ttl_s`（默认 600 秒），守护进程退出即消失 |
 

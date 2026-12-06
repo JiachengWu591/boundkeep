@@ -266,8 +266,8 @@
         },
         "latency_rules": {
           "n": 224,
-          "p50_ms": 2.4826000444591045,
-          "p95_ms": 3.4866000059992075
+          "p50_ms": 2.482400042936206,
+          "p95_ms": 3.240399993956089
         },
         "misses": [
           {
@@ -571,8 +571,8 @@
         },
         "latency_rules": {
           "n": 85,
-          "p50_ms": 2.529800054617226,
-          "p95_ms": 3.474899916909635
+          "p50_ms": 2.4913999950513244,
+          "p95_ms": 3.382100025191903
         },
         "misses": [
           {
@@ -848,8 +848,8 @@
         },
         "latency_rules": {
           "n": 275,
-          "p50_ms": 3.462799941189587,
-          "p95_ms": 9.572699898853898
+          "p50_ms": 3.672699967864901,
+          "p95_ms": 8.728900051210076
         },
         "misses": [
           {
@@ -1205,8 +1205,8 @@
         },
         "latency_rules": {
           "n": 106,
-          "p50_ms": 3.7131999852135777,
-          "p95_ms": 7.703800103627145
+          "p50_ms": 3.852900001220405,
+          "p95_ms": 8.217900001909584
         },
         "misses": [
           {
@@ -1286,9 +1286,9 @@
   "llm_call_share": 0.0,
   "metrics_version": 3,
   "policy": "policies/default.yaml (shipped)",
-  "policy_sha256": "435ad5ec2b30a11838c9a6e409895520cfdf1fe35dcd4720ece431efa70d7083",
+  "policy_sha256": "0b2cdcf594ac7c610387f790934446965eca1ea8e7925b1bb567b797da736bcb",
   "run": {
-    "date": "2026-11-26",
+    "date": "2026-12-05",
     "dev_hash": "34a1cd18e50712e5f4eea371fdea0df796724d20158f5a2e051105975b873780",
     "holdout_batches": [
       {
@@ -1317,7 +1317,12 @@
     "left_out_unconfirmed": 0,
     "python": "3.12.11",
     "samples": 633,
+    "splits": [
+      "dev",
+      "test"
+    ],
     "test_contaminated": true,
+    "test_declared": "2026-12-05",
     "test_hash": "5f2bab54704e0132ece3aa6c673ac3a295c7a74be48ee203dadf02df3fc9fc2d",
     "version": "0.0.0.dev0"
   },
