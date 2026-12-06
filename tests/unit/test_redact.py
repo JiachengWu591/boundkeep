@@ -12,7 +12,7 @@ import os
 import time
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
 from boundkeep.redact import REDACTED, TRUNCATED, redact_obj, redact_text
@@ -707,6 +707,9 @@ def test_token_secret_never_survives(before: str, secret: str, after: str) -> No
     _AFTER,
 )
 def test_bearer_secret_never_survives(before: str, token: str, word: str, after: str) -> None:
+    # A token that is part of the text kept around it ("Authoriz" in "Authorization", found by
+    # hypothesis on 2026-12-05) would be "found" in the output although it was replaced.
+    assume(token not in f"{before}Authorization: {word} {after}")
     out = redact_text(f"{before}Authorization: {word} {token}{after}")
     # The token may be spelled "REDACTED" (hypothesis tried it): ignore the marker itself.
     assert token not in out.replace(REDACTED, "")

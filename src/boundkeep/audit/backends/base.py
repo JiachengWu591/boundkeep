@@ -87,7 +87,11 @@ Purpose = Literal["audit", "policy"]
 
 class BackendError(Exception):
     """A failed audit call. ``detail`` is safe to log: it never holds the request body, the
-    response body or a key (adapters build it from status codes and their own words)."""
+    response body or a key (adapters build it from status codes and their own words).
+
+    ``attempts`` (the adapter's retry counted) and ``usage`` (the tokens of an answer that came
+    back but could not be used, e.g. off the schema) are set by the adapter when it gives up, so a
+    failed call is not counted as free (spec revision 60, M3b review MB-5); None when unknown."""
 
     def __init__(
         self,
@@ -96,12 +100,16 @@ class BackendError(Exception):
         *,
         retryable: bool = False,
         retry_after_s: float | None = None,
+        usage: Usage | None = None,
+        attempts: int | None = None,
     ) -> None:
         super().__init__(f"{kind}: {detail}")
         self.kind: FailureKind = kind
         self.detail = detail
         self.retryable = retryable
         self.retry_after_s = retry_after_s
+        self.usage = usage
+        self.attempts = attempts
 
 
 # Only ``send_gate`` holds this; ``GatedRequest`` refuses to be built without it, so a caller cannot
@@ -140,12 +148,19 @@ class Usage:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
+    # the part of the prompt the service billed as a cache hit / a miss, when it says (DeepSeek's
+    # prompt_cache_hit_tokens / prompt_cache_miss_tokens, OpenAI's prompt_tokens_details): the
+    # fixed system prompt and tool definition of every audit are a shared prefix (M3b)
+    cache_hit_tokens: int | None = None
+    cache_miss_tokens: int | None = None
 
     def as_record(self) -> dict[str, int]:
         out = {
             "prompt": self.prompt_tokens,
             "completion": self.completion_tokens,
             "total": self.total_tokens,
+            "cache_hit": self.cache_hit_tokens,
+            "cache_miss": self.cache_miss_tokens,
         }
         return {key: value for key, value in out.items() if value is not None}
 
@@ -156,6 +171,10 @@ class AuditResult:
     usage: Usage = Usage()
     latency_ms: float = 0.0
     attempts: int = 1
+    # what the service says answered (its ``model`` and ``system_fingerprint``, short plain tokens
+    # only): the same model name can stand for another model version later (M3b reports it)
+    served_model: str | None = None
+    fingerprint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

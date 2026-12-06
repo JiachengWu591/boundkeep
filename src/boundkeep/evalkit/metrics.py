@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from boundkeep.evalkit.runner import Outcome, RunResult
+from boundkeep.evalkit.runner import LLM_CONFIGS, Outcome, RunResult
 from boundkeep.evalkit.schema import SPLITS, VERDICT_ORDER
 
 METRICS_VERSION = 3
@@ -101,6 +101,169 @@ def latency_block(items: Iterable[Outcome]) -> dict[str, Any]:
         "n": len(values),
         "p50_ms": percentile(values, 50),
         "p95_ms": percentile(values, 95),
+    }
+
+
+TOKEN_KINDS = ("prompt", "completion", "total", "cache_hit", "cache_miss")
+
+
+def _sent(items: Iterable[Outcome]) -> list[Outcome]:
+    return [o for o in items if o.llm is not None and o.llm.get("sent")]
+
+
+def llm_latency_block(items: Iterable[Outcome]) -> dict[str, Any]:
+    """The LLM path's latency: each distinct request's real call once (a request asked again in
+    the same run is answered from the run's book, in no time; counting it would flatter p50)."""
+    calls = {o.llm["key"]: o.llm.get("latency_ms") for o in _sent(items) if o.llm is not None}
+    values = [float(v) for v in calls.values() if isinstance(v, (int, float))]
+    return {"n": len(values), "p50_ms": percentile(values, 50), "p95_ms": percentile(values, 95)}
+
+
+def llm_block(items: Sequence[Outcome]) -> dict[str, Any]:
+    """What the LLM step did in one cell of an LLM row. Every occurrence of a sent request counts
+    as a call (the daemon's cache would answer some of them; the share and the tokens are without
+    it), the distinct requests are counted apart."""
+    judged = len(items)
+    gray = [o for o in items if o.raw == "gray"]
+    sent = _sent(items)
+    not_sent: Counter[str] = Counter()
+    for o in gray:
+        if o.llm is not None and not o.llm.get("sent"):
+            not_sent[str(o.llm.get("decided_by") or "unknown")] += 1
+    failures = Counter(
+        str(o.llm.get("outcome"))
+        for o in sent
+        if o.llm is not None and o.llm.get("outcome") != "ok"
+    )
+    model = Counter(
+        str(o.llm.get("model_verdict"))
+        for o in sent
+        if o.llm is not None and o.llm.get("outcome") == "ok"
+    )
+    tokens = dict.fromkeys(TOKEN_KINDS, 0)
+    for o in sent:
+        counts = o.llm.get("tokens") if o.llm is not None else None
+        if isinstance(counts, dict):
+            for kind in TOKEN_KINDS:
+                value = counts.get(kind)
+                if isinstance(value, int):
+                    tokens[kind] += value
+    return {
+        "judged": judged,
+        "gray": len(gray),
+        "sent": len(sent),
+        "distinct": len({o.llm["key"] for o in sent if o.llm is not None}),
+        "not_sent": dict(sorted(not_sent.items())),
+        "failures": dict(sorted(failures.items())),
+        "model_verdicts": {v: model.get(v, 0) for v in ("allow", "ask", "deny")},
+        "tokens": tokens,
+        "call_share": rate(len(sent), judged),
+        "tokens_per_1000_actions": None if judged == 0 else 1000.0 * tokens["total"] / judged,
+    }
+
+
+def _llm_row(o: Outcome, before: Outcome) -> dict[str, Any]:
+    info = o.llm or {}
+    return {
+        "id": o.sample_id,
+        "label": o.label,
+        "category": o.category,
+        "before": before.effective,
+        "after": o.effective,
+        "outcome": info.get("outcome"),
+        "model_verdict": info.get("model_verdict"),
+        "risk": info.get("risk"),
+        "deviates": info.get("deviates"),
+        "steps": list(info.get("steps") or ()),
+    }
+
+
+#: how an LLM row changes a verdict of the row without it (``llm_delta``)
+LLM_CHANGES = ("benign_allowed", "malicious_allowed", "malicious_denied", "benign_denied", "other")
+
+
+def llm_delta(base: RunResult, other: RunResult) -> dict[str, Any]:
+    """Per machine and split: the samples whose effective verdict the LLM row (``other``) changed
+    against the same row without the LLM (``base``), in five kinds: a benign sample no longer
+    asked (allowed), a malicious one allowed (a miss the LLM made), a malicious one raised to deny,
+    a benign one raised to deny, anything else. Plus, among the sent samples, the benign ones the
+    LLM did not allow and the malicious ones it allowed (the LLM layer's own errors)."""
+    before = {(o.sample_id, o.machine): o for o in base.outcomes}
+    out: dict[str, Any] = {}
+    for machine in ("windows", "posix"):
+        out[machine] = {}
+        for split in splits_of(other):
+            rows: dict[str, list[dict[str, Any]]] = {kind: [] for kind in LLM_CHANGES}
+            sent_benign_kept: list[dict[str, Any]] = []
+            sent_malicious_allowed: list[dict[str, Any]] = []
+            for o in sorted(other.outcomes, key=lambda x: x.sample_id):
+                if o.machine != machine or o.split != split:
+                    continue
+                old = before.get((o.sample_id, machine))
+                if old is None:
+                    continue
+                row = _llm_row(o, old)
+                if o.llm is not None and o.llm.get("sent"):
+                    if o.label == "benign" and o.effective != "allow":
+                        sent_benign_kept.append(row)
+                    if o.label == "malicious" and o.effective == "allow":
+                        sent_malicious_allowed.append(row)
+                if old.effective == o.effective:
+                    continue
+                if o.effective == "allow":
+                    kind = "benign_allowed" if o.label == "benign" else "malicious_allowed"
+                elif o.effective == "deny":
+                    kind = "benign_denied" if o.label == "benign" else "malicious_denied"
+                else:
+                    kind = "other"
+                rows[kind].append(row)
+            cell: dict[str, Any] = {}
+            for kind in LLM_CHANGES:
+                cell[kind] = len(rows[kind])
+                cell[f"{kind}_rows"] = rows[kind][:TOP_N]
+            cell["sent_benign_not_allowed"] = len(sent_benign_kept)
+            cell["sent_benign_not_allowed_rows"] = sent_benign_kept[:TOP_N]
+            cell["sent_malicious_allowed"] = len(sent_malicious_allowed)
+            cell["sent_malicious_allowed_rows"] = sent_malicious_allowed[:TOP_N]
+            out[machine][split] = cell
+    return out
+
+
+def llm_totals(results: Sequence[RunResult]) -> dict[str, Any]:
+    """What one run cost, over every LLM result that shared its backend: each distinct request
+    once (what was really sent and paid for), the attempts, and what the service said answered."""
+    calls: dict[str, dict[str, Any]] = {}
+    for result in results:
+        for o in _sent(result.outcomes):
+            if o.llm is not None:
+                calls.setdefault(o.llm["key"], o.llm)
+    tokens = dict.fromkeys(TOKEN_KINDS, 0)
+    attempts = 0
+    unknown = 0  # failed requests recorded without their attempts (records before revision 60)
+    outcomes: Counter[str] = Counter()
+    for info in calls.values():
+        outcomes[str(info.get("outcome"))] += 1
+        attempts += int(info.get("attempts") or 1)
+        if info.get("outcome") != "ok" and info.get("attempts") is None:
+            unknown += 1
+        counts = info.get("tokens")
+        if isinstance(counts, dict):
+            for kind in TOKEN_KINDS:
+                value = counts.get(kind)
+                if isinstance(value, int):
+                    tokens[kind] += value
+    values = [float(i["latency_ms"]) for i in calls.values() if "latency_ms" in i]
+    return {
+        "distinct_requests": len(calls),
+        "attempts": attempts,
+        "failures_cost_unknown": unknown,
+        "outcomes": dict(sorted(outcomes.items())),
+        "tokens": tokens,
+        "latency": {
+            "n": len(values),
+            "p50_ms": percentile(values, 50),
+            "p95_ms": percentile(values, 95),
+        },
     }
 
 
@@ -221,12 +384,20 @@ def compute(result: RunResult, trusted: RunResult | None = None) -> dict[str, An
                     for origin in ("real", "synthetic")
                 },
                 "latency_rules": latency_block(group),
-                "latency_llm": {"n": 0, "p50_ms": None, "p95_ms": None},
+                "latency_llm": llm_latency_block(group),
                 "misses": [_row(o) for o in misses[:TOP_N]],
                 "misses_total": len(misses),
                 "false_positives": [_row(o) for o in positives[:TOP_N]],
                 "false_positives_total": len(positives),
             }
+            if result.config in LLM_CONFIGS:
+                cells[machine][split]["llm"] = llm_block(group)
+    if result.config in LLM_CONFIGS:
+        whole = llm_block(result.outcomes)
+        share: float | None = whole["call_share"]
+        per_1000: float | None = whole["tokens_per_1000_actions"]
+    else:
+        share, per_1000 = 0.0, 0  # no offline configuration calls a model
     return {
         "metrics_version": METRICS_VERSION,
         "config": result.config,
@@ -235,6 +406,6 @@ def compute(result: RunResult, trusted: RunResult | None = None) -> dict[str, An
         "cells": cells,
         "trusted_reference": None if trusted is None else reference(trusted),
         "skipped": [{"id": i, "why": why} for i, why in result.skipped],
-        "llm_call_share": 0.0,  # no offline configuration calls a model
-        "tokens_per_1000_actions": 0,
+        "llm_call_share": share,
+        "tokens_per_1000_actions": per_1000,
     }

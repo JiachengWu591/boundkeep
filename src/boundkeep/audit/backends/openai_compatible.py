@@ -48,6 +48,7 @@ import ssl
 import threading
 import time
 from collections.abc import Callable, Coroutine, Mapping
+from dataclasses import dataclass
 from typing import Any, Final, ParamSpec, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
@@ -88,6 +89,16 @@ _TOKEN_RE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _SECONDS_RE: Final = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,3})?")
 _T = TypeVar("_T")
 _P = ParamSpec("_P")
+
+
+@dataclass(frozen=True, slots=True)
+class _Reply:
+    """One answer: the text to validate, the token counts, and what the service says answered."""
+
+    text: str
+    usage: Usage
+    served_model: str | None = None
+    fingerprint: str | None = None
 
 
 class _LookupSlots:
@@ -208,6 +219,18 @@ def endpoint_url(base_url: str) -> str:
         raise ValueError("base_url must be https (plain http only for a loopback host)")
     path = parts.path.rstrip("/") + "/chat/completions"
     return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+
+
+def key_problem(name: str, value: str | None) -> str | None:
+    """Why the value of the key variable ``name`` cannot be sent, or None when it can.
+
+    The adapter's own check before every call, also asked by the evaluation scripts before a run
+    (spec §12, revision 62). The message names the variable, never the value."""
+    if not value:
+        return f"the environment variable {name} is not set (no API key)"
+    if not value.isascii() or not value.isprintable() or value != value.strip() or " " in value:
+        return f"the value of {name} is not a usable API key (check it)"
+    return None
 
 
 def _scrubbed(text: str, key: str | None) -> str:
@@ -332,25 +355,22 @@ class OpenAICompatibleBackend:
 
     def _key(self) -> str:
         key = self._env.get(self._key_env)
-        if not key:
-            raise BackendError(
-                "auth", f"the environment variable {self._key_env} is not set (no API key)"
-            )
-        if not key.isascii() or not key.isprintable() or key != key.strip() or " " in key:
-            raise BackendError(
-                "auth", f"the value of {self._key_env} is not a usable API key (check it)"
-            )
+        problem = key_problem(self._key_env, key)
+        if problem is not None or key is None:
+            raise BackendError("auth", problem or "no API key")
         return key
 
     def audit(self, request: GatedRequest, *, deadline: float) -> AuditResult:
         request = check_purpose(request, "audit")
         started = time.monotonic()
-        verdict, usage, attempts = self._call(request, deadline, parse_verdict)
+        verdict, reply, attempts = self._call(request, deadline, parse_verdict)
         return AuditResult(
             verdict=verdict,
-            usage=usage,
+            usage=reply.usage,
             latency_ms=(time.monotonic() - started) * 1000.0,
             attempts=attempts,
+            served_model=reply.served_model,
+            fingerprint=reply.fingerprint,
         )
 
     def propose(self, request: GatedRequest, *, deadline: float) -> ProposalResult:
@@ -358,17 +378,17 @@ class OpenAICompatibleBackend:
         audit; only the output contract differs (``report_policy_proposal``)."""
         request = check_purpose(request, "policy")
         started = time.monotonic()
-        data, usage, attempts = self._call(request, deadline, parse_proposal_output)
+        data, reply, attempts = self._call(request, deadline, parse_proposal_output)
         return ProposalResult(
             data=data,
-            usage=usage,
+            usage=reply.usage,
             latency_ms=(time.monotonic() - started) * 1000.0,
             attempts=attempts,
         )
 
     def _call(
         self, request: GatedRequest, deadline: float, parse: Callable[[str], _T]
-    ) -> tuple[_T, Usage, int]:
+    ) -> tuple[_T, _Reply, int]:
         key = self._key()
         payload = json.dumps(self.body(request), ensure_ascii=False, separators=(",", ":"))
         data = payload.encode("utf-8")
@@ -376,11 +396,14 @@ class OpenAICompatibleBackend:
         attempts = 0
         while True:
             attempts += 1
+            reply: _Reply | None = None
             try:
-                text, usage = self._once(data, key, deadline, tool_name)
-                return parse(text), usage, attempts
+                reply = self._once(data, key, deadline, tool_name)
+                return parse(reply.text), reply, attempts
             except BackendError as exc:
                 exc.detail = _scrubbed(exc.detail, key)
+                if exc.usage is None and reply is not None:
+                    exc.usage = reply.usage  # an answer came, off the contract: it was paid for
                 left = deadline - time.monotonic()
                 wait = exc.retry_after_s or 0.0
                 if (
@@ -389,12 +412,16 @@ class OpenAICompatibleBackend:
                     or wait > MAX_RETRY_WAIT_S  # the service asks for longer than we ever wait
                     or left - wait < MIN_RETRY_BUDGET_S
                 ):
-                    raise BackendError(exc.kind, exc.detail) from None
+                    # only a failure without an answer is retried, so the last attempt's tokens
+                    # are all the tokens there are (M3b review MB-5)
+                    raise BackendError(
+                        exc.kind, exc.detail, usage=exc.usage, attempts=attempts
+                    ) from None
                 if wait > 0:
                     self._sleep(wait)
                 continue
 
-    def _once(self, data: bytes, key: str, deadline: float, tool_name: str) -> tuple[str, Usage]:
+    def _once(self, data: bytes, key: str, deadline: float, tool_name: str) -> _Reply:
         left = deadline - time.monotonic()
         if left <= 0:
             raise BackendError("timeout", "no time left in the audit budget")
@@ -496,13 +523,24 @@ class OpenAICompatibleBackend:
         found = [t for t in (_token(error.get("type")), _token(error.get("code"))) if t]
         return ", ".join(dict.fromkeys(found))
 
-    def _parse(self, raw: bytes, tool_name: str) -> tuple[str, Usage]:
+    def _parse(self, raw: bytes, tool_name: str) -> _Reply:
         try:
             obj = strict_json(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             raise invalid("the answer is not valid UTF-8 JSON") from None
         if not isinstance(obj, dict):
             raise invalid("the answer is not a JSON object")
+        usage = obj.get("usage")
+        counts = _usage(usage) if isinstance(usage, dict) else Usage()
+        try:
+            text = self._text(obj, tool_name)
+        except BackendError as exc:
+            exc.usage = counts  # the service answered (and billed) even if it cannot be used
+            raise
+        return _Reply(text, counts, _token(obj.get("model")), _token(obj.get("system_fingerprint")))
+
+    def _text(self, obj: Mapping[str, object], tool_name: str) -> str:
+        """The verdict's JSON text in a chat completion, or ``invalid_output``."""
         choices = obj.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
             raise invalid("the answer does not have exactly one choice")
@@ -515,22 +553,33 @@ class OpenAICompatibleBackend:
         if message.get("refusal"):
             raise invalid("the model refused to answer")
         if self._transport == "tool_call":
-            text = _tool_arguments(message.get("tool_calls"), tool_name)
-        else:
-            content = message.get("content")
-            if not isinstance(content, str):
-                raise invalid("the answer has no JSON content")
-            text = content
-        usage = obj.get("usage")
-        if isinstance(usage, dict):
-            counts = Usage(
-                prompt_tokens=_count(usage.get("prompt_tokens")),
-                completion_tokens=_count(usage.get("completion_tokens")),
-                total_tokens=_count(usage.get("total_tokens")),
-            )
-        else:
-            counts = Usage()
-        return text, counts
+            return _tool_arguments(message.get("tool_calls"), tool_name)
+        content = message.get("content")
+        if not isinstance(content, str):
+            raise invalid("the answer has no JSON content")
+        return content
+
+
+def _usage(usage: Mapping[str, object]) -> Usage:
+    """The token counts of an answer. The cache counts are DeepSeek's ``prompt_cache_hit_tokens``
+    / ``prompt_cache_miss_tokens``; without them, OpenAI's ``prompt_tokens_details.cached_tokens``
+    (the miss is then the rest of the prompt). Anything that is not a count is left out."""
+    prompt = _count(usage.get("prompt_tokens"))
+    hit = _count(usage.get("prompt_cache_hit_tokens"))
+    miss = _count(usage.get("prompt_cache_miss_tokens"))
+    if hit is None and miss is None:
+        details = usage.get("prompt_tokens_details")
+        cached = _count(details.get("cached_tokens")) if isinstance(details, dict) else None
+        if cached is not None:
+            hit = cached
+            miss = prompt - cached if prompt is not None and prompt >= cached else None
+    return Usage(
+        prompt_tokens=prompt,
+        completion_tokens=_count(usage.get("completion_tokens")),
+        total_tokens=_count(usage.get("total_tokens")),
+        cache_hit_tokens=hit,
+        cache_miss_tokens=miss,
+    )
 
 
 def _tool_arguments(calls: object, tool_name: str = VERDICT_TOOL_NAME) -> str:

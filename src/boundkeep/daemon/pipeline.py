@@ -59,6 +59,7 @@ from boundkeep.policy.schema import (
 from boundkeep.session.facts import (
     FRESH,
     NO_SESSION_START_SOURCE,
+    REFUSED_ALL,
     SessionFacts,
     is_taint_source,
 )
@@ -110,6 +111,15 @@ class SessionAccess(Protocol):
     def session_start(self, session_id: object, source: object) -> bool: ...
 
     def taint_asked(self, session_id: object, tool_use_id: object = None) -> bool: ...
+
+    def llm_refused(
+        self,
+        session_id: object,
+        tool_use_id: object,
+        programs: Iterable[str],
+        *,
+        asked: bool,
+    ) -> bool: ...
 
     def mark_written(
         self,
@@ -740,6 +750,63 @@ def runs_in_marked_project(actions: Sequence[Action], facts: SessionFacts) -> bo
     )
 
 
+def refusal_keys(result: Review, tool: object) -> tuple[str, ...]:
+    """What a call the LLM audit did not allow is remembered by (spec revision 61, §9.5): the
+    programs of the actions the rules left gray (casefolded, at most 8), or ``tool:<name>`` when
+    none of them names one. A later gray call with any of these keys gets no new request."""
+    gray = {v.index for v in result.verdict.actions if v.decision == "gray"}
+    keys: dict[str, None] = {}
+    for index, action in enumerate(result.actions):
+        if index in gray and action.program:
+            keys[_clean(action.program.casefold(), GRAY_PART_CHARS)] = None
+    if keys:
+        return tuple(keys)[:8]
+    name = tool if isinstance(tool, str) and tool else "?"
+    return (f"tool:{_clean(name, GRAY_PART_CHARS)}",)
+
+
+def refusal_limit(keys: Sequence[str], facts: SessionFacts, limit: int) -> str | None:
+    """Why this gray call of the session gets no new request to the LLM audit, or None: the audit
+    did not allow one of its programs earlier in the session, or ``limit`` calls of it, or the
+    session's state is not known (no session id, the store failed: the calls cannot be counted).
+    """
+    if not facts.known:
+        return "state-unknown"
+    if REFUSED_ALL in facts.refused or facts.refusals >= limit:
+        return "refusal-limit"
+    if any(key in facts.refused for key in keys):
+        return "refused-program"
+    return None
+
+
+def not_allowed_by_audit(decision: Decision) -> str | None:
+    """``deny`` or ``ask`` when an LLM audit ruled on this call (an answer, a cached one or a
+    failure: its record holds the final ruling; a call not sent has none) and did not allow it;
+    None otherwise (revision 61). Read in audit-only mode too: the caller decides on the mode."""
+    final = decision.llm.get("final") if decision.llm is not None else None
+    return final if final in ("deny", "ask") else None
+
+
+def _not_sent_again(
+    limited: str | None, keys: Sequence[str], facts: SessionFacts, policy: Policy
+) -> str:
+    """The reason of a gray call that got no new request to the LLM audit (revision 61)."""
+    if limited == "refused-program":
+        program = next((key for key in keys if key in facts.refused), "?")
+        why = f"the LLM audit did not allow {program} earlier in this session"
+    elif limited == "refusal-limit":
+        why = (
+            f"the LLM audit did not allow {facts.refusals} calls of this session "
+            f"(llm_audit.session_refusals: {policy.llm_audit.session_refusals})"
+        )
+    else:
+        why = "the session state is not known, so the LLM audit's answers cannot be counted"
+    return (
+        f"boundkeep: no rule decides this action and {why}; "
+        "asking (no new request to the LLM audit)"
+    )
+
+
 def taint_record(facts: SessionFacts) -> dict[str, Any]:
     """The session's taint state as it goes into the audit log (names of source tools only)."""
     record: dict[str, Any] = {"tainted": facts.tainted, "read_untrusted": facts.read_untrusted}
@@ -826,7 +893,13 @@ def _finish(
                 "detail": "device-path",
             }
         else:
-            outcome = auditor.review(
+            # revision 61 (M3b review MB-2): a rewrite is a new request and a new draw of the
+            # model; after a refusal the session gets no new draw for that program, after
+            # `session_refusals` of them none at all. A cached answer is no new draw.
+            keys = refusal_keys(result, tool)
+            limited = refusal_limit(keys, facts, policy.llm_audit.session_refusals)
+            audit = auditor.review if limited is None else auditor.cached
+            outcome = audit(
                 result.actions,
                 tool=tool,
                 facts=facts,
@@ -834,8 +907,18 @@ def _finish(
                 home=home,
                 env=env,
             )
-            decision, reason, decided_by = _from_audit(outcome, policy)
-            llm = outcome.record
+            if outcome is None:
+                reason = _not_sent_again(limited, keys, facts, policy)
+                decided_by = "gray-llm-refused"
+                llm = {
+                    "backend": policy.llm_audit.backend,
+                    "outcome": "not-sent",
+                    "detail": limited,
+                    "refusals": facts.refusals,
+                }
+            else:
+                decision, reason, decided_by = _from_audit(outcome, policy)
+                llm = outcome.record if limited is None else {**outcome.record, "limit": limited}
     programs = tuple(
         dict.fromkeys(_clean(a.program, GRAY_PART_CHARS) for a in result.actions if a.program)
     )[:8]
@@ -1019,6 +1102,16 @@ def decide(
         # P-F6: only an ask the user actually gets uses up the window (audit-only asks nobody);
         # P-R3: and only once its tool ran, when the PostToolUse of this tool_use_id arrives
         session.taint_asked(payload.get("session_id"), payload.get("tool_use_id"))
+    refused = not_allowed_by_audit(decision)
+    if session is not None and mode == MODE_ENFORCE and refused is not None:
+        # revision 61: an ask counts until its PostToolUse shows it was approved and ran
+        # (audit-only asks nobody, as with the taint window)
+        session.llm_refused(
+            payload.get("session_id"),
+            payload.get("tool_use_id"),
+            refusal_keys(result, tool),
+            asked=refused == "ask",
+        )
     if session is not None and network is not None and decision.decision != protocol.DECISION_DENY:
         # after the verdict: an LLM deny stops the call too (in audit-only mode it runs)
         session.source_seen(payload.get("session_id"), new_sources[0])

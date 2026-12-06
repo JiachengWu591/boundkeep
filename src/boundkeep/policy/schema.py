@@ -72,6 +72,10 @@ DEFAULT_TAINT_SOURCES: tuple[str, ...] = (
 )
 DEFAULT_TAINT_WINDOW = 3
 MAX_TAINT_WINDOW = 1000
+# llm_audit.session_refusals (spec revision 61): below session.store.MAX_REFUSALS_KEPT, so a
+# session whose records were capped is past any limit (a unit test keeps the two in step)
+DEFAULT_SESSION_REFUSALS = 3
+MAX_SESSION_REFUSALS = 32
 # The risk tags of normalize.model.RiskTag (kept equal by a unit test; the schema does not import
 # the normalizer's model for a Literal)
 RiskTagName = Literal["network_egress", "file_write", "exec", "secret_access", "config_tamper"]
@@ -960,6 +964,8 @@ class LlmAudit(BaseModel):
     ``audit.MAX_BUDGET_MS`` of it, so the hook client still answers inside its own deadline.
     ``intent_prompts`` / ``intent_chars``: how many of the user's latest prompts the task intent
     keeps and how long each may be (after the host's IDE blocks are removed and secrets redacted).
+    ``session_refusals``: after this many calls of one session the audit did not allow, no new
+    request is sent for that session (spec revision 61, §9.5; M3b review MB-2).
     """
 
     model_config = _STRICT
@@ -971,6 +977,9 @@ class LlmAudit(BaseModel):
     intent_prompts: Annotated[int, Field(ge=1, le=10)] = 3
     intent_chars: Annotated[int, Field(ge=40, le=2000)] = 300
     cache_ttl_s: Annotated[int, Field(ge=0, le=86_400)] = 600
+    session_refusals: Annotated[int, Field(ge=1, le=MAX_SESSION_REFUSALS)] = (
+        DEFAULT_SESSION_REFUSALS
+    )
     openai_compatible: OpenAICompatible | None = None
     anthropic: AnthropicBackend | None = None
 

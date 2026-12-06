@@ -259,6 +259,16 @@ class _FixedSession:
     def taint_asked(self, session_id: object, tool_use_id: object = None) -> bool:
         return False
 
+    def llm_refused(
+        self,
+        session_id: object,
+        tool_use_id: object,
+        programs: Iterable[str],
+        *,
+        asked: bool,
+    ) -> bool:
+        return False
+
     def mark_written(
         self,
         locations: Iterable[str],

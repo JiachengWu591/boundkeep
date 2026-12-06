@@ -4,7 +4,9 @@ What is stored, and nothing else: per session when it was first and last seen, h
 the taint step the user approved and saw run since the latest call of a taint source (NULL: no
 source so far), the names of the sources (at most ``MAX_SOURCES``) and the ``tool_use_id`` of the
 asks still waiting for their PostToolUse (``pending_asks``, at most ``MAX_PENDING_ASKS`` per
-session; revision 8, P-R3); and, only while an LLM audit is
+session; revision 8, P-R3); the calls the LLM audit did not allow, as the programs of their gray
+actions with the ``tool_use_id`` of an ask (``llm_refusals``, at most ``MAX_REFUSALS_KEPT`` per
+session; revision 61); and, only while an LLM audit is
 configured, the user's latest prompts as ``intent.extract_intent`` leaves them (IDE blocks removed,
 pasted text left out, secrets redacted, cut). Apart from the sessions, the places written by
 sessions that read untrusted content (``session.marks``: canonical keys of project directories or
@@ -57,13 +59,14 @@ from dataclasses import dataclass, replace
 
 from boundkeep.session.facts import (
     NO_SESSION_START_SOURCE,
+    REFUSED_ALL,
     UNKNOWN,
     SessionFacts,
     is_taint_source,
 )
 from boundkeep.session.marks import ALL_LOCATIONS, MAX_MARKS, location_key, within
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 RETENTION_S = 30 * 24 * 3600
 MAX_SESSIONS = 5000
 MAX_SOURCES = 16
@@ -79,6 +82,12 @@ TOUCH_EVERY_S = 3600.0  # last_seen of a session that needs no other write is re
 COUNT_CAP = 1001
 MAX_PENDING_ASKS = 64  # asks of one session still waiting for their PostToolUse (P-R3)
 MAX_TOOL_USE_ID_CHARS = 128
+# Calls of one session the LLM audit did not allow (revision 61): the records kept, above
+# policy.schema.MAX_SESSION_REFUSALS (a unit test keeps the two in step), and per record the
+# programs and their length. Past the cap one record stands for every program (``REFUSED_ALL``).
+MAX_REFUSALS_KEPT = 64
+MAX_REFUSAL_PROGRAMS = 8
+MAX_PROGRAM_CHARS = 128
 # SessionStart sources of a session with a fresh context; any other (resume, compact, fork, a
 # value we do not know) carries an old one (revision 8, P-R9; docs/hook-behavior.md)
 FRESH_SESSION_SOURCES = frozenset({"startup", "clear"})
@@ -102,6 +111,18 @@ _MARKS_TABLE = (
     ") WITHOUT ROWID"
 )
 _MARK_KINDS_COLUMN = "ALTER TABLE project_marks ADD COLUMN kinds TEXT NOT NULL DEFAULT '[]'"
+# tool_use_id: an ask waiting for its PostToolUse (the user approved it and it ran: the record
+# goes); NULL for a deny, an ask without a usable id and the record of every program
+_REFUSALS_TABLE = (
+    "CREATE TABLE IF NOT EXISTS llm_refusals ("
+    " session_id TEXT NOT NULL,"
+    " seq INTEGER NOT NULL,"
+    " tool_use_id TEXT,"
+    " programs TEXT NOT NULL DEFAULT '[]',"
+    " at REAL NOT NULL,"
+    " PRIMARY KEY (session_id, seq)"
+    ") WITHOUT ROWID"
+)
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS sessions ("
     " session_id TEXT PRIMARY KEY,"
@@ -121,6 +142,7 @@ _SCHEMA = (
     _MARKS_TABLE,
     _PENDING_TABLE,
     _MARK_KINDS_COLUMN,
+    _REFUSALS_TABLE,
 )
 # Schema 1 counted every call since the latest source; schema 2 counts the taint step's asks
 # (revision 7, P-F6). An old count says nothing about asks, so every session that read untrusted
@@ -135,6 +157,8 @@ _MIGRATE_1_TO_2 = (
 _MIGRATE_2_TO_3 = (_PENDING_TABLE,)
 # Schema 4 says what kind of call marked a place (revision 9, P-S7); of an old mark it is not known.
 _MIGRATE_3_TO_4 = (_MARK_KINDS_COLUMN,)
+# Schema 5 keeps the calls the LLM audit did not allow (revision 61); there were none before.
+_MIGRATE_4_TO_5 = (_REFUSALS_TABLE,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,7 +267,7 @@ class SessionStore:
         # free pages; the database is small, so the extra writes cost nothing that matters
         conn.execute("PRAGMA secure_delete=ON")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, SCHEMA_VERSION):
+        if version not in (0, 1, 2, 3, 4, SCHEMA_VERSION):
             raise SessionStoreError(
                 f"the session database has schema version {version}, this boundkeep knows "
                 f"{SCHEMA_VERSION}: stop the daemon and delete {os.path.basename(self._path)}*"
@@ -264,6 +288,9 @@ class SessionStore:
                         conn.execute(statement)
                 if current in (1, 2, 3):
                     for statement in _MIGRATE_3_TO_4:
+                        conn.execute(statement)
+                if current in (1, 2, 3, 4):
+                    for statement in _MIGRATE_4_TO_5:
                         conn.execute(statement)
                 conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 conn.execute("COMMIT")
@@ -353,7 +380,7 @@ class SessionStore:
                         "sources) VALUES (?, ?, ?, ?, ?)",
                         (sid, now, now, row[0], row[1]),
                     )
-                facts = _with_marks(_facts(row, window), conn)
+                facts = _with_refusals(_with_marks(_facts(row, window), conn), conn, sid)
                 if source:
                     current = _sources_of(row[1]) if row is not None else []
                     conn.execute(
@@ -413,6 +440,59 @@ class SessionStore:
             return True
         except Exception as exc:  # noqa: BLE001 - reported through last_error
             self._failed("taint ask", exc)
+            return False
+
+    def llm_refused(
+        self,
+        session_id: object,
+        tool_use_id: object,
+        programs: Iterable[str],
+        *,
+        asked: bool,
+    ) -> bool:
+        """The LLM audit did not allow this call of the session (spec revision 61, §9.5): its final
+        ruling was a deny, or an ask (``asked``) that counts until the PostToolUse of the same
+        ``tool_use_id`` shows the user approved it and it ran (``tool_result``). An ask without a
+        usable id counts for good. ``programs``: the gray actions' programs (``tool:<name>`` when
+        none has one). Past ``MAX_REFUSALS_KEPT`` records one record stands for every program.
+        False when nothing was recorded."""
+        sid = usable_session_id(session_id)
+        if sid is None:
+            return False
+        tuid = _usable_tool_use_id(tool_use_id) if asked else None
+        names = _refusal_programs(programs)
+        try:
+            now = self._clock()
+            with self._transaction() as conn:
+                # a row of its own, so that cleanup keeps the records as long as the session
+                conn.execute(
+                    "INSERT INTO sessions (session_id, first_seen, last_seen, taint_asks, "
+                    "sources) VALUES (?, ?, ?, NULL, '[]') "
+                    "ON CONFLICT (session_id) DO UPDATE SET last_seen = excluded.last_seen",
+                    (sid, now, now),
+                )
+                count, last = conn.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(seq), 0) FROM llm_refusals WHERE session_id = ?",
+                    (sid,),
+                ).fetchone()
+                if count >= MAX_REFUSALS_KEPT - 1:
+                    # no record of its own any more: one stands for every program, for good
+                    every = json.dumps([REFUSED_ALL])
+                    there = conn.execute(
+                        "SELECT 1 FROM llm_refusals WHERE session_id = ? AND programs = ?",
+                        (sid, every),
+                    ).fetchone()
+                    if there is not None:
+                        return True
+                    tuid, names = None, every
+                conn.execute(
+                    "INSERT INTO llm_refusals (session_id, seq, tool_use_id, programs, at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (sid, last + 1, tuid, names, now),
+                )
+            return True
+        except Exception as exc:  # noqa: BLE001 - reported through last_error
+            self._failed("llm refusal", exc)
             return False
 
     def mark_written(
@@ -534,29 +614,40 @@ class SessionStore:
     ) -> bool:
         """A PostToolUse: a source's result marks the session again (the window restarts now);
         the result of an ask of the taint step (``taint_asked`` with this ``tool_use_id``) uses up
-        one call of the window: the user approved it and the tool ran (revision 8, P-R3)."""
+        one call of the window: the user approved it and the tool ran (revision 8, P-R3). An ask
+        of the LLM audit with this ``tool_use_id`` (``llm_refused``) was approved and ran: it is
+        not a refusal (revision 61)."""
         sid = usable_session_id(session_id)
         name = tool if isinstance(tool, str) else ""
         if sid is None:
             return False
-        if is_taint_source(name, sources):
-            return self._mark_source(sid, name, "tool result")
+        source = is_taint_source(name, sources)
+        done = self._mark_source(sid, name, "tool result") if source else True
         tuid = _usable_tool_use_id(tool_use_id)
         if tuid is None:
-            return True
+            return done
         try:
             with self._transaction() as conn:
-                gone = conn.execute(
-                    "DELETE FROM pending_asks WHERE session_id = ? AND tool_use_id = ?",
+                conn.execute(
+                    "DELETE FROM llm_refusals WHERE session_id = ? AND tool_use_id = ?",
                     (sid, tuid),
-                ).rowcount
+                )
+                # a source's result has just cleared the waiting asks: nothing to count
+                gone = (
+                    0
+                    if source
+                    else conn.execute(
+                        "DELETE FROM pending_asks WHERE session_id = ? AND tool_use_id = ?",
+                        (sid, tuid),
+                    ).rowcount
+                )
                 if gone:
                     conn.execute(
                         "UPDATE sessions SET taint_asks = taint_asks + 1 WHERE session_id = ? "
                         "AND taint_asks IS NOT NULL AND taint_asks < ?",
                         (sid, COUNT_CAP),
                     )
-            return True
+            return done
         except Exception as exc:  # noqa: BLE001 - reported through last_error
             self._failed("tool result", exc)
             return False
@@ -687,7 +778,7 @@ class SessionStore:
                     "SELECT taint_asks, sources, last_seen FROM sessions WHERE session_id = ?",
                     (sid,),
                 ).fetchone()
-                facts = _with_marks(_facts(row, window), conn)
+                facts = _with_refusals(_with_marks(_facts(row, window), conn), conn, sid)
                 if intents > 0:
                     facts = _with_intents(facts, conn, sid, intents)
             return facts
@@ -727,6 +818,11 @@ class SessionStore:
                     "DELETE FROM pending_asks WHERE at < ? OR session_id NOT IN "
                     "(SELECT session_id FROM sessions)",
                     (cutoff,),
+                )
+                # with their session only (llm_refused gives the session a row and refreshes it)
+                conn.execute(
+                    "DELETE FROM llm_refusals WHERE session_id NOT IN "
+                    "(SELECT session_id FROM sessions)"
                 )
             return gone
         except Exception as exc:  # noqa: BLE001 - reported through last_error
@@ -800,6 +896,16 @@ class UnavailableStore:
     def taint_asked(self, session_id: object, tool_use_id: object = None) -> bool:
         return False
 
+    def llm_refused(
+        self,
+        session_id: object,
+        tool_use_id: object,
+        programs: Iterable[str],
+        *,
+        asked: bool,
+    ) -> bool:
+        return False
+
     def mark_written(
         self,
         locations: Iterable[str],
@@ -869,6 +975,40 @@ def _with_marks(facts: SessionFacts, conn: sqlite3.Connection) -> SessionFacts:
     ).fetchall()
     marks = tuple(str(r[0]) for r in rows if isinstance(r[0], str))
     return replace(facts, marks=marks, marks_known=True)
+
+
+def _refusal_programs(programs: Iterable[str]) -> str:
+    """At most ``MAX_REFUSAL_PROGRAMS`` printable names as JSON; none at all stands for every
+    program (the pipeline always names one: a record that names nothing must not match nothing)."""
+    out: dict[str, None] = {}
+    for program in programs:
+        if not isinstance(program, str) or not program:
+            continue
+        name = "".join(ch if ch.isprintable() else "?" for ch in program[:MAX_PROGRAM_CHARS])
+        out[name] = None
+        if len(out) >= MAX_REFUSAL_PROGRAMS:
+            break
+    return json.dumps(list(out) or [REFUSED_ALL], ensure_ascii=True)
+
+
+def _with_refusals(facts: SessionFacts, conn: sqlite3.Connection, sid: str) -> SessionFacts:
+    """``facts`` with the calls of session ``sid`` the LLM audit did not allow (revision 61). A
+    record that cannot be read stands for every program (fail closed)."""
+    rows = conn.execute(
+        "SELECT programs FROM llm_refusals WHERE session_id = ? ORDER BY seq LIMIT ?",
+        (sid, MAX_REFUSALS_KEPT + 1),
+    ).fetchall()
+    refused: dict[str, None] = {}
+    for (raw,) in rows:
+        try:
+            names = json.loads(raw) if isinstance(raw, str) else None
+        except ValueError:
+            names = None
+        if not isinstance(names, list) or not names:
+            names = [REFUSED_ALL]
+        for name in names:
+            refused[name if isinstance(name, str) and name else REFUSED_ALL] = None
+    return replace(facts, refused=tuple(refused), refusals=len(rows))
 
 
 def _with_intents(

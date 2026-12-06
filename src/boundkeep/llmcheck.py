@@ -97,6 +97,11 @@ def run(args: argparse.Namespace) -> int:
         result = backend.audit(request, deadline=started + budget_s)
     except BackendError as exc:
         console.out(f"llm check: FAILED: {exc.kind}: {exc.detail}")
+        spent = exc.usage.as_record() if exc.usage is not None else {}
+        if exc.attempts is not None or spent:
+            tried = f"{exc.attempts} attempt(s)" if exc.attempts is not None else "attempts unknown"
+            counted = ", ".join(f"{k} {v}" for k, v in spent.items()) or "none reported"
+            console.out(f"  spent: {tried}; tokens: {counted}")
         return EXIT_PROBLEM
     except Exception as exc:  # noqa: BLE001 - an adapter bug is a failed check, not a traceback
         console.out(f"llm check: FAILED: internal: {type(exc).__name__}")
@@ -114,5 +119,11 @@ def run(args: argparse.Namespace) -> int:
     tokens = result.usage.as_record()
     shown = ", ".join(f"{k} {v}" for k, v in tokens.items()) if tokens else "not reported"
     console.out(f"  tokens: {shown}")
+    # what answered: the same model name can stand for another model version later (M3b); a
+    # name that is not a short plain token is not kept, so "not reported" may mean that (MB-7)
+    served = result.served_model or "not reported, or not a short plain name"
+    if result.fingerprint:
+        served += f", fingerprint {result.fingerprint}"
+    console.out(f"  served by: {served}")
     console.out("llm check: ok")
     return EXIT_OK

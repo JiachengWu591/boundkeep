@@ -269,7 +269,8 @@ def test_gray_counts_as_an_ask_without_an_llm(config: str) -> None:
     assert runner.effective_verdict("error", config) == "ask"
     assert runner.effective_verdict("allow", config) == "allow"
     assert runner.effective_verdict("deny", config) == "deny"
-    with pytest.raises(ValueError, match="cannot run"):
+    # M3b: in an LLM row the daemon's decision is the verdict (test_m3b_llm_eval.py)
+    with pytest.raises(ValueError, match="decision is the verdict"):
         runner.effective_verdict("allow", "rules+LLM")
 
 
@@ -281,9 +282,12 @@ def test_powershell_samples_are_skipped_not_counted_without_the_helper() -> None
 
 
 def test_unavailable_configurations_do_not_run() -> None:
+    # M3b: the LLM rows run with a backend (test_m3b_llm_eval.py), never without one
     for name in ("rules+LLM", "rules+LLM+taint"):
-        with pytest.raises(ValueError, match="not available"):
+        with pytest.raises(ValueError, match="needs an LLM backend"):
             runner.run([], config=name)
+    with pytest.raises(ValueError, match="not available"):
+        runner.run([], config="rules+magic")
     assert runner.OFFLINE_CONFIGS == ("rules-only", "rules+taint")
     with pytest.raises(ValueError, match="rules\\+taint"):
         runner.run([], config="rules-only", taint_all=True)
@@ -403,7 +407,7 @@ def test_the_report_has_four_ablation_rows_and_a_limitations_section() -> None:
     for name in runner.CONFIGS:
         assert f"| {name} |" in md
     assert "| rules+taint | 这次运行没有测 |" in md  # only rules-only was computed here
-    assert "未运行（M3b）" in md
+    assert report.LLM_NOT_RUN in md  # M3b: no --llm-config and no --replay in this run
     assert "## 局限性" in md
     assert "windows / test" in md
     assert "posix / dev" in md
@@ -493,7 +497,7 @@ def test_run_eval_writes_the_report(tmp_path: Path) -> None:
     assert "| rules+taint | 已运行 |" in text
     assert "## rules+taint 相对 rules-only 的变化" in text
     assert "## 参考：每个样本都在刚读过不可信内容的会话里" in text
-    assert "未运行（M3b）" in text
+    assert report.LLM_NOT_RUN in text  # M3b: no --llm-config and no --replay in this run
 
 
 # ----------------------------------------------------------- runs_repo_code, trusted reference

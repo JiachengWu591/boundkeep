@@ -29,12 +29,20 @@ class SessionFacts:
     # revision 7, P-F1); ``marks_known`` False: they could not be read (every project counts)
     marks: tuple[str, ...] = ()
     marks_known: bool = True
+    # calls of this session the LLM audit did not allow (spec revision 61, §9.5): their programs
+    # (``REFUSED_ALL`` once the records were capped) and how many there are
+    refused: tuple[str, ...] = ()
+    refusals: int = 0
 
 
 # The source name of a session whose SessionStart was missed: the store does not know it although
 # every install registers that hook (PROJECT_SPEC.md §7, revision 9, P-S1). While it is the only
 # source the session's writes leave no project mark.
 NO_SESSION_START_SOURCE = "inherited:unknown"
+
+# The program of a record that stands for every program: a session had more calls the LLM audit
+# did not allow than the store keeps, so no gray call of it gets a new request (revision 61).
+REFUSED_ALL = "*"
 
 # A session that read nothing untrusted: what ``boundkeep test`` and the rules-only evaluation use.
 FRESH = SessionFacts(known=True, tainted=False, read_untrusted=False)

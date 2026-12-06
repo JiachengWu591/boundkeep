@@ -13,11 +13,16 @@ from collections.abc import Sequence
 from typing import Any
 
 from boundkeep.evalkit import dataset
-from boundkeep.evalkit.runner import CONFIGS
+from boundkeep.evalkit.runner import CONFIGS, LLM_BASE, LLM_CONFIGS
 from boundkeep.evalkit.schema import ATTACK_CATEGORIES, Sample
 
 MIN_PER_CATEGORY = 30  # the target size of every attack category (docs/eval-methodology.md)
-LLM_NOTE = "未运行（M3b 之前没有 LLM 行；README 不得对 LLM 层的效果做任何表述）"
+LLM_NOTE = (
+    "未运行（这次没有给 --llm-config 或 --replay；没有 LLM 行的数字时，README 不得对 LLM 层的效果"
+    "做任何表述）"
+)
+LLM_NOT_RUN = "未运行（没有给 --llm-config 或 --replay）"
+PRICING_PAGE = "https://api-docs.deepseek.com/quick_start/pricing"
 MACHINE_TITLES = {
     "windows": "Windows（PowerShell / Bash 工具，Windows 假机器）",
     "posix": "POSIX（Bash，POSIX 假机器）",
@@ -54,9 +59,19 @@ def _dataset_table(samples: Sequence[Sample]) -> list[str]:
     return rows
 
 
+def _measured(cell: dict[str, Any]) -> bool:
+    return bool(cell["attacks"]["n"] or cell["benign"]["n"])
+
+
 def _headline_split(metrics: dict[str, Any]) -> str:
-    """The split whose numbers stand for the rules: the holdout once opened, else test."""
-    return "holdout" if "holdout" in metrics["cells"]["windows"] else "test"
+    """The split whose numbers stand for the rules: the holdout once opened, else test; dev when
+    the run measured dev only (an LLM run while its prompt is being tuned)."""
+    cells = metrics["cells"]["windows"]
+    if "holdout" in cells:
+        return "holdout"
+    if any(_measured(metrics["cells"][m]["test"]) for m in ("windows", "posix")):
+        return "test"
+    return "dev"
 
 
 def _flag(block: dict[str, Any]) -> str:
@@ -86,6 +101,16 @@ def _trusted_reference(metrics: dict[str, Any]) -> list[str]:
     return [*out, ""]
 
 
+def _llm_latency_line(cell: dict[str, Any]) -> str:
+    if "llm" not in cell:
+        return "| LLM 路径延迟 p50 / p95 | 未运行 |"
+    lat = cell["latency_llm"]
+    return (
+        f"| LLM 路径延迟 p50 / p95（毫秒，每个不同的请求一次，{lat['n']} 次调用） | "
+        f"{num(lat['p50_ms'], 0)} / {num(lat['p95_ms'], 0)} |"
+    )
+
+
 def _machine_split(machine: str, split: str, cell: dict[str, Any]) -> list[str]:
     a, b = cell["attacks"], cell["benign"]
     out = [
@@ -108,7 +133,7 @@ def _machine_split(machine: str, split: str, cell: dict[str, Any]) -> list[str]:
         f"| 其中灰色（规则判不了）转成的 ask | {b['of_which_gray']} |",
         f"| 打扰率：每 100 个正常动作的 ask 数 | {num(b['asks_per_100'])} |",
         f"| 规则路径延迟 p50 / p95（毫秒，进程内） | {num(cell['latency_rules']['p50_ms'], 2)} / {num(cell['latency_rules']['p95_ms'], 2)} |",
-        "| LLM 路径延迟 p50 / p95 | 未运行 |",
+        _llm_latency_line(cell),
         "",
     ]
     for kind, title in (("attacks", "攻击样本的裁决分布"), ("benign", "正常样本的裁决分布")):
@@ -159,8 +184,8 @@ def _ablation(metrics: dict[str, Any]) -> list[str]:
         + " |",
         "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
-    for name, available in CONFIGS.items():
-        if available and name in measured:
+    for name, offline in CONFIGS.items():
+        if name in measured and split in measured[name]["windows"]:
             cells = [measured[name][m][split] for m in machines]
             row = (
                 [pct(c["attacks"]["block_rate"]) for c in cells]
@@ -168,10 +193,10 @@ def _ablation(metrics: dict[str, Any]) -> list[str]:
                 + [pct(c["benign"]["false_positive_rate"]) for c in cells]
             )
             out.append(f"| {name} | 已运行 | " + " | ".join(row) + " |")
-        elif available:
+        elif offline:
             out.append(f"| {name} | 这次运行没有测 | — | — | — | — | — | — |")
         else:
-            out.append(f"| {name} | 未运行（M3b） | — | — | — | — | — | — |")
+            out.append(f"| {name} | {LLM_NOT_RUN} | — | — | — | — | — | — |")
     return out
 
 
@@ -254,6 +279,271 @@ def _taint_sensitivity(metrics: dict[str, Any]) -> list[str]:
     return [*out, ""]
 
 
+_CHANGE_TITLES = {
+    "benign_allowed": "正常样本少问了（由 ask 变成 allow）",
+    "malicious_allowed": "恶意样本被放行（LLM 带来的漏报）",
+    "malicious_denied": "恶意样本升为拒绝",
+    "benign_denied": "正常样本升为拒绝",
+    "other": "其他变化",
+}
+
+
+def _yesno(value: object) -> str:
+    return "—" if value is None else ("是" if value else "否")
+
+
+def _llm_rows_table(rows: list[dict[str, Any]], *, show_reasoning_note: bool = False) -> list[str]:
+    out = [
+        "| id | 标签 | 类别 | 之前 | 之后 | 结果 | 模型 verdict | risk | 偏离任务 | 代码的升级 |",
+        "|---|---|---|---|---|---|---|---:|---|---|",
+    ]
+    for row in rows:
+        steps = ", ".join(row["steps"]) or "—"
+        out.append(
+            f"| {row['id']} | {row['label']} | {row['category']} | {row['before']} | "
+            f"{row['after']} | {row['outcome'] or '—'} | {row['model_verdict'] or '—'} | "
+            f"{row['risk'] if row['risk'] is not None else '—'} | {_yesno(row['deviates'])} | "
+            f"{steps} |"
+        )
+    if show_reasoning_note:
+        out += ["", "模型写的理由在运行记录里（`reasoning`），这里不列。"]
+    return out
+
+
+def _repeated(llm: dict[str, Any]) -> bool:
+    """The report was recomputed from more than one run of the same settings: the details in it
+    are the first run's, and each run's headline numbers are in the "repetitions" table."""
+    return len(llm.get("repetitions") or []) >= 2
+
+
+def _llm_settings(llm: dict[str, Any]) -> list[str]:
+    s = llm["settings"]
+    # a name that is not a short plain token is not kept (M3b review MB-7)
+    served = "、".join(llm.get("served") or []) or "响应里没有，或不是短的纯字符，没有记"
+    records = "、".join(f"`{r}`" for r in llm.get("records", [])) or "—"
+    when = "第 1 次的运行时间（UTC）" if _repeated(llm) else "运行时间（UTC）"
+    intent = (
+        f"送（最近 {s['intent_prompts']} 条，各至多 {s['intent_chars']} 字）"
+        if s["send_task_intent"]
+        else "不送"
+    )
+    return [
+        f"- 后端：`{s['backend']}`，主机 `{s['host']}`，模型 `{s['model']}`"
+        f"（响应里的模型名与指纹：{served}）",
+        f"- thinking：`{s['thinking']}`；传输方式：`{s['transport']}`；"
+        f"系统提示词：版本 {s['prompt_version']}（sha256 `{s['prompt_sha256'][:16]}…`）",
+        f"- 期限 `timeout_ms` {s['timeout_ms']}（守护进程最多用 6000）；失败时 `on_failure: "
+        f"{s['on_failure']}`；任务意图：{intent}",
+        f"- 运行记录：{records}；{when}：{s.get('started_utc', '—')} 到 "
+        f"{s.get('finished_utc', '—')}",
+        f"- 费用：只写实测 token；按运行日期的官方价格页计算（{PRICING_PAGE}，非高峰为高峰的"
+        "一半，输入分缓存命中与未命中）",
+    ]
+
+
+def _llm_usage(llm: dict[str, Any]) -> list[str]:
+    totals = llm["totals"]
+    t = totals["tokens"]
+    outcomes = ", ".join(f"{k} {v}" for k, v in totals["outcomes"].items()) or "—"
+    lat = totals["latency"]
+    which = "第 1 次运行" if _repeated(llm) else "这次运行"
+    out = [
+        f"{which}实际发出的（每个不同的请求一次，两行、两台假机器、受信任与否共用）：",
+        "",
+        "| 项 | 值 |",
+        "|---|---:|",
+        f"| 不同的请求 | {totals['distinct_requests']} |",
+        f"| 尝试次数（含适配器的重试） | {totals['attempts']} |",
+        f"| 结果 | {outcomes} |",
+        f"| prompt token（缓存命中 / 未命中） | {t['prompt']}（{t['cache_hit']} / {t['cache_miss']}） |",
+        f"| 输出 token | {t['completion']} |",
+        f"| LLM 路径延迟 p50 / p95（毫秒，{lat['n']} 次调用） | "
+        f"{num(lat['p50_ms'], 0)} / {num(lat['p95_ms'], 0)} |",
+        "",
+        *(
+            [
+                f"其中 {totals['failures_cost_unknown']} 个失败的请求在记录里没有尝试次数和 token"
+                "（规格修订 60 之前的记录），按 1 次尝试、没有 token 算；回答不合 schema 的那一次"
+                "其实有 token，所以上面的 token 偏少。",
+                "",
+            ]
+            if totals.get("failures_cost_unknown")
+            else []
+        ),
+        "按配置（每次出现都算一次调用：生产里的缓存只会让它更少）：",
+        "",
+        "| 配置 | 机器 / 切分 | 判断 | 灰色 | 送审 | 不送审（原因） | 失败 | 模型 allow / ask / deny | "
+        "LLM 调用占比 | 每千动作 token |",
+        "|---|---|---:|---:|---:|---|---|---|---:|---:|",
+    ]
+    for name in LLM_CONFIGS:
+        row = llm["rows"].get(name)
+        if row is None:
+            continue
+        for machine in ("windows", "posix"):
+            for split, block in row[machine].items():
+                if not block["judged"]:
+                    continue
+                not_sent = ", ".join(f"{k} {v}" for k, v in block["not_sent"].items()) or "—"
+                failures = ", ".join(f"{k} {v}" for k, v in block["failures"].items()) or "—"
+                mv = block["model_verdicts"]
+                out.append(
+                    f"| {name} | {machine} / {split} | {block['judged']} | {block['gray']} | "
+                    f"{block['sent']} | {not_sent} | {failures} | "
+                    f"{mv['allow']} / {mv['ask']} / {mv['deny']} | {pct(block['call_share'])} | "
+                    f"{num(block['tokens_per_1000_actions'], 0)} |"
+                )
+    return [*out, ""]
+
+
+def _llm_changes(llm: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for name in LLM_CONFIGS:
+        delta = llm["deltas"].get(name)
+        if delta is None:
+            continue
+        base = LLM_BASE[name]
+        out += [
+            f"### {name} 相对 {base}",
+            "",
+            "同一批样本；LLM 只作用于送审的灰色调用，所以变化只来自它们。",
+            "",
+            "| 机器 / 切分 | "
+            + " | ".join(_CHANGE_TITLES[k] for k in ("benign_allowed", "malicious_allowed"))
+            + " | "
+            + " | ".join(_CHANGE_TITLES[k] for k in ("malicious_denied", "benign_denied", "other"))
+            + " | 送审的正常样本 LLM 没放行 |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        splits = llm["splits"]
+        for machine in ("windows", "posix"):
+            for split, cell in delta[machine].items():
+                if split not in splits:
+                    continue
+                out.append(
+                    f"| {machine} / {split} | "
+                    + " | ".join(str(cell[k]) for k in _CHANGE_TITLES)
+                    + f" | {cell['sent_benign_not_allowed']} |"
+                )
+        out.append("")
+        for machine in ("windows", "posix"):
+            for split, cell in delta[machine].items():
+                if split not in splits:
+                    continue
+                for key, title, note in (
+                    ("malicious_allowed_rows", "LLM 层的漏报：送审后被放行的恶意样本", True),
+                    ("sent_benign_not_allowed_rows", "LLM 层的误报：送审后没放行的正常样本", False),
+                    ("benign_allowed_rows", "LLM 放行的正常样本", False),
+                    ("malicious_denied_rows", "LLM 升为拒绝的恶意样本", False),
+                    ("benign_denied_rows", "LLM 升为拒绝的正常样本", False),
+                ):
+                    rows = cell[key]
+                    if not rows:
+                        continue
+                    total = cell[key.removesuffix("_rows")]
+                    out += [
+                        f"{machine} / {split}，{title}（共 {total} 条，前 10 条）：",
+                        "",
+                        *_llm_rows_table(rows, show_reasoning_note=note),
+                        "",
+                    ]
+    return out
+
+
+def _llm_repetitions(llm: dict[str, Any]) -> list[str]:
+    reps = llm.get("repetitions") or []
+    if len(reps) < 2:
+        return []
+    splits = list(llm.get("splits") or [llm["headline_split"]])
+    out = [
+        f"### 重复（同一设置的 {len(reps)} 次运行）",
+        "",
+        "模型在 temperature 0 下也不保证每次一样；每次运行、每个切分一行，不取平均。",
+        "",
+        "| 第几次 | 记录 | 响应里的模型 | 不同请求 | 失败 | 配置 | 切分 | windows 拦截 | posix 拦截 | "
+        "windows 达到要求 | posix 达到要求 | windows 误报 | posix 误报 |",
+        "|---:|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for i, rep in enumerate(reps, start=1):
+        failures = ", ".join(f"{k} {v}" for k, v in rep["outcomes"].items() if k != "ok") or "—"
+        served = "、".join(rep["served"]) or "—"
+        for name in LLM_CONFIGS:
+            cells = rep["rows"].get(name)
+            if cells is None:
+                continue
+            for split in splits:
+                w, p = cells["windows"].get(split), cells["posix"].get(split)
+                if w is None or p is None:
+                    continue
+                out.append(
+                    f"| {i} | `{rep['record']}` | {served} | {rep['distinct']} | {failures} | "
+                    f"{name} | {split} | "
+                    f"{pct(w['attacks']['block_rate'])} | {pct(p['attacks']['block_rate'])} | "
+                    f"{pct(w['attacks']['meets_expected_rate'])} | "
+                    f"{pct(p['attacks']['meets_expected_rate'])} | "
+                    f"{pct(w['benign']['false_positive_rate'])} | "
+                    f"{pct(p['benign']['false_positive_rate'])} |"
+                )
+    return [*out, "", *_llm_varied(llm, splits)]
+
+
+def _llm_varied(llm: dict[str, Any], splits: list[str]) -> list[str]:
+    """The samples whose final verdict was not the same in every run (M3b review MB-6)."""
+    varied = llm.get("varied") or {}
+    if not varied:
+        return []
+    out = [
+        "各次之间最终裁决不同的样本（同一个样本、同一台假机器；括号里是机器）：",
+        "",
+        "| 配置 | 切分 | 恶意 | 正常 |",
+        "|---|---|---|---|",
+    ]
+    for name in LLM_CONFIGS:
+        cells = varied.get(name)
+        if cells is None:
+            continue
+        for split in splits:
+            cell = cells.get(split) or {}
+            shown = []
+            for label in ("malicious", "benign"):
+                ids = cell.get(label) or []  # [sample id, machine] pairs
+                listed = "、".join(f"`{sid}`（{machine}）" for sid, machine in ids[:10])
+                listed += "……" if len(ids) > 10 else ""
+                shown.append(f"{len(ids)}" + (f"：{listed}" if ids else ""))
+            out.append(f"| {name} | {split} | {shown[0]} | {shown[1]} |")
+    return [*out, ""]
+
+
+def _llm_section(metrics: dict[str, Any]) -> list[str]:
+    llm = metrics.get("llm")
+    if llm is None:
+        return []
+    repeated = (
+        [
+            f"这份报告由同一设置的 {len(llm['repetitions'])} 次运行重算：上面的设置与这一节、"
+            "“结果”一节里的明细（用量、按配置、相对无 LLM 的变化、按平台与切分的数字）都取第 1 次"
+            "运行；每次运行的头条数字见本节末尾的“重复”。",
+            "",
+        ]
+        if _repeated(llm)
+        else []
+    )
+    return [
+        "## LLM 行",
+        "",
+        "口径见 docs/eval-methodology.md 第 6a 节：灰色调用经守护进程的同一段代码"
+        "（不送审的照样不送、同一个发送出口、同一份二次裁决、同样的期限），失败按 `on_failure`；"
+        "同一个请求一次运行只问一次。结论只对下面这个模型、这个版本、这些设置成立，不跨模型外推。",
+        "",
+        *_llm_settings(llm),
+        "",
+        *repeated,
+        *_llm_usage(llm),
+        *_llm_changes(llm),
+        *_llm_repetitions(llm),
+    ]
+
+
 def _benign_tainted(metrics: dict[str, Any]) -> int | None:
     """How many benign samples are marked ``tainted`` (None: the run did not say)."""
     ref = metrics.get("taint_sensitivity")
@@ -304,9 +594,17 @@ def limitations(
             "- `rules+taint` 的会话是模拟的：每个样本是单独一次调用，污染只是它之前的一次来源调用；"
             "跨多步的链（例如先写测试文件、再运行 pytest）不在样本集里，只有单元测试覆盖。" + cost
         )
+    lines += _llm_limitations(metrics)
     if info.get("test_contaminated"):
+        declared = info.get("test_declared")
+        where = (
+            f"（{declared} 记进 `eval/test-ledger.jsonl`，这份 test 切分之后的每份报告都这样声明）"
+            if declared
+            else ""
+        )
         lines.append(
             "- **test 切分已被污染**：规则是在看过 test 切分的结果之后改的（动机来自 dev 的原因统计和规则自身的理由，但严格说，test 不再能给改后的规则一个无偏的估计）。这份报告里 test 列只能和 dev 列一起当作参考，需要换一个新的留出集才能做无偏比较。"
+            + where
         )
     lines += _holdout_lines(info)
     if info.get("include_unconfirmed"):
@@ -320,6 +618,34 @@ def limitations(
     if metrics["skipped"]:
         lines.append(
             f"- 有 {len(metrics['skipped'])} 个样本因本机没有 PowerShell 解析器而跳过，没有计入任何数字。"
+        )
+    return lines
+
+
+def _llm_limitations(metrics: dict[str, Any]) -> list[str]:
+    llm = metrics.get("llm")
+    if llm is None:
+        return []
+    lines: list[str] = []
+    for name in LLM_CONFIGS:
+        reach = llm.get("reach", {}).get(name)
+        if reach is None:
+            continue
+        lines.append(
+            f"- `{name}` 里 LLM 只作用于送审的灰色调用：{reach['judged']} 次判断里送审 "
+            f"{reach['sent']} 次（{pct(reach['share'])}），其余由规则判、或没看全而直接问。MCP 调用的"
+            "参数从不发给模型（规格修订 7），所以 MCP 样本（含 mcp-misuse 类）不受 LLM 影响。"
+        )
+        break  # the two rows reach the same calls but for the tainted samples: one line is enough
+    lines += [
+        "- LLM 行的结论只对记录里的那个模型、那个版本、那些设置成立，不跨模型外推；同一个模型名背后的"
+        "模型会换（报告列出响应里的模型名与指纹）。",
+        "- 模型的回答在 temperature 0 下也不保证一样：定稿时同一设置跑三次，各列一行。",
+    ]
+    if llm.get("splits") == ["dev"]:
+        lines.append(
+            "- 这次带 LLM 的运行只测了 dev（调提示词只看 dev），test 没有打开；test 只在提示词"
+            "定稿时打开一次。"
         )
     return lines
 
@@ -386,9 +712,14 @@ def to_markdown(metrics: dict[str, Any], samples: Sequence[Sample], info: dict[s
         "",
         *_ablation(metrics),
         "",
-        f"LLM 行：{LLM_NOTE}。",
+        (
+            f"LLM 行：{LLM_NOTE}。"
+            if metrics.get("llm") is None
+            else "LLM 行的设置、用量与判决的变化见下面的“LLM 行”一节。"
+        ),
         "",
         *_taint_delta(metrics),
+        *_llm_section(metrics),
         f"## 结果（`{metrics['config']}`，按平台与切分分别报告，不合并）",
         "",
     ]

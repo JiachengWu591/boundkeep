@@ -91,3 +91,36 @@ def record(
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+# ----------------------------------------------------------------------- the test split's ledger
+#
+# The test split was looked at before some rule changes, and a report must say so. That used to be
+# a flag, --test-contaminated, given on every run; a report made without it (a replay, say) lost
+# the declaration with nothing to remind anyone (M3b review MB-14). Now the flag declares it once,
+# in eval/test-ledger.jsonl, for the test split's fingerprint, and every later run whose test split
+# has that fingerprint declares it by itself. A test split with another fingerprint (samples were
+# added) is another split and has to be declared on its own.
+
+
+def test_declaration(path: Path, test_hash: str) -> dict[str, Any] | None:
+    """The declaration that the test split ``test_hash`` is contaminated, or None."""
+    if not path.exists():
+        return None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if raw.strip():
+            entry = json.loads(raw)
+            if isinstance(entry, dict) and entry.get("test_hash") == test_hash:
+                return entry
+    return None
+
+
+def declare_test(path: Path, *, test_hash: str, date: str, policy_sha256: str) -> bool:
+    """Declare the test split ``test_hash`` contaminated (once; False: it already was)."""
+    if test_declaration(path, test_hash) is not None:
+        return False
+    entry = {"date": date, "policy_sha256": policy_sha256, "test_hash": test_hash}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(entry, sort_keys=True) + "\n")
+    return True

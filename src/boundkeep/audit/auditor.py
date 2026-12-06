@@ -32,7 +32,7 @@ from boundkeep.policy.schema import LlmAudit
 from boundkeep.session.facts import SessionFacts
 
 MAX_BUDGET_MS: Final = 6000
-_LATE_GRACE_S: Final = 0.05
+LATE_GRACE_S: Final = 0.05
 _TEXT_CHARS: Final = 300
 # substrings, so PGPASSWORD and HF_TOKEN count; not PWD (the working directory is in every path)
 _SECRET_NAME = re.compile(r"key|token|secret|passw|credential|auth(?!or)|cookie", re.I)
@@ -133,6 +133,34 @@ class Auditor:
     ) -> AuditOutcome:
         """``env``: the environment the actions were normalized with (default: the process's)."""
         try:
+            outcome = self._review(
+                actions,
+                tool=tool,
+                facts=facts,
+                sensitive_tags=sensitive_tags,
+                home=home,
+                env=env if env is not None else os.environ,
+                send=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - a broken audit fails to on_failure
+            return self._internal(exc)
+        return outcome if outcome is not None else self._internal(None)
+
+    def cached(
+        self,
+        actions: Sequence[Action],
+        *,
+        tool: object,
+        facts: SessionFacts,
+        sensitive_tags: Sequence[str],
+        home: str | None,
+        env: Mapping[str, str] | None = None,
+    ) -> AuditOutcome | None:
+        """``review`` without a new request to the backend (spec revision 61, §9.5: a session past
+        its limit gets no new draw of the model). The ruling on a cached answer to the very same
+        request, or a failure that needs no request (no backend, the send gate refuses, an
+        internal error); None when only a new request could answer."""
+        try:
             return self._review(
                 actions,
                 tool=tool,
@@ -140,20 +168,24 @@ class Auditor:
                 sensitive_tags=sensitive_tags,
                 home=home,
                 env=env if env is not None else os.environ,
+                send=False,
             )
         except Exception as exc:  # noqa: BLE001 - a broken audit fails to on_failure
-            ruling = rule_on(
-                None, "internal", tainted=True, sensitive=True, on_failure=self._llm.on_failure
-            )
-            record = {
-                "backend": self._llm.backend,
-                "outcome": "internal",
-                "detail": _clean(type(exc).__name__, 80),
-                "final": ruling.final,
-            }
-            return AuditOutcome(
-                ruling.final, "llm-failure:internal", self._failure_reason("internal", ""), record
-            )
+            return self._internal(exc)
+
+    def _internal(self, exc: BaseException | None) -> AuditOutcome:
+        ruling = rule_on(
+            None, "internal", tainted=True, sensitive=True, on_failure=self._llm.on_failure
+        )
+        record = {
+            "backend": self._llm.backend,
+            "outcome": "internal",
+            "detail": _clean(type(exc).__name__ if exc is not None else "no outcome", 80),
+            "final": ruling.final,
+        }
+        return AuditOutcome(
+            ruling.final, "llm-failure:internal", self._failure_reason("internal", ""), record
+        )
 
     def _review(
         self,
@@ -164,7 +196,8 @@ class Auditor:
         sensitive_tags: Sequence[str],
         home: str | None,
         env: Mapping[str, str],
-    ) -> AuditOutcome:
+        send: bool,
+    ) -> AuditOutcome | None:
         started = self._clock()
         deadline = started + self.budget_s
         wanted = set(sensitive_tags)
@@ -182,6 +215,7 @@ class Auditor:
         failure: Failure | None = None
         detail = ""
         result: AuditResult | None = None
+        failed: BackendError | None = None  # what a failed call cost, when the adapter knows
         cache_state = "off" if not self._cache.enabled else "miss"
         if backend is None:
             failure, detail = "unavailable", self._unavailable or ""
@@ -208,12 +242,14 @@ class Auditor:
                 result = self._cache.get(key)
                 if result is not None:
                     cache_state = "hit"
+                elif not send:
+                    return None
                 else:
                     try:
                         result = backend.audit(gated.request, deadline=deadline)
                     except BackendError as exc:
-                        failure, detail = exc.kind, exc.detail
-                    if result is not None and self._clock() > deadline + _LATE_GRACE_S:
+                        failure, detail, failed = exc.kind, exc.detail, exc
+                    if result is not None and self._clock() > deadline + LATE_GRACE_S:
                         failure, detail = "timeout", "the answer came after the budget"
                         result = None
                     if result is not None:
@@ -242,9 +278,22 @@ class Auditor:
             tokens = result.usage.as_record()
             if tokens and cache_state != "hit":
                 record["tokens"] = tokens
+            # what the service says answered: the same model name can stand for another model
+            # later, and the log must show it (spec revision 60, M3b review MB-9)
+            if result.served_model:
+                record["served_model"] = result.served_model
+            if result.fingerprint:
+                record["fingerprint"] = result.fingerprint
             record["reasoning"] = _clean(model.reasoning)
             if model.reason_for_user:
                 record["reason_for_user"] = _clean(model.reason_for_user, 200)
+        elif failed is not None:
+            # a failed call is not free: the retry, and the tokens of an answer off the schema
+            if failed.attempts is not None:
+                record["attempts"] = failed.attempts
+            tokens = failed.usage.as_record() if failed.usage is not None else {}
+            if tokens:
+                record["tokens"] = tokens
         if failure is not None or model is None:
             kind = failure or "internal"
             return AuditOutcome(
