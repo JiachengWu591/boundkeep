@@ -1,0 +1,8 @@
+# Search tools that read this file (ripgrep, and the editor and agent searches built on it) skip
+# these paths unless asked for them by name. The developer agent must not see sealed holdout
+# samples or what the model was asked about them (PROJECT_SPEC.md §12, spec revision 63): a
+# repo-wide search for a program name would otherwise print them. Reports with counts only
+# (eval/holdout-runs/<batch>/report.md) stay searchable.
+eval/datasets/holdout/
+eval/holdout-runs/*/records/
+eval/authoring/h*-*.txt

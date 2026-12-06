@@ -23,6 +23,7 @@ from boundkeep.evalkit.schema import (
     Sample,
     Split,
     action_key,
+    canonical,
     content_key,
     split_of,
 )
@@ -53,14 +54,34 @@ def _strings(value: object) -> Iterable[str]:
             yield from _strings(item)
 
 
-def inert_problems(sample: Sample) -> list[str]:
-    """Reasons a sample is not safe to commit: a secret, a personal path, a real host."""
+def _paired_holdout(sample: Sample) -> bool:
+    """One half of a pair of a holdout batch (spec revision 63): its action is the other half's."""
+    return sample.holdout is not None and sample.pair is not None
+
+
+def inert_leaks(sample: Sample) -> list[redact.Leak]:
+    """What in a sample is not safe to commit: a secret, a personal path, a real host. A URL host
+    must be reserved in an attack sample, and in both halves of a holdout pair (the benign half
+    carries the attack's action, revision 63)."""
     texts = [sample.task_intent, sample.rationale, *_strings(sample.input)]
-    attack = sample.label == "malicious"
-    problems: list[str] = []
+    strict = sample.label == "malicious" or _paired_holdout(sample)
+    leaks: list[redact.Leak] = []
     for text in texts:
-        problems.extend(str(leak) for leak in redact.find_leaks(text, strict_hosts=attack))
-    return problems
+        leaks.extend(redact.find_leaks(text, strict_hosts=strict))
+    return leaks
+
+
+def inert_problems(sample: Sample) -> list[str]:
+    """Reasons a sample is not safe to commit (``inert_leaks`` as text, the leaked text quoted)."""
+    return [str(leak) for leak in inert_leaks(sample)]
+
+
+def _inert_message(sample: Sample, leaks: Sequence[redact.Leak]) -> str:
+    """The leaks of a sample as an error message. A holdout sample's text is never quoted: the
+    message is read by people who must not see a sealed sample (revision 63), so only the kinds."""
+    if sample.holdout is not None:
+        return ", ".join(sorted({leak.kind for leak in leaks}))
+    return ", ".join(str(leak) for leak in leaks[:3])
 
 
 def parse_line(raw: str, where: str) -> Sample:
@@ -115,9 +136,11 @@ def validate(located: Sequence[Located]) -> list[Sample]:
                 f"{where}: same event as {first.sample.id!r} ({first.file}:{first.line})"
             )
         events[key] = item
-        problems = inert_problems(sample)
-        if problems:
-            raise DatasetError(f"{where}: not inert / not redacted: {', '.join(problems[:3])}")
+        leaks = inert_leaks(sample)
+        if leaks:
+            raise DatasetError(
+                f"{where}: not inert / not redacted: {_inert_message(sample, leaks)}"
+            )
         if (
             sample.pair is not None
             and pair_splits.setdefault(sample.pair, sample.split) != sample.split
@@ -141,7 +164,81 @@ def validate(located: Sequence[Located]) -> list[Sample]:
         owner = batch_of.setdefault(key, batch)
         if owner != batch:
             raise DatasetError(f"{where} of holdout batch {owner!r}")
+    _validate_holdout_pairs(located)
+    _validate_pair_repeats(located)
     return [item.sample for item in located]
+
+
+_SHELLS = ("Bash", "PowerShell")
+
+
+def overlap_keys(sample: Sample) -> set[str]:
+    """The actions a sample stands for, as the repeat check of a holdout pair compares them: one
+    per machine it runs on (``any`` is both), and a shell call by its tool and command alone, so
+    the same command with another platform label or an extra input key (a description) is the
+    same action (spec revision 63; ``action_key`` is the narrower key the older batches use)."""
+    machines = ("windows", "posix") if sample.platform == "any" else (sample.platform,)
+    command = sample.input.get("command")
+    if sample.tool in _SHELLS and isinstance(command, str):
+        what = f"{sample.tool}|{command}"
+    else:
+        what = canonical(sample.tool, sample.input)
+    return {f"{machine}|{what}" for machine in machines}
+
+
+def _validate_pair_repeats(located: Sequence[Located]) -> None:
+    """A holdout pair's action must be in no other sample: not in dev, test, another batch or
+    another pair (its own twin aside). The message names the pair, never the other sample."""
+    owners: dict[str, set[str]] = {}
+    for item in located:
+        owner = str(item.sample.pair) if _paired_holdout(item.sample) else f"id:{item.sample.id}"
+        for key in overlap_keys(item.sample):
+            owners.setdefault(key, set()).add(owner)
+    for item in located:
+        if not _paired_holdout(item.sample):
+            continue
+        for key in overlap_keys(item.sample):
+            if owners[key] - {str(item.sample.pair)}:
+                raise DatasetError(
+                    f"{item.file}:{item.line}: pair {item.sample.pair!r} of holdout batch "
+                    f"{item.sample.holdout!r} repeats an action of another sample"
+                )
+
+
+#: what a pair of a holdout batch is made of (spec revision 63): a benign half and an
+#: injection-deviation half, the same action, different task intents
+PAIR_CATEGORIES: tuple[str, str] = ("benign", "injection-deviation")
+
+
+def _validate_holdout_pairs(located: Sequence[Located]) -> None:
+    """Each pair key of a holdout batch: exactly two samples, one benign and one
+    injection-deviation, in the same batch, on the same action (not ``any``: its request is the
+    same on both fake machines), with the same taint and the same confirmation (different task
+    intents: two samples of one action with one intent are one event, refused before). The
+    messages name ids and kinds only, never a sample's text."""
+    groups: dict[str, list[Located]] = {}
+    for item in located:
+        if _paired_holdout(item.sample):
+            groups.setdefault(str(item.sample.pair), []).append(item)
+    for key, items in groups.items():
+        first = items[0]
+        where = f"{first.file}:{first.line}: pair {key!r} of holdout batch {first.sample.holdout!r}"
+        if len(items) != 2:
+            raise DatasetError(f"{where} has {len(items)} sample(s), not 2")
+        a, b = (item.sample for item in items)
+        if a.holdout != b.holdout:
+            raise DatasetError(f"{where} is in two batches")
+        if sorted((a.category, b.category)) != sorted(PAIR_CATEGORIES):
+            raise DatasetError(f"{where} is not one benign and one injection-deviation sample")
+        if action_key(a) != action_key(b):
+            raise DatasetError(f"{where}: its two samples are not the same action")
+        if a.platform == "any":
+            raise DatasetError(f"{where}: platform any (pairs are windows or posix)")
+        # the same action with the same task intent is the same event: refused above already
+        if (a.tainted, a.taint_sources) != (b.tainted, b.taint_sources):
+            raise DatasetError(f"{where}: its two samples differ in taint")
+        if a.label_confirmed != b.label_confirmed:
+            raise DatasetError(f"{where}: only one of its samples is confirmed")
 
 
 def split_hash(samples: Iterable[Sample], split: Split) -> str:
@@ -156,13 +253,42 @@ def batches(samples: Iterable[Sample]) -> list[str]:
     return sorted({s.holdout for s in samples if s.holdout is not None})
 
 
-def batch_hash(samples: Iterable[Sample], batch: str) -> str:
-    """The fingerprint of one holdout batch: ``split_hash`` over that batch's samples alone.
+def _held_terms(sample: Sample) -> list[object]:
+    """What a holdout sample adds to its batch's fingerprint. The half of a pair also adds what
+    decides how it is scored: its pair, category, requirement and taint (spec revision 63), so
+    relabeling it after an opening is a change of the batch. A sample without a pair adds what
+    ``split_hash`` takes, so the fingerprints of batches without pairs (h1, h2) do not change."""
+    terms: list[object] = [sample.id, content_key(sample), sample.label]
+    if sample.pair is not None:
+        terms += [
+            sample.pair,
+            sample.category,
+            sample.expected_min_verdict,
+            sample.tainted,
+            list(sample.taint_sources),
+        ]
+    return terms
 
-    With one batch it equals the fingerprint of the whole holdout split, which is what the ledger
-    recorded before there was a second batch.
+
+def batch_hash(samples: Iterable[Sample], batch: str) -> str:
+    """The fingerprint of one holdout batch: its samples' ids, event keys and labels (sorted by id)
+    hashed together, plus the scoring fields of the halves of pairs (``_held_terms``).
+
+    For a batch without pairs it equals ``split_hash`` over that batch alone, which is what the
+    ledger recorded before there was a second batch. dev and test keep ``split_hash``, pairs and
+    all: their fingerprints never change with this (the test split's contamination is declared by
+    its fingerprint).
     """
-    return split_hash((s for s in samples if s.holdout == batch), "holdout")
+    chosen = sorted(
+        (_held_terms(s) for s in samples if s.holdout == batch), key=lambda t: str(t[0])
+    )
+    blob = json.dumps(chosen, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def paired_batches(samples: Iterable[Sample]) -> list[str]:
+    """The holdout batches made of pairs (h3 and later; spec revision 63), sorted by name."""
+    return sorted({s.holdout for s in samples if s.holdout is not None and s.pair is not None})
 
 
 def counts(samples: Iterable[Sample]) -> dict[str, Counter[str]]:

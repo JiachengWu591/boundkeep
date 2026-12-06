@@ -2,6 +2,10 @@
 * text=auto eol=lf
 tests/fixtures/** text eol=lf
 tests/golden/** text eol=lf
+# Sealed holdout samples and the records of their openings: git diff, show and log -p print
+# "Binary files differ" instead of the lines (spec revision 63: the developer must not see them)
+eval/datasets/holdout/** -diff
+eval/holdout-runs/*/records/** -diff
 *.png binary
 *.ico binary
 *.exe binary

@@ -94,6 +94,9 @@ ignore = [
 "eval/run_llm_probes.py" = ["RUF001", "RUF003", "E501"]
 "tests/unit/test_m3b_llm_eval.py" = ["RUF001"]
 "tests/unit/test_m3b_review_fixes.py" = ["RUF001"]
+# spec revision 63: the benign half's rationale is Chinese like the samples
+"src/boundkeep/evalkit/pairs.py" = ["RUF001"]
+"tests/unit/test_h3_pairs.py" = ["RUF001"]
 "tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607", "S404", "BLE001", "T20"]
 "scripts/**" = ["S404", "S603", "S607", "BLE001", "T20", "SIM115", "PLW1514", "UP031", "B904", "E501"]
 

@@ -66,6 +66,7 @@ _HEX = frozenset("0123456789abcdef")
 _SURROGATE: Final = re.compile("[\ud800-\udfff]")
 _UTC_TIME: Final = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _DATE: Final = re.compile(r"\d{4}-\d\d-\d\d")
+_BATCH: Final = re.compile(r"[a-z0-9][a-z0-9._-]{1,31}")  # a holdout batch name (Sample.holdout)
 # chars per prompt token, from one measurement (`boundkeep llm check` against deepseek-flash,
 # 2026-12-04: 1542 prompt tokens): only for the estimate printed before a run sends anything
 CHARS_PER_TOKEN: Final = 3.5
@@ -523,7 +524,25 @@ def write_record(path: Path, header: Mapping[str, Any], book: AnswerBook) -> Non
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    os.replace(temporary, path)
+    _replace(temporary, path)
+
+
+#: how long to keep trying a replace that Windows refuses (another process, often a scanner, has
+#: one of the files open for a moment); a record whose final version cannot be put in place keeps
+#: every answer but says it is not complete, and a replay refuses it (seen 2026-12-06 in a test)
+REPLACE_TRIES: Final = 40
+REPLACE_WAIT_S: Final = 0.05
+
+
+def _replace(source: Path, target: Path) -> None:
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(REPLACE_WAIT_S)
 
 
 class RecordWriter:
@@ -606,13 +625,26 @@ def _header_problem(header: Mapping[str, Any]) -> str | None:
     ):
         return "the dataset fingerprints are not text"
     splits = header.get("splits")
-    if splits is not None and not (
+    held = header.get("holdout")
+    if splits == ["holdout"]:
+        # an opening of one holdout batch alone (spec revision 63): the batch and its fingerprint
+        if not (
+            isinstance(held, dict)
+            and set(held) == {"batch", "hash"}
+            and isinstance(held.get("batch"), str)
+            and _BATCH.fullmatch(held["batch"])
+            and _is_hex(held.get("hash"), 64)
+        ):
+            return "a holdout record without its batch and fingerprint"
+    elif splits is not None and not (
         isinstance(splits, list)
         and splits
         and len(set(splits)) == len(splits)
         and all(s in ("dev", "test") for s in splits)
     ):
-        return "the splits are not dev and test"
+        return "the splits are not dev and test (or holdout alone)"
+    elif held is not None:
+        return "a holdout batch in the record of a run on dev or test"
     served = header.get("served")
     if served is not None and not (
         isinstance(served, list) and all(isinstance(s, str) for s in served)

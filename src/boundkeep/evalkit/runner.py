@@ -103,6 +103,7 @@ class Outcome:
     latency_ms: float
     runs_repo_code: bool = False
     tainted: bool = False  # the session the sample was judged in had read untrusted content
+    pair: str | None = None  # the sample's pair key (a holdout batch of pairs: spec revision 63)
     # LLM rows only: what the LLM step did (sent or not and why, the model's fields, the failure,
     # the request's key, tokens and latency of the real call); None in the offline rows
     llm: dict[str, Any] | None = field(default=None, compare=False, hash=False)
@@ -212,6 +213,13 @@ def with_llm(
         info["latency_ms"] = entry.latency_ms
         info["attempts"] = entry.attempts
     return decision_verdict(decision.decision), info
+
+
+def sealed_pair(outcome: Outcome) -> bool:
+    """A half of a pair of a holdout batch: its rule ids and gray reasons stay out of every report
+    and results file (gray reasons carry fragments of the command, and the benign half's command
+    is the attack's action; spec revision 63)."""
+    return outcome.split == "holdout" and outcome.pair is not None
 
 
 def machines_for(sample: Sample) -> tuple[Machine, ...]:
@@ -360,6 +368,7 @@ def run(
                     latency_ms=elapsed,
                     runs_repo_code=sample.runs_repo_code,
                     tainted=tainted,
+                    pair=sample.pair,
                     llm=llm_info,
                 )
             )

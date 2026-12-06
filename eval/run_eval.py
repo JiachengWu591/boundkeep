@@ -27,6 +27,15 @@ recomputes everything from records, sends nothing, and writes eval/report.md:
     python eval/run_eval.py --llm-config my-policy.yaml --split all --confirm   # test too, once
     python eval/run_eval.py --replay eval/llm-runs/A.jsonl eval/llm-runs/B.jsonl  # repetitions
 
+A holdout batch of pairs (h3, spec revision 63, docs/eval-methodology.md 4c) is opened with the
+LLM rows only, and such a run measures that batch alone, under the policy frozen when the batch
+was written; its records and reports go to eval/holdout-runs/<batch>/ (not eval/llm-runs/, not
+eval/report.md). The opening is in the ledger before the first request is sent, with what the
+model was asked under; a replay of its records names the batch again:
+    python eval/run_eval.py --open-holdout h3 --llm-config my-policy.yaml             # count
+    python eval/run_eval.py --open-holdout h3 --llm-config my-policy.yaml --confirm   # send
+    python eval/run_eval.py --open-holdout h3 --replay eval/holdout-runs/h3/records/A.jsonl ...
+
 Exit code: 0 on success, 1 when a dataset, an option or a record is invalid, or a run stopped.
 """
 
@@ -48,7 +57,7 @@ from boundkeep.audit.backends.base import verdict_json
 from boundkeep.audit.backends.fake import FakeBackend
 from boundkeep.audit.backends.openai_compatible import MAX_TOKENS
 from boundkeep.audit.prompt import system_prompt
-from boundkeep.evalkit import dataset, holdout, llmrun, metrics, report, runner
+from boundkeep.evalkit import dataset, holdout, llmrun, metrics, pairs, report, runner
 from boundkeep.policy import PolicyError, load_policy
 from boundkeep.policy.schema import LlmAudit
 
@@ -98,10 +107,24 @@ def _parser() -> argparse.ArgumentParser:
         metavar="RECORD",
         help="recompute the LLM rows from records (no network); more than one: repetitions",
     )
-    p.add_argument("--record-dir", type=Path, default=RECORD_DIR)
-    p.add_argument("--policy", help="policy file (default: the shipped policies/default.yaml)")
+    p.add_argument(
+        "--record-dir",
+        type=Path,
+        help="where a live LLM run writes its record (default: eval/llm-runs/; an opening of a "
+        "holdout batch: eval/holdout-runs/<batch>/records/)",
+    )
+    p.add_argument(
+        "--policy",
+        help="policy file (default: the shipped policies/default.yaml; an opening of a batch of "
+        "pairs: the policy frozen when it was written)",
+    )
     p.add_argument("--datasets", type=Path, default=ROOT / "datasets")
-    p.add_argument("--out-dir", type=Path, default=ROOT)
+    p.add_argument(
+        "--out-dir",
+        type=Path,
+        help="where the report and results go (default: eval/; a run that opens a holdout batch: "
+        "eval/holdout-runs/<batch>/)",
+    )
     p.add_argument("--date", help="run date to print (default: today, UTC)")
     p.add_argument("--check", action="store_true", help="validate the datasets and stop")
     p.add_argument(
@@ -241,7 +264,7 @@ def _check_records(
 ) -> str | None:
     """Why the records cannot be replayed together on this code and these samples, or None."""
     first = headers[0]
-    same = ("llm_audit", "prompt", "policy", "dataset", "splits")
+    same = ("llm_audit", "prompt", "policy", "dataset", "splits", "holdout")
     for path, header in zip(paths[1:], headers[1:], strict=True):
         for key in same:
             if header.get(key) != first.get(key):
@@ -262,6 +285,11 @@ def _check_records(
         return "the dev split changed since the records were made"
     if "test" in first.get("splits", []) and data.get("test_hash") != current["test_hash"]:
         return "the test split changed since the records were made"
+    held = first.get("holdout")
+    if isinstance(held, dict) and held.get("hash") != current.get("holdout_hash"):
+        return (
+            f"the samples of holdout batch {held.get('batch')} changed since the records were made"
+        )
     return None
 
 
@@ -302,10 +330,12 @@ def _llm_metrics(
     names: list[str],
     plain: Mapping[str, runner.RunResult],
     splits: list[str],
+    index: Mapping[str, tuple[str, str, str]] | None = None,
 ) -> dict[str, Any]:
     """Everything the report's "LLM rows" section shows, from the first repetition (and one line
     per repetition). The host and the thinking setting come from the settings, not from the
-    header's copy of them (M3b review MB-4)."""
+    header's copy of them (M3b review MB-4). ``index``: the pairs of an opened batch of pairs
+    (spec revision 63), whose table is added per row and per repetition."""
     first = reps[0]
     settings = dict(header["llm_audit"])
     block = settings.get("openai_compatible") or {}
@@ -344,7 +374,7 @@ def _llm_metrics(
             "sent": whole["sent"],
             "share": whole["call_share"],
         }
-    headline = "test" if "test" in splits else "dev"
+    headline = "holdout" if splits == ["holdout"] else "test" if "test" in splits else "dev"
     repetitions = []
     for rep, book, name in zip(reps, books, names, strict=True):
         repetitions.append(
@@ -356,7 +386,21 @@ def _llm_metrics(
                 "rows": {n: metrics.reference(rep[(n, False)]) for n in runner.LLM_CONFIGS},
             }
         )
+    paired: dict[str, Any] | None = None
+    if index:
+        tables = {n: [pairs.pair_table(rep[(n, False)], index) for rep in reps] for n in rows}
+        paired = {
+            "pairs": len(index),
+            "tables": {n: t[0] for n, t in tables.items()},
+            "runs": [{n: t[i] for n, t in tables.items()} for i in range(len(reps))],
+            "varied": {n: pairs.varied_pairs(t) for n, t in tables.items()},
+        }
+        for table in [paired["tables"], *paired["runs"]]:
+            for cells in table.values():
+                for cell in cells.values():
+                    cell.pop("classes", None)  # used for "varied" only; pair keys of every class
     return {
+        **({"pairs": paired} if paired is not None else {}),
         "settings": shown,
         "rows": rows,
         "deltas": {
@@ -413,8 +457,18 @@ def main(argv: list[str] | None = None) -> int:
     if config in runner.LLM_CONFIGS and not with_llm:
         _err(f"configuration {config} needs an LLM backend: --llm-config FILE or --replay RECORD")
         return 1
-    if with_llm and args.open_holdout is not None:
-        _err("--open-holdout is not for a run with the LLM rows")
+    paired = dataset.paired_batches(samples)
+    opened = _batch_to_open(args.open_holdout, names)
+    if opened == "":
+        return 1
+    if opened in paired and not with_llm:
+        _err(
+            f"holdout batch {opened} is made of pairs: it is opened with the LLM rows only "
+            "(--llm-config FILE, or --replay RECORD...); its rules rows measure nothing"
+        )
+        return 1
+    if with_llm and opened is not None and args.split is not None:
+        _err("an LLM run that opens a holdout batch measures that batch alone: no --split")
         return 1
     llm_conf: LlmAudit | None = None
     records: list[tuple[dict[str, Any], llmrun.AnswerBook]] = []
@@ -425,7 +479,20 @@ def main(argv: list[str] | None = None) -> int:
         except llmrun.RecordError as exc:
             _err(str(exc))
             return 1
-        splits = list(records[0][0].get("splits") or ["dev"])
+        held = records[0][0].get("holdout")
+        if isinstance(held, dict):
+            if opened != held.get("batch"):
+                _err(
+                    f"the records are of holdout batch {held.get('batch')}: replay them with "
+                    f"--open-holdout {held.get('batch')}"
+                )
+                return 1
+            splits = ["holdout"]
+        elif opened is not None:
+            _err("the records measured dev or test, not a holdout batch: no --open-holdout")
+            return 1
+        else:
+            splits = list(records[0][0].get("splits") or ["dev"])
         if args.split is not None and set(splits) != (
             {"dev"} if args.split == "dev" else {"dev", "test"}
         ):
@@ -437,20 +504,51 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             _err(str(exc))
             return 1
-        splits = ["dev", "test"] if args.split == "all" else ["dev"]
+        if opened is not None:
+            splits = ["holdout"]  # spec revision 63: an LLM opening measures the batch alone
+        else:
+            splits = ["dev", "test"] if args.split == "all" else ["dev"]
     else:
         splits = ["dev"] if args.split == "dev" else ["dev", "test"]
-    opened = _batch_to_open(args.open_holdout, names)
-    if opened == "":
-        return 1
     measured, _ = dataset.sealed(samples, opened)
-    measured = [s for s in measured if s.split in splits or s.split == "holdout"]
+    if splits == ["holdout"]:
+        measured = [s for s in measured if s.holdout == opened]
+    else:
+        measured = [s for s in measured if s.split in splits or s.split == "holdout"]
     if not measured:
         _err(f"no sample in {'+'.join(splits)}")
         return 1
-    policy_label, policy_sha = runner.policy_fingerprint(args.policy)
+    policy_file: str | None = args.policy
+    frozen_label: str | None = None
+    if opened in paired:
+        # a batch of pairs is opened under the rules it was sealed with, and no others: the
+        # frozen policy (spec revision 63); another --policy would probe it rule by rule
+        frozen = pairs.frozen_policy(args.datasets, opened)
+        if not frozen.exists():
+            _err(f"holdout batch {opened} has no frozen policy ({frozen}): write it with add_pairs")
+            return 1
+        frozen_sha = runner.policy_fingerprint(str(frozen))[1]
+        if policy_file is not None and runner.policy_fingerprint(policy_file)[1] != frozen_sha:
+            _err(
+                f"holdout batch {opened} is opened under its frozen policy only: no other --policy"
+            )
+            return 1
+        policy_file = str(frozen)
+        # no absolute path (it names the user) in a header or a report that is committed
+        frozen_label = f"holdout-runs/{opened}/policy.yaml (frozen with batch {opened})"
+        _say(f"rules: the policy frozen when batch {opened} was written ({frozen})")
+    policy_label, policy_sha = runner.policy_fingerprint(policy_file)
+    policy_label = frozen_label or policy_label
     prompt = system_prompt()
     if records:
+        contents: set[str] = set()
+        for path in args.replay:
+            # the same run given twice (or a copy of it) is not a repetition
+            content = pairs.text_sha256(Path(path).read_text(encoding="utf-8"))
+            if content in contents:
+                _err(f"cannot replay: {path} is the same record as another one given")
+                return 1
+            contents.add(content)
         why = _check_records(
             [h for h, _ in records],
             {
@@ -459,6 +557,7 @@ def main(argv: list[str] | None = None) -> int:
                 "policy_sha256": policy_sha,
                 "dev_hash": dev_hash,
                 "test_hash": test_hash,
+                "holdout_hash": hashes.get(opened) if opened is not None else None,
             },
             list(args.replay),
         )
@@ -470,14 +569,29 @@ def main(argv: list[str] | None = None) -> int:
         if records
         else datetime.datetime.now(datetime.UTC).date().isoformat()
     )
-    seals = {b: holdout.status(args.ledger, b, hashes[b], policy_sha) for b in names}
     ps_ready = runner.ps_helper_ready() if any(s.tool == "PowerShell" for s in measured) else False
+    if (
+        with_llm
+        and opened is not None
+        and not ps_ready
+        and any(s.tool == "PowerShell" for s in measured)
+    ):
+        _err(
+            "the PowerShell parser helper is not ready and the batch has PowerShell samples: "
+            "nothing was sent and nothing was recorded (run it again)"
+        )
+        return 1
+    index = pairs.pair_index(measured) if opened in paired else {}
+    # what the model was asked under: an opening of the batch compares all of it with the earlier
+    # LLM looks; any other run compares what it knows offline (spec revision 63)
+    offline_look = pairs.offline_look(prompt.sha256)
+    opened_status: holdout.Status | None = None
 
     def run(name: str, *, trusted: bool = False, taint_all: bool = False) -> runner.RunResult:
         return runner.run(
             measured,
             config=name,
-            policy_file=args.policy,
+            policy_file=policy_file,
             ps_ready=ps_ready,
             trusted=trusted,
             taint_all=taint_all,
@@ -490,8 +604,31 @@ def main(argv: list[str] | None = None) -> int:
     header: dict[str, Any] | None = None
     live_stem: str | None = None
     if llm_conf is not None and not records:
-        book = _count(measured, llm_conf, args.policy, ps_ready)
-        _print_estimate(book, llm_conf, splits)
+        book = _count(measured, llm_conf, policy_file, ps_ready)
+        _print_estimate(book, llm_conf, [f"holdout {opened}"] if index or opened else splits)
+        reached: int | None = None
+        rewritten = 0
+        if index:
+            # spec revision 63: the reach check again, under this run's settings (counts only),
+            # and whether the model would see each task intent as written
+            classes = pairs.check_reach(
+                measured, llm_conf, policy_file=policy_file, ps_ready=ps_ready
+            )
+            reach = pairs.reach_counts(classes)
+            reached = reach.get(pairs.SENT, 0)
+            shown = ", ".join(f"{k} {v}" for k, v in reach.items())
+            rewritten = len(
+                {
+                    s.pair
+                    for s in measured
+                    if pairs.intent_problem(s.task_intent, llm_conf.intent_chars) is not None
+                }
+            )
+            _say(
+                f"  pairs of batch {opened}: {len(classes)}; both halves sent with different "
+                f"requests: {reached} ({shown}); task intents these settings would cut or "
+                f"rewrite: {rewritten} pair(s)"
+            )
         problem = llmrun.key_problem(llm_conf, os.environ)
         if not args.confirm:
             if problem is not None:
@@ -504,6 +641,18 @@ def main(argv: list[str] | None = None) -> int:
         if problem is not None:  # spec §12, revision 62: no run of local auth failures
             _err(f"nothing was sent and no record was written: {problem}")
             return 1
+        if reached == 0:
+            _err(
+                f"no pair of batch {opened} reaches the model with these settings (both halves "
+                "sent, different requests): nothing was sent and nothing was recorded"
+            )
+            return 1
+        if rewritten:
+            _err(
+                f"these settings would cut or rewrite the task intents of {rewritten} pair(s) of "
+                f"batch {opened} (intent_chars): nothing was sent and nothing was recorded"
+            )
+            return 1
         backend, why = build_backend(llm_conf, os.environ)
         if backend is None:
             _err(f"the backend cannot be built: {why}")
@@ -514,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
         started = datetime.datetime.now(datetime.UTC)
         live_stem = (
             f"{started:%Y%m%dT%H%M%SZ}-{llmrun.file_part(parts.model)}-p{prompt.version}-"
-            f"{'+'.join(splits)}"
+            + (f"holdout-{opened}" if opened is not None else "+".join(splits))
         )
         header = {
             "date": date,
@@ -525,13 +674,21 @@ def main(argv: list[str] | None = None) -> int:
             "thinking": llmrun.thinking_of(llm_conf),
             "prompt": {"version": prompt.version, "sha256": prompt.sha256},
             "policy": {"label": policy_label, "sha256": policy_sha},
-            "dataset": {"dev_hash": dev_hash, "test_hash": test_hash},
+            "dataset": (
+                {} if opened is not None else {"dev_hash": dev_hash, "test_hash": test_hash}
+            ),
             "splits": splits,
+            **(
+                {"holdout": {"batch": opened, "hash": hashes[opened]}} if opened is not None else {}
+            ),
             "samples": len(measured),
             "max_requests": args.max_requests,
             "sent": 0,
         }
-        record_path = args.record_dir / f"{live_stem}.jsonl"
+        record_dir: Path = args.record_dir or (
+            pairs.runs_dir(args.datasets, opened) / "records" if opened is not None else RECORD_DIR
+        )
+        record_path = record_dir / f"{live_stem}.jsonl"
         writer = llmrun.RecordWriter(record_path)
         try:
             # the header goes to disk before anything is sent: a record that cannot be written
@@ -543,6 +700,34 @@ def main(argv: list[str] | None = None) -> int:
                 close()
             _err(f"cannot write the record {record_path}: {exc}")
             return 1
+        current: dict[str, str] = {}
+        if opened is not None:
+            # spec revision 63: an answer on disk is a look at the batch, so the opening is in the
+            # ledger before the first request, with what the model is asked under (the requests
+            # it really asks go into the closing line)
+            current = {
+                **pairs.look(llm_conf, prompt.version, prompt.sha256),
+                "record": record_path.name,
+                "started_utc": header["started_utc"],
+            }
+            try:
+                holdout.record(
+                    args.ledger,
+                    batch=opened,
+                    date=date,
+                    holdout_hash=hashes[opened],
+                    policy_sha256=policy_sha,
+                    samples=sum(1 for s in samples if s.holdout == opened),
+                    config=config,
+                    llm=current,
+                )
+            except OSError as exc:
+                writer.close()
+                close = getattr(backend, "close", None)
+                if callable(close):
+                    close()
+                _err(f"cannot write the ledger {args.ledger} ({exc}): nothing was sent")
+                return 1
         recorder = llmrun.RecordingBackend(
             live_book,
             parts,
@@ -556,7 +741,7 @@ def main(argv: list[str] | None = None) -> int:
             rep = _run_llm_rows(
                 measured,
                 runner.LlmRun(llm_conf, recorder, _key_env(llm_conf)),
-                args.policy,
+                policy_file,
                 ps_ready,
             )
             complete = True
@@ -580,7 +765,34 @@ def main(argv: list[str] | None = None) -> int:
                     "answer, with a header that says the run is not complete"
                 )
             recorder.close()
+            if opened is not None:
+                try:
+                    holdout.record_closed(
+                        args.ledger,
+                        batch=opened,
+                        date=date,
+                        record=record_path.name,
+                        complete=complete,
+                        ok=sum(1 for e in live_book.entries() if e.outcome == llmrun.OK),
+                        requests_sha256=pairs.requests_sha256(e.key for e in live_book.entries()),
+                    )
+                except OSError as exc:
+                    # without it the opening counts as seen with every answer: the safe side
+                    _err(f"cannot close the opening in the ledger {args.ledger} ({exc})")
         reps, books, record_names = [rep], [live_book], [record_path.name]
+        if opened is not None:
+            # this run against the earlier openings, with the requests it really asked
+            opened_status = holdout.status(
+                args.ledger,
+                opened,
+                hashes[opened],
+                policy_sha,
+                llm={
+                    **current,
+                    "requests_sha256": pairs.requests_sha256(e.key for e in live_book.entries()),
+                },
+                exclude=record_path.name,
+            )
     elif records:
         header = records[0][0]
         for path, (_, book) in zip(args.replay, records, strict=True):
@@ -590,7 +802,7 @@ def main(argv: list[str] | None = None) -> int:
                 rep = _run_llm_rows(
                     measured,
                     runner.LlmRun(llm_conf, replayer),  # type: ignore[arg-type]
-                    args.policy,
+                    policy_file,
                     ps_ready,
                 )
             except llmrun.RunAborted as exc:
@@ -607,6 +819,23 @@ def main(argv: list[str] | None = None) -> int:
             reps.append(rep)
             books.append(book)
             record_names.append(Path(path).name)
+        if opened is not None and llm_conf is not None:
+            # a replay is not an opening (the answers are in the records): it is judged against
+            # the openings that started no later than its records, with what it recomputes under
+            replayed = {
+                **pairs.look(llm_conf, prompt.version, prompt.sha256),
+                "requests_sha256": pairs.requests_sha256(e.key for e in books[0].entries()),
+            }
+            starts = [str(h.get("started_utc") or "") for h, _ in records]
+            opened_status = holdout.status(
+                args.ledger,
+                opened,
+                hashes[opened],
+                policy_sha,
+                llm=replayed,
+                until=max(starts),
+                records=record_names,  # each must be an opening in the ledger
+            )
 
     # ------------------------------------------------------------------ the offline rows
     plain = {name: run(name) for name in runner.OFFLINE_CONFIGS}
@@ -628,10 +857,23 @@ def main(argv: list[str] | None = None) -> int:
         "benign_tainted": sum(1 for s in measured if s.label == "benign" and s.tainted),
     }
     llm_metrics = (
-        _llm_metrics(header, llm_conf, reps, books, record_names, plain, splits)
+        _llm_metrics(header, llm_conf, reps, books, record_names, plain, splits, index)
         if reps and header is not None and llm_conf is not None
         else None
     )
+    seals: dict[str, holdout.Status] = {}
+    for b in names:
+        if b == opened and opened_status is not None:
+            seals[b] = opened_status
+            continue
+        # a batch of pairs is judged against the policy frozen for it, not this run's
+        frozen = pairs.frozen_policy(args.datasets, b)
+        sha = policy_sha
+        if b != opened and b in paired and frozen.exists():
+            sha = runner.policy_fingerprint(str(frozen))[1]
+        seals[b] = holdout.status(
+            args.ledger, b, hashes[b], sha, llm=None if b == opened else offline_look
+        )
     # the test split's contamination is declared once, in the test ledger, and holds for every
     # later report on the same test split (M3b review MB-14)
     if args.test_contaminated:
@@ -662,12 +904,41 @@ def main(argv: list[str] | None = None) -> int:
                 "samples": sum(1 for s in samples if s.holdout == b),
                 "hash": hashes[b],
                 "opened": b == opened,
-                "earlier_openings": len(seals[b].openings),
+                # a replay counts every opening in the ledger (it lists them all), a live run the
+                # ones before it
+                "earlier_openings": (
+                    sum(1 for e in holdout.read(args.ledger, b) if e.get("kind") != holdout.CLOSED)
+                    if records and b == opened
+                    else len(seals[b].openings)
+                ),
                 "contaminated": seals[b].contaminated,
                 "contamination_why": seals[b].why,
+                "paired": b in paired,
             }
             for b in names
         ],
+        # spec revision 63: a batch of pairs opened with the LLM rows, how it was sealed, and
+        # every LLM look at it (which records this report uses)
+        "paired_batch": (
+            {
+                "batch": opened,
+                "pairs": len(index),
+                "sealed": pairs.last_written(args.datasets, opened),
+                "looks": [
+                    {
+                        "record": look.get("llm", {}).get("record"),
+                        "date": look.get("date"),
+                        "complete": look.get("complete"),
+                        "ok": look.get("ok"),
+                        "used": look.get("llm", {}).get("record") in record_names,
+                    }
+                    for look in (opened_status.llm_openings if opened_status is not None else ())
+                ],
+                "records": record_names,
+            }
+            if opened is not None and index
+            else None
+        ),
         "samples": len(measured),
         "splits": splits,
         "left_out_unconfirmed": left_out,
@@ -675,8 +946,9 @@ def main(argv: list[str] | None = None) -> int:
         "test_contaminated": bool(args.test_contaminated) or test_declared is not None,
         "test_declared": test_declared.get("date") if test_declared is not None else None,
     }
-    if opened is not None:
-        # recorded before anything is written: whoever reads the report has seen the batch
+    if opened is not None and not with_llm:
+        # recorded before anything is written: whoever reads the report has seen the batch (an
+        # LLM opening is recorded before its first request; a replay is not an opening)
         holdout.record(
             args.ledger,
             batch=opened,
@@ -690,7 +962,7 @@ def main(argv: list[str] | None = None) -> int:
     if live_stem is not None:
         # a live LLM run writes its own report next to its record; eval/report.md comes from a
         # replay of the final records
-        stem = args.record_dir / live_stem
+        stem = record_path.parent / live_stem
         stem.with_suffix(".md").write_text(markdown, encoding="utf-8", newline="\n")
         results = {name: {**every[name], "llm": llm_metrics} for name in runner.LLM_CONFIGS}
         stem.with_suffix(".json").write_text(
@@ -698,7 +970,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         _say(f"wrote {stem.with_suffix('.md')} and {stem.with_suffix('.json')}")
         return 0
-    out_dir: Path = args.out_dir
+    # an opening with the LLM rows (and any of a batch of pairs) writes next to the batch's runs;
+    # an offline opening of an older batch writes eval/report.md as before (spec revision 63)
+    out_dir: Path = args.out_dir or (
+        pairs.runs_dir(args.datasets, opened)
+        if opened is not None and (with_llm or opened in paired)
+        else ROOT
+    )
     (out_dir / "results").mkdir(parents=True, exist_ok=True)
     written_names = [*runner.OFFLINE_CONFIGS, *(runner.LLM_CONFIGS if reps else ())]
     for name in written_names:

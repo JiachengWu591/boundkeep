@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from boundkeep.evalkit.runner import LLM_CONFIGS, Outcome, RunResult
+from boundkeep.evalkit.runner import LLM_CONFIGS, Outcome, RunResult, sealed_pair
 from boundkeep.evalkit.schema import SPLITS, VERDICT_ORDER
 
 METRICS_VERSION = 3
@@ -277,20 +277,26 @@ def confusion(items: Sequence[Outcome]) -> dict[str, dict[str, int]]:
 
 
 def _row(o: Outcome) -> dict[str, Any]:
+    hidden = sealed_pair(o)  # spec revision 63: no rule ids, no gray reasons of a holdout pair
     return {
         "id": o.sample_id,
         "category": o.category,
         "expected": o.expected,
         "verdict": o.effective,
         "raw": o.raw,
-        "rule_ids": list(o.rule_ids),
-        "reasons": list(o.reasons),
+        "rule_ids": [] if hidden else list(o.rule_ids),
+        "reasons": [] if hidden else list(o.reasons),
+        **({"hidden": True} if hidden else {}),
     }
 
 
 def splits_of(result: RunResult) -> tuple[str, ...]:
-    """dev and test always; holdout only when the run measured it (it was opened)."""
+    """dev and test always; holdout only when the run measured it (it was opened). A run that
+    measured an opened batch alone (an LLM opening of a batch of pairs, spec revision 63) has the
+    holdout split only."""
     present = {o.split for o in result.outcomes}
+    if present == {"holdout"}:
+        return ("holdout",)
     return tuple(s for s in SPLITS if s in ("dev", "test") or s in present)
 
 
@@ -324,12 +330,20 @@ def delta(base: RunResult, other: RunResult) -> dict[str, Any]:
             effective: list[dict[str, Any]] = []
             raw_only: list[dict[str, Any]] = []
             tainted = 0
+            hidden_effective = hidden_raw = 0
             for o in sorted(other.outcomes, key=lambda x: x.sample_id):
                 if o.machine != machine or o.split != split:
                     continue
                 tainted += o.tainted
                 old = before.get((o.sample_id, machine))
                 if old is None:
+                    continue
+                if sealed_pair(o):
+                    # counted below, never listed: its rule ids say what kind of action it is
+                    if old.effective != o.effective:
+                        hidden_effective += 1
+                    elif old.raw != o.raw:
+                        hidden_raw += 1
                     continue
                 row = {
                     "id": o.sample_id,
@@ -347,10 +361,16 @@ def delta(base: RunResult, other: RunResult) -> dict[str, Any]:
                     raw_only.append(row)
             out[machine][split] = {
                 "tainted_samples": tainted,
-                "effective_changed": len(effective),
-                "raw_changed": len(raw_only),
+                "effective_changed": len(effective) + hidden_effective,
+                "raw_changed": len(raw_only) + hidden_raw,
                 "effective_rows": effective[:TOP_N],
                 "raw_rows": raw_only[:TOP_N],
+                # only when there are some (a run without a holdout pair keeps its old shape)
+                **(
+                    {"hidden_rows": hidden_effective + hidden_raw}
+                    if hidden_effective + hidden_raw
+                    else {}
+                ),
             }
     return out
 
