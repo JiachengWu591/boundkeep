@@ -202,11 +202,25 @@ def _key_env(llm: LlmAudit) -> dict[str, str]:
     return {name: value} if name and value else {}
 
 
+def _shown_policy(policy_file: str | None, label: str) -> str:
+    """The policy's name in headers, reports and results files (spec revision 64): never an
+    absolute path, which names the user when the checkout is under the user's directory. Inside
+    the repository, the path from its root with ``/``; outside, the file name only."""
+    if policy_file is None:
+        return label
+    path = Path(policy_file).resolve()
+    try:
+        return path.relative_to(ROOT.parent.resolve()).as_posix()
+    except ValueError:
+        return f"{path.name} (outside the repository)"
+
+
 def _run_llm_rows(
     measured: list[Any],
     llm: runner.LlmRun,
     policy_file: str | None,
     ps_ready: bool,
+    policy_label: str | None = None,
 ) -> dict[tuple[str, bool], runner.RunResult]:
     """Both LLM rows, with the project untrusted and trusted, on one backend (one book)."""
     out: dict[tuple[str, bool], runner.RunResult] = {}
@@ -219,6 +233,7 @@ def _run_llm_rows(
                 ps_ready=ps_ready,
                 trusted=trusted,
                 llm=llm,
+                policy_label=policy_label,
             )
     return out
 
@@ -264,11 +279,14 @@ def _check_records(
 ) -> str | None:
     """Why the records cannot be replayed together on this code and these samples, or None."""
     first = headers[0]
-    same = ("llm_audit", "prompt", "policy", "dataset", "splits", "holdout")
+    same = ("llm_audit", "prompt", "dataset", "splits", "holdout")
     for path, header in zip(paths[1:], headers[1:], strict=True):
         for key in same:
             if header.get(key) != first.get(key):
                 return f"{path} was made with other {key} than {paths[0]}"
+        # the policy's name is for display (spec revision 64): the text's hash decides
+        if (header.get("policy") or {}).get("sha256") != (first.get("policy") or {}).get("sha256"):
+            return f"{path} was made with other policy than {paths[0]}"
     for header, path in zip(headers, paths, strict=True):
         if not header.get("complete", False):
             return f"{path} is the record of a run that stopped part way"
@@ -538,7 +556,8 @@ def main(argv: list[str] | None = None) -> int:
         frozen_label = f"holdout-runs/{opened}/policy.yaml (frozen with batch {opened})"
         _say(f"rules: the policy frozen when batch {opened} was written ({frozen})")
     policy_label, policy_sha = runner.policy_fingerprint(policy_file)
-    policy_label = frozen_label or policy_label
+    # the same name in the header, the report, the results files and each run's own report
+    policy_label = frozen_label or _shown_policy(policy_file, policy_label)
     prompt = system_prompt()
     if records:
         contents: set[str] = set()
@@ -595,6 +614,7 @@ def main(argv: list[str] | None = None) -> int:
             ps_ready=ps_ready,
             trusted=trusted,
             taint_all=taint_all,
+            policy_label=policy_label,
         )
 
     # ------------------------------------------------------------------ the LLM rows, first
@@ -743,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
                 runner.LlmRun(llm_conf, recorder, _key_env(llm_conf)),
                 policy_file,
                 ps_ready,
+                policy_label,
             )
             complete = True
         except llmrun.RunAborted as exc:
@@ -804,6 +825,7 @@ def main(argv: list[str] | None = None) -> int:
                     runner.LlmRun(llm_conf, replayer),  # type: ignore[arg-type]
                     policy_file,
                     ps_ready,
+                    policy_label,
                 )
             except llmrun.RunAborted as exc:
                 _err(f"cannot replay {path}: {exc}")

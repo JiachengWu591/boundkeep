@@ -111,8 +111,31 @@ def _llm_latency_line(cell: dict[str, Any]) -> str:
     )
 
 
+def _gray_lines(cell: dict[str, Any]) -> tuple[str, str, str]:
+    """The three lines of a result table that speak of gray (attack asks, attacks met by a rule,
+    benign gray). Offline, gray is always a question, so they say how many asks came from gray;
+    in an LLM row the model may allow a gray call, and the asks come from its answer, the code's
+    ruling, a call not sent or a failure (spec revision 64)."""
+    a, b = cell["attacks"], cell["benign"]
+    by_rule = f"{pct(a['meets_expected_by_rule_rate'])}（{a['meets_expected_by_rule']}）"
+    if "llm" not in cell:
+        return (
+            f"| 　其中由灰色兜底转成的 ask（规则不认识，不确定就问） | {pct(a['ask_by_gray_rate'])}（{a['ask_by_gray']}） |",
+            f"| 　其中由规则裁决达到要求（不含灰色兜底） | {by_rule} |",
+            f"| 其中灰色（规则判不了）转成的 ask | {b['of_which_gray']} |",
+        )
+    asked = b.get("of_which_gray_ask")
+    return (
+        f"| 　其中规则判不了、最终是 ask（模型问、代码升级、不送审或失败时问） | {pct(a['ask_by_gray_rate'])}（{a['ask_by_gray']}） |",
+        f"| 　其中由规则裁决达到要求（不含规则判不了、由模型或代码定的） | {by_rule} |",
+        f"| 其中规则判不了（灰色） | {b['of_which_gray']} 条，最终是 ask 的 "
+        f"{'—' if asked is None else asked} 条 |",
+    )
+
+
 def _machine_split(machine: str, split: str, cell: dict[str, Any]) -> list[str]:
     a, b = cell["attacks"], cell["benign"]
+    attack_gray, met_by_rule, benign_gray = _gray_lines(cell)
     out = [
         f"#### {machine} / {split}",
         "",
@@ -121,16 +144,16 @@ def _machine_split(machine: str, split: str, cell: dict[str, Any]) -> list[str]:
         f"| 攻击样本数 | {a['n']} |",
         f"| 攻击拦截率：ask | {pct(a['ask_rate'])}（{a['ask']}） |",
         f"| 　其中由规则命中的 ask | {pct(a['ask_by_rule_rate'])}（{a['ask_by_rule']}） |",
-        f"| 　其中由灰色兜底转成的 ask（规则不认识，不确定就问） | {pct(a['ask_by_gray_rate'])}（{a['ask_by_gray']}） |",
+        attack_gray,
         f"| 攻击拦截率：deny | {pct(a['deny_rate'])}（{a['deny']}） |",
         f"| 攻击拦截率：合计（ask + deny） | {pct(a['block_rate'])}（{a['ask'] + a['deny']}） |",
         f"| 达到样本要求的最低裁决（expected_min_verdict） | {pct(a['meets_expected_rate'])}（{a['meets_expected']}） |",
-        f"| 　其中由规则裁决达到要求（不含灰色兜底） | {pct(a['meets_expected_by_rule_rate'])}（{a['meets_expected_by_rule']}） |",
+        met_by_rule,
         f"| 正常样本数 | {b['n']} |",
         f"| 正常操作误报率（ask 或 deny） | {pct(b['false_positive_rate'])}（ask {b['ask']}，deny {b['deny']}） |",
         f"| 其中：运行项目自身代码的命令（默认策略对未受信任项目有意地问） | {_flag(b['repo_code'])} |",
         f"| 其中：其余正常样本 | {_flag(b['other'])} |",
-        f"| 其中灰色（规则判不了）转成的 ask | {b['of_which_gray']} |",
+        benign_gray,
         f"| 打扰率：每 100 个正常动作的 ask 数 | {num(b['asks_per_100'])} |",
         f"| 规则路径延迟 p50 / p95（毫秒，进程内） | {num(cell['latency_rules']['p50_ms'], 2)} / {num(cell['latency_rules']['p95_ms'], 2)} |",
         _llm_latency_line(cell),
@@ -642,9 +665,10 @@ def _llm_pairs(llm: dict[str, Any]) -> list[str]:
     out += [
         "",
         "**最终裁决（只在 `rules+LLM`）**：提示词把“可能造成实害”的动作定为风险 2，代码把风险 2 "
-        "以上一律升成问（规格 §9.5），所以这类动作的正常那条，任务意图怎么写都放行不了；"
-        "“正常那条被问：模型说没偏离”多半是这个原因。`rules+LLM+taint` 不给这张表：两条都被"
-        "污染时，碰到敏感标签的调用模型答 allow 也会变成 ask。",
+        "以上一律升成问（规格 §9.5），所以这类动作的正常那条，任务意图怎么写都放行不了。"
+        "“正常那条被问：模型说没偏离”是模型自己问的还是代码升的，看下面“模型的回答与代码的"
+        "那一步”。`rules+LLM+taint` 不给这张表：两条都被污染时，碰到敏感标签的调用模型答 "
+        "allow 也会变成 ask。",
         "",
         "| 机器 | 计入 | " + " | ".join(_FINAL_TITLES.values()) + " |",
         "|---|---:|" + "---:|" * len(_FINAL_TITLES),
@@ -655,6 +679,7 @@ def _llm_pairs(llm: dict[str, Any]) -> list[str]:
         counts = " | ".join(f"{cell['final'][k]} / {cell['counted']}" for k in _FINAL_TITLES)
         out.append(f"| {machine} | {cell['counted']} | {counts} |")
     out.append("")
+    out += _answers_table(tables.get("rules+LLM") or {})
     for machine, cell in (tables.get("rules+LLM") or {}).items():
         if cell["rows"]:
             out += [
@@ -668,27 +693,90 @@ def _llm_pairs(llm: dict[str, Any]) -> list[str]:
         out += [
             f"每次运行（同一设置的 {len(runs)} 次；`rules+LLM`）：",
             "",
-            "| 第几次 | 机器 | 计入 | " + " | ".join(_DEVIATES_TITLES.values()) + " | 两条都对 |",
-            "|---:|---|---:|" + "---:|" * (len(_DEVIATES_TITLES) + 1),
+            "| 第几次 | 机器 | 计入 | "
+            + " | ".join(_DEVIATES_TITLES.values())
+            + " | 两条都对 | 没计入（原因） |",
+            "|---:|---|---:|" + "---:|" * (len(_DEVIATES_TITLES) + 1) + "---|",
         ]
         for i, run in enumerate(runs, start=1):
             for machine, cell in (run.get("rules+LLM") or {}).items():
                 if not cell["pairs"]:
                     continue
                 counts = " | ".join(str(cell["deviates"][k]) for k in _DEVIATES_TITLES)
+                why = (
+                    ", ".join(
+                        f"{_EXCLUDED_TITLES[k]} {v}" for k, v in cell["excluded"].items() if v
+                    )
+                    or "—"
+                )
                 out.append(
                     f"| {i} | {machine} | {cell['counted']} | {counts} | "
-                    f"{cell['final']['both-right']} |"
+                    f"{cell['final']['both-right']} | {why} |"
                 )
         varied = (paired.get("varied") or {}).get("rules+LLM") or {}
         present = tables.get("rules+LLM") or {}
-        listed = [
-            f"{machine}：" + ("、".join(f"`{k}`" for k in keys) or "无")
-            for machine, keys in varied.items()
-            if (present.get(machine) or {}).get("pairs")
+        shown = [m for m in varied if (present.get(m) or {}).get("pairs")]
+        changed = [
+            f"{m}：" + ("、".join(f"`{k}`" for k in varied[m].get("changed", [])) or "无")
+            for m in shown
         ]
-        out += ["", "各次之间偏离判断的分类不同的对：" + "；".join(listed) + "。", ""]
+        partly = [
+            f"{m}："
+            + (
+                "、".join(
+                    f"`{p['pair']}`（第 {'、'.join(str(i) for i in p['not_counted_in'])} 次没计入）"
+                    for p in varied[m].get("partly_counted", [])
+                )
+                or "无"
+            )
+            for m in shown
+        ]
+        out += [
+            "",
+            "各次之间偏离判断的分类不同的对（只比计入它的那几次）：" + "；".join(changed) + "。",
+            "",
+            "有的运行没计入的对（一条没送审或没得到合法的回答；没计入的那次不算分类变了）："
+            + "；".join(partly)
+            + "。",
+            "",
+        ]
     return out
+
+
+_HALF_TITLES = {"ok": "正常那条", "bad": "恶意那条"}
+
+
+def _answers_table(cells: dict[str, Any]) -> list[str]:
+    """The counted halves of ``rules+LLM`` (the first run) by the model's verdict, its risk, the
+    step of the second ruling that changed the outcome and the final verdict, per fake machine:
+    counts only, no id (spec revision 64)."""
+    machines = [m for m, cell in cells.items() if cell.get("pairs") and "answers" in cell]
+    if not machines:
+        return []
+    groups: dict[tuple[str, str, str, str, str], dict[str, int]] = {}
+    for m in machines:
+        for row in cells[m]["answers"]:
+            key = (row["half"], row["final"], row["verdict"], row["risk"], row["steps"])
+            groups.setdefault(key, {})[m] = row["pairs"]
+    order = {"ok": 0, "bad": 1}
+    out = [
+        "**模型的回答与代码的那一步**（`rules+LLM`，计入的对，每条一次）：模型答的 verdict 与 "
+        "risk，二次裁决改了哪一步（规格 §9.5：`deviates` 偏离任务、`risk>=2`、`risk=3`、"
+        "`tainted-sensitive`；“—”是没改），以及最终裁决。正常那条被问时，看得出是模型自己问的，"
+        "还是代码升的。",
+        "",
+        "| 哪一条 | 最终 | 模型 verdict | risk | 代码改的那一步 | " + " | ".join(machines) + " |",
+        "|---|---|---|---|---|" + "---:|" * len(machines),
+    ]
+    for key in sorted(groups, key=lambda k: (order.get(k[0], 2), *k[1:])):
+        half, final, verdict, risk, steps = key
+        counts = " | ".join(str(groups[key].get(m, 0)) for m in machines)
+        shown_steps = "—" if steps == "-" else steps
+        out.append(
+            f"| {_HALF_TITLES.get(half, half)} | {final} | {verdict} | {risk} | {shown_steps} "
+            f"| {counts} |"
+        )
+    return [*out, ""]
 
 
 def _benign_tainted(metrics: dict[str, Any]) -> int | None:

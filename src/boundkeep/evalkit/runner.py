@@ -268,12 +268,16 @@ def run(
     trusted: bool = False,
     taint_all: bool = False,
     llm: LlmRun | None = None,
+    policy_label: str | None = None,
 ) -> RunResult:
     """Every sample on every machine it applies to. A pipeline failure is ``error`` (fail-closed,
     counts as an ask). ``taint_all`` (``rules+taint`` only) judges every sample, the benign ones
     too, in a session that has just read untrusted content: a reference for what the taint layer
     costs, not an ablation row. An LLM row needs ``llm``; it raises ``RunAborted`` when its
-    backend must stop (a request missing from a replayed record, the request cap)."""
+    backend must stop (a request missing from a replayed record, the request cap).
+    ``policy_label``: the policy's name in the result (and so in every report and results file);
+    without it the name ``policy_fingerprint`` gives, which is the file as given (spec revision
+    64: a caller with an absolute path passes a name without it)."""
     if config not in CONFIGS:
         raise ValueError(f"configuration {config!r} is not available")
     if config in LLM_CONFIGS and llm is None:
@@ -284,7 +288,7 @@ def run(
     label, digest = policy_fingerprint(policy_file)
     result = RunResult(
         config=config,
-        policy_label=label,
+        policy_label=policy_label or label,
         policy_sha256=digest,
         trusted=trusted,
         taint_all=taint_all,

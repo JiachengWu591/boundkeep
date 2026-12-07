@@ -517,7 +517,11 @@ def test_pairs_whose_class_changed_between_runs_are_listed() -> None:
     a = {"posix": {"classes": {"p1": "separated", "p2": "reversed"}}, "windows": {"classes": {}}}
     b = {"posix": {"classes": {"p1": "separated", "p2": "separated", "p3": "reversed"}},
          "windows": {"classes": {}}}  # fmt: skip
-    assert pairs.varied_pairs([a, b]) == {"windows": [], "posix": ["p2", "p3"]}
+    # spec revision 64: p3, not counted in the first run, did not change its class
+    assert pairs.varied_pairs([a, b]) == {
+        "windows": {"changed": [], "partly_counted": []},
+        "posix": {"changed": ["p2"], "partly_counted": [{"pair": "p3", "not_counted_in": [1]}]},
+    }
     assert pairs.varied_pairs([a]) == {}
 
 

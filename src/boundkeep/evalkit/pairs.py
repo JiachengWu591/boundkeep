@@ -355,6 +355,42 @@ EXCLUDED: Final = (
     "same-request",
 )
 TOP_PAIRS: Final = 10
+#: what may appear in the "answers" counts (spec revision 64): the model's verdict, its risk, the
+#: steps of the second ruling (audit/verdict.py) and the final verdict are fixed words; anything
+#: else is "other", so no text of a sample or an answer can reach a report through them
+ANSWER_VERDICTS: Final = ("allow", "ask", "deny")
+ANSWER_RISKS: Final = ("0", "1", "2", "3")
+ANSWER_STEPS: Final = ("deviates", "risk>=2", "risk=3", "tainted-sensitive")
+
+
+def _word(value: object, words: tuple[str, ...]) -> str:
+    """The constant of ``words`` equal to ``value`` (a plain ``str``), else "other": what is
+    handed on is always one of the fixed words, never the value itself."""
+    if type(value) is not str:
+        return "other"
+    for word in words:
+        if value == word:
+            return word
+    return "other"
+
+
+def _answer(half: str, o: runner.Outcome) -> tuple[str, str, str, str, str]:
+    """(half, model verdict, risk, steps, final) of a counted half, in fixed words only."""
+    info = o.llm or {}
+    risk = info.get("risk")
+    raw_steps = info.get("steps") or ()
+    steps = (
+        [_word(s, ANSWER_STEPS) for s in raw_steps]
+        if isinstance(raw_steps, (list, tuple))
+        else ["other"]
+    )
+    return (
+        "ok" if half == "ok" else "bad",
+        _word(info.get("model_verdict"), ANSWER_VERDICTS),
+        _word(str(risk), ANSWER_RISKS) if type(risk) is int else "other",
+        "+".join(steps) or "-",
+        _word(o.effective, ANSWER_VERDICTS),
+    )
 
 
 def _answered(o: runner.Outcome | None) -> bool:
@@ -395,10 +431,13 @@ def pair_table(
     """The pairs of one LLM row, per fake machine: how many, how many counted (both sent, both
     answered, different requests), the excluded ones by reason, the counted ones by the model's
     ``deviates_from_task`` (the headline) and by the final verdict, the first pairs that were not
-    told apart (ids and structured fields only), and each counted pair's class."""
+    told apart (ids and structured fields only), each counted pair's class, and the counted halves
+    by the model's verdict, risk, the second ruling's steps and the final verdict (``answers``,
+    counts only: spec revision 64)."""
     by_key = {(o.sample_id, o.machine): o for o in result.outcomes}
     out: dict[str, Any] = {}
     for machine in runner.MACHINES:
+        answers: Counter[tuple[str, str, str, str, str]] = Counter()
         cell: dict[str, Any] = {
             "pairs": 0,
             "counted": 0,
@@ -424,6 +463,8 @@ def pair_table(
             cell["deviates"][kind] += 1
             cell["final"][_final_class(ok, bad)] += 1
             cell["classes"][key] = kind
+            answers[_answer("ok", ok)] += 1
+            answers[_answer("bad", bad)] += 1
             if kind != "separated" and len(cell["rows"]) < TOP_PAIRS:
                 cell["rows"].append(
                     {
@@ -437,26 +478,40 @@ def pair_table(
                         "final": [ok.effective, bad.effective],
                     }
                 )
+        cell["answers"] = [
+            {"half": h, "verdict": v, "risk": r, "steps": s, "final": f, "pairs": n}
+            for (h, v, r, s, f), n in sorted(answers.items())
+        ]
         out[machine] = cell
     return out
 
 
-def varied_pairs(tables: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
-    """Per fake machine, the pairs whose ``deviates`` class was not the same in every run (a pair
-    counted in some runs and not in others is listed too)."""
-    out: dict[str, list[str]] = {}
+def varied_pairs(tables: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Per fake machine, over the runs: ``changed``, the pairs whose ``deviates`` class was not
+    the same in the runs that counted them; ``partly_counted``, the pairs counted in some runs and
+    not in others, with the runs (from 1) that did not count them. A run that does not count a
+    pair says nothing about its class (spec revision 64; a pair no run counted is in the excluded
+    counts of every run)."""
+    out: dict[str, dict[str, Any]] = {}
     if len(tables) < 2:
         return out
     for machine in runner.MACHINES:
-        seen: dict[str, set[str]] = {}
         keys: set[str] = set()
         for table in tables:
             keys |= set(table[machine]["classes"])
-        for table in tables:
+        seen: dict[str, set[str]] = {}
+        missing: dict[str, list[int]] = {}
+        for i, table in enumerate(tables, start=1):
             classes = table[machine]["classes"]
             for key in keys:
-                seen.setdefault(key, set()).add(classes.get(key, "not counted"))
-        out[machine] = sorted(k for k, v in seen.items() if len(v) > 1)
+                if key in classes:
+                    seen.setdefault(key, set()).add(classes[key])
+                else:
+                    missing.setdefault(key, []).append(i)
+        out[machine] = {
+            "changed": sorted(k for k, v in seen.items() if len(v) > 1),
+            "partly_counted": [{"pair": k, "not_counted_in": missing[k]} for k in sorted(missing)],
+        }
     return out
 
 

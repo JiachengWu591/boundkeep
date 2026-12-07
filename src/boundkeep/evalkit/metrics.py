@@ -84,7 +84,13 @@ def benign_block(items: Sequence[Outcome]) -> dict[str, Any]:
         "allow": n - ask - deny,
         "ask": ask,
         "deny": deny,
+        # the benign samples no rule decided (gray, or a pipeline error) ...
         "of_which_gray": gray,
+        # ... and of them, the ones that ended in a question: the same number in an offline row
+        # (gray is always asked there); in an LLM row the model may allow some (spec revision 64)
+        "of_which_gray_ask": sum(
+            1 for o in items if o.raw in ("gray", "error") and o.effective == "ask"
+        ),
         "false_positive_rate": rate(ask + deny, n),
         # the same asks, split by whether the command runs the project's own code (the default
         # policy asks about those on purpose in a project that is not trusted); the headline rate
