@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 keywords = [
   "claude-code", "claude code hooks", "ai agents", "coding agents",
   "agent security", "llm security", "prompt injection", "guardrails",
-  "policy as code", "audit log", "pretooluse",
+  "policy as code", "audit log", "pretooluse", "openai-compatible", "deepseek",
 ]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",

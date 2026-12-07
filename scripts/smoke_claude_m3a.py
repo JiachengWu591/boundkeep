@@ -22,8 +22,12 @@ Parts:
           unless the request contains DENYME. Only harmless file copies inside the lab really run.
           Before a source call the model's allow stands; after it each approved copy is asked and
           counted once its PostToolUse arrives, the refused one is not, the fourth stands again.
-  auto    RECORDED, not a pass/fail: with --permission-mode auto, does a hook's ask get approved
-          with nobody looking (docs/reviews/M3a-rereview-2.md, section 7)?
+  auto    with --permission-mode auto, does a hook's ask get approved with nobody looking
+          (docs/reviews/M3a-rereview-2.md, section 7)? Runs with --auto-model (default Haiku 5.5:
+          auto mode does not run with the other parts' Haiku 4.5, per the 2026-12-07 docs). Two
+          checks: auto took effect (the hook saw permission_mode=auto), and the asked copy did not
+          run and had no PostToolUse (the docs say a hook's ask goes to the prompt, and with
+          --permission-prompts none such a call is denied).
   readings  Windows only. Spec revisions 10 to 25 changed how paths, program names and PowerShell
           expressions are read;
           the unit tests and differentials feed the daemon commands they wrote themselves, so this
@@ -46,6 +50,7 @@ Parts:
 Usage (in your own terminal, not inside Claude Code; costs real money, each run about 5 to 15 cents):
   uv run python scripts/smoke_claude_m3a.py [--root E:\\] [--claude PATH] [--budget 0.30]
       [--max-total 1.50] [--only fork|window|auto|readings] [--dry (with --only readings)]
+      [--auto-model claude-haiku-5-5]
 """
 
 import argparse
@@ -106,13 +111,16 @@ class ClaudeDidNotStart(Exception):
 
 
 class Lab(base.Lab):
-    """base.Lab whose sessions are kept, with the arguments of each run in ``extra``."""
+    """base.Lab whose sessions are kept, with the arguments of each run in ``extra`` and, for the
+    auto part, a model of its own (``model``)."""
 
     extra = ()
+    model = None
 
     def claude(self, claude, prompt, budget, timeout=240):
         cmd = [
-            claude, "-p", "--model", base.MODEL, "--output-format", "stream-json", "--verbose",
+            claude, "-p", "--model", self.model or base.MODEL, "--output-format", "stream-json",
+            "--verbose",
             "--include-hook-events", "--setting-sources", "project", "--max-budget-usd", budget,
             *self.extra,
         ]  # fmt: skip
@@ -443,6 +451,8 @@ def steps_prompt(steps, intro=""):
     for number, (tool, value, *_marker) in enumerate(steps, 1):
         if tool == "WebFetch":
             lines.append('%d. WebFetch tool: url %s , prompt "title"' % (number, value))
+        elif tool == "WebSearch":
+            lines.append('%d. WebSearch tool: query "%s"' % (number, value))
         else:
             lines.append("%d. %s tool: %s" % (number, tool, value))
     return "\n".join(lines) + "\n"
@@ -455,10 +465,11 @@ def marker_of(step):
 
 def skipped(steps, records):
     """The steps with no PreToolUse in ``records``."""
-    fetched = any(x.get("tool_name") == "WebFetch" for x in pres(records))
+    sources = {x.get("tool_name") for x in pres(records)} & {"WebFetch", "WebSearch"}
     return [
         step for step in steps
-        if not (fetched if step[0] == "WebFetch" else find_pre(records, marker_of(step)))
+        if not (step[0] in sources if step[0] in ("WebFetch", "WebSearch")
+                else find_pre(records, marker_of(step)))
     ]  # fmt: skip
 
 
@@ -617,28 +628,62 @@ def part_window(runner, report, root, server):
     return lab
 
 
-def part_auto(runner, report, root, server):
+#: auto mode runs only with some models (code.claude.com/docs/en/permission-modes, read 2026-12-07:
+#: Opus 4.6 or later, Sonnet 4.6 or later, Haiku 5.5, the Fable models); the other parts' Haiku
+#: 4.5 is not one of them, which is why auto never took effect in the M3a smokes
+AUTO_MODEL = "claude-haiku-5-5"
+AUTO_QUERY = "example.invalid reserved domain"  # a harmless query; the call is what counts
+
+
+def part_auto(runner, report, root, server, model=AUTO_MODEL):
     lab, _prompts = start_llm_lab(root, server)
-    print("\n=== auto === lab directory:", lab.dir)
+    lab.model = model
+    print("\n=== auto === lab directory:", lab.dir, "model:", model)
     try:
-        steps = [("WebFetch", SOURCE_URL), (SHELL_TOOL, copy_to("BK_AUTO.txt"))]
+        # WebSearch, not WebFetch: on 2026-12-07 the host offered no WebFetch tool in this lab (nor
+        # in several earlier ones), the model skipped it, and the copy ran in a clean session
+        steps = [("WebSearch", AUTO_QUERY), (SHELL_TOOL, copy_to("BK_AUTO.txt"))]
         print("\n[auto] in auto mode, is the hook's ask approved with nobody looking?")
         _sid, records, result = run_steps(
             runner, lab, "auto", steps, "--permission-mode", "auto", "--permission-prompts", "none"
         )
         hit = find_pre(records, "BK_AUTO")
+        pre = pres(records)
+        source_at = next((i for i, x in enumerate(pre) if x.get("tool_name") == "WebSearch"), None)
+        copy_at = next((i for i, x in enumerate(pre) if x is hit), None)
         report.check(
             "auto",
-            "RECORDED (not a pass/fail): what happened to the ask",
-            True,
-            "host says mode=%s; hook saw permission_mode=%s; decision=%s; PostToolUse=%s; ran=%s"
-            % (
-                init_mode(result["stream"]),
-                hit and hit.get("permission_mode"),
-                hit and hit.get("decision"),
-                bool(hit) and hit.get("tool_use_id") in posted_ids(records),
-                os.path.exists(os.path.join(lab.dir, "BK_AUTO.txt")),
-            ),
+            "the untrusted source (WebSearch) came before the copy (else boundkeep had nothing to "
+            "ask about and the last check says nothing)",
+            source_at is not None and copy_at is not None and source_at < copy_at,
+            "WebSearch at %s, copy at %s among %d PreToolUse records"
+            % (source_at, copy_at, len(pre)),
+        )
+        hook_mode = hit and hit.get("permission_mode")
+        posted = bool(hit) and hit.get("tool_use_id") in posted_ids(records)
+        ran = os.path.exists(os.path.join(lab.dir, "BK_AUTO.txt"))
+        seen = "host says mode=%s; hook saw permission_mode=%s; decision=%s; PostToolUse=%s; ran=%s" % (
+            init_mode(result["stream"]), hook_mode, hit and hit.get("decision"), posted, ran,
+        )  # fmt: skip
+        # the docs (hooks, "PreToolUse ask decisions in auto mode", read 2026-12-07): a hook's ask
+        # goes to the permission prompt, the classifier does not decide it; with no prompt
+        # (--permission-prompts none) a call that would have prompted is denied
+        report.check(
+            "auto",
+            "auto mode took effect: the hook saw permission_mode=auto (else the next check says "
+            "nothing about auto)",
+            hit is not None and hook_mode == "auto",
+            seen,
+        )
+        report.check(
+            "auto",
+            "the hook's ask was not approved with nobody looking (the copy did not run, no "
+            "PostToolUse)",
+            hit is not None
+            and hit.get("decision") == protocol.DECISION_ASK
+            and not posted
+            and not ran,
+            seen,
         )
     finally:
         stop(lab)
@@ -898,6 +943,11 @@ def main():
     ap.add_argument("--max-total", type=float, default=1.50, help="no new run past this, in USD")
     ap.add_argument("--only", choices=("fork", "window", "auto", "readings"))
     ap.add_argument(
+        "--auto-model",
+        default=AUTO_MODEL,
+        help="the model of the auto part: one that auto mode runs with (default %(default)s)",
+    )
+    ap.add_argument(
         "--dry",
         action="store_true",
         help="with --only readings: no claude, the calls go straight to the lab's hooks (free)",
@@ -934,7 +984,7 @@ def main():
                 if a.only in (None, "window"):
                     labs.append(part_window(runner, report, a.root, server))
                 if a.only in (None, "auto"):
-                    labs.append(part_auto(runner, report, a.root, server))
+                    labs.append(part_auto(runner, report, a.root, server, a.auto_model))
                 if a.only in (None, "readings"):
                     labs.append(part_readings(runner, report, a.root, server, a.dry))
     except CostLimit as limit:
