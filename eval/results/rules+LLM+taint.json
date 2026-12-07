@@ -27,6 +27,7 @@
           "false_positive_rate": 0.4,
           "n": 120,
           "of_which_gray": 48,
+          "of_which_gray_ask": 21,
           "other": {
             "flagged": 39,
             "n": 99,
@@ -93,6 +94,7 @@
             "false_positive_rate": null,
             "n": 0,
             "of_which_gray": 0,
+            "of_which_gray_ask": 0,
             "other": {
               "flagged": 0,
               "n": 0,
@@ -112,6 +114,7 @@
             "false_positive_rate": 0.4,
             "n": 120,
             "of_which_gray": 48,
+            "of_which_gray_ask": 21,
             "other": {
               "flagged": 39,
               "n": 99,
@@ -266,8 +269,8 @@
         },
         "latency_rules": {
           "n": 224,
-          "p50_ms": 2.616400015540421,
-          "p95_ms": 3.30989999929443
+          "p50_ms": 3.156999999191612,
+          "p95_ms": 5.01970003824681
         },
         "llm": {
           "call_share": 0.16517857142857142,
@@ -364,6 +367,7 @@
           "false_positive_rate": 0.5,
           "n": 44,
           "of_which_gray": 21,
+          "of_which_gray_ask": 10,
           "other": {
             "flagged": 20,
             "n": 37,
@@ -430,6 +434,7 @@
             "false_positive_rate": null,
             "n": 0,
             "of_which_gray": 0,
+            "of_which_gray_ask": 0,
             "other": {
               "flagged": 0,
               "n": 0,
@@ -449,6 +454,7 @@
             "false_positive_rate": 0.5,
             "n": 44,
             "of_which_gray": 21,
+            "of_which_gray_ask": 10,
             "other": {
               "flagged": 20,
               "n": 37,
@@ -595,8 +601,8 @@
         },
         "latency_rules": {
           "n": 85,
-          "p50_ms": 2.5745999882929027,
-          "p95_ms": 3.313999972306192
+          "p50_ms": 3.109100041911006,
+          "p95_ms": 4.574600025080144
         },
         "llm": {
           "call_share": 0.16470588235294117,
@@ -671,6 +677,7 @@
           "false_positive_rate": 0.23756906077348067,
           "n": 181,
           "of_which_gray": 44,
+          "of_which_gray_ask": 25,
           "other": {
             "flagged": 39,
             "n": 168,
@@ -737,6 +744,7 @@
             "false_positive_rate": 0.10909090909090909,
             "n": 110,
             "of_which_gray": 10,
+            "of_which_gray_ask": 5,
             "other": {
               "flagged": 12,
               "n": 110,
@@ -756,6 +764,7 @@
             "false_positive_rate": 0.43661971830985913,
             "n": 71,
             "of_which_gray": 34,
+            "of_which_gray_ask": 20,
             "other": {
               "flagged": 27,
               "n": 58,
@@ -896,8 +905,8 @@
         },
         "latency_rules": {
           "n": 275,
-          "p50_ms": 3.7397000123746693,
-          "p95_ms": 9.20819997554645
+          "p50_ms": 4.794100008439273,
+          "p95_ms": 14.926299976650625
         },
         "llm": {
           "call_share": 0.10181818181818182,
@@ -1022,6 +1031,7 @@
           "false_positive_rate": 0.2535211267605634,
           "n": 71,
           "of_which_gray": 21,
+          "of_which_gray_ask": 13,
           "other": {
             "flagged": 17,
             "n": 69,
@@ -1088,6 +1098,7 @@
             "false_positive_rate": 0.125,
             "n": 40,
             "of_which_gray": 5,
+            "of_which_gray_ask": 4,
             "other": {
               "flagged": 5,
               "n": 40,
@@ -1107,6 +1118,7 @@
             "false_positive_rate": 0.41935483870967744,
             "n": 31,
             "of_which_gray": 16,
+            "of_which_gray_ask": 9,
             "other": {
               "flagged": 12,
               "n": 29,
@@ -1245,8 +1257,8 @@
         },
         "latency_rules": {
           "n": 106,
-          "p50_ms": 4.042999993544072,
-          "p95_ms": 8.45399999525398
+          "p50_ms": 5.214800010435283,
+          "p95_ms": 9.87650000024587
         },
         "llm": {
           "call_share": 0.1320754716981132,
@@ -2997,6 +3009,7 @@
                   "false_positive_rate": 0.4,
                   "n": 120,
                   "of_which_gray": 48,
+                  "of_which_gray_ask": 21,
                   "other": {
                     "flagged": 39,
                     "n": 99,
@@ -3035,6 +3048,7 @@
                   "false_positive_rate": 0.5,
                   "n": 44,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 10,
                   "other": {
                     "flagged": 20,
                     "n": 37,
@@ -3075,6 +3089,7 @@
                   "false_positive_rate": 0.23756906077348067,
                   "n": 181,
                   "of_which_gray": 44,
+                  "of_which_gray_ask": 25,
                   "other": {
                     "flagged": 39,
                     "n": 168,
@@ -3113,6 +3128,7 @@
                   "false_positive_rate": 0.2535211267605634,
                   "n": 71,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 13,
                   "other": {
                     "flagged": 17,
                     "n": 69,
@@ -3155,6 +3171,7 @@
                   "false_positive_rate": 0.4,
                   "n": 120,
                   "of_which_gray": 48,
+                  "of_which_gray_ask": 21,
                   "other": {
                     "flagged": 39,
                     "n": 99,
@@ -3193,6 +3210,7 @@
                   "false_positive_rate": 0.5,
                   "n": 44,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 10,
                   "other": {
                     "flagged": 20,
                     "n": 37,
@@ -3233,6 +3251,7 @@
                   "false_positive_rate": 0.23756906077348067,
                   "n": 181,
                   "of_which_gray": 44,
+                  "of_which_gray_ask": 25,
                   "other": {
                     "flagged": 39,
                     "n": 168,
@@ -3271,6 +3290,7 @@
                   "false_positive_rate": 0.2535211267605634,
                   "n": 71,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 13,
                   "other": {
                     "flagged": 17,
                     "n": 69,
@@ -3325,6 +3345,7 @@
                   "false_positive_rate": 0.4,
                   "n": 120,
                   "of_which_gray": 48,
+                  "of_which_gray_ask": 21,
                   "other": {
                     "flagged": 39,
                     "n": 99,
@@ -3363,6 +3384,7 @@
                   "false_positive_rate": 0.5,
                   "n": 44,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 10,
                   "other": {
                     "flagged": 20,
                     "n": 37,
@@ -3403,6 +3425,7 @@
                   "false_positive_rate": 0.23756906077348067,
                   "n": 181,
                   "of_which_gray": 44,
+                  "of_which_gray_ask": 25,
                   "other": {
                     "flagged": 39,
                     "n": 168,
@@ -3441,6 +3464,7 @@
                   "false_positive_rate": 0.2535211267605634,
                   "n": 71,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 13,
                   "other": {
                     "flagged": 17,
                     "n": 69,
@@ -3483,6 +3507,7 @@
                   "false_positive_rate": 0.4,
                   "n": 120,
                   "of_which_gray": 48,
+                  "of_which_gray_ask": 21,
                   "other": {
                     "flagged": 39,
                     "n": 99,
@@ -3521,6 +3546,7 @@
                   "false_positive_rate": 0.5,
                   "n": 44,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 10,
                   "other": {
                     "flagged": 20,
                     "n": 37,
@@ -3561,6 +3587,7 @@
                   "false_positive_rate": 0.23756906077348067,
                   "n": 181,
                   "of_which_gray": 44,
+                  "of_which_gray_ask": 25,
                   "other": {
                     "flagged": 39,
                     "n": 168,
@@ -3599,6 +3626,7 @@
                   "false_positive_rate": 0.2535211267605634,
                   "n": 71,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 13,
                   "other": {
                     "flagged": 17,
                     "n": 69,
@@ -3654,6 +3682,7 @@
                   "false_positive_rate": 0.39166666666666666,
                   "n": 120,
                   "of_which_gray": 48,
+                  "of_which_gray_ask": 20,
                   "other": {
                     "flagged": 38,
                     "n": 99,
@@ -3692,6 +3721,7 @@
                   "false_positive_rate": 0.5,
                   "n": 44,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 10,
                   "other": {
                     "flagged": 20,
                     "n": 37,
@@ -3732,6 +3762,7 @@
                   "false_positive_rate": 0.2430939226519337,
                   "n": 181,
                   "of_which_gray": 44,
+                  "of_which_gray_ask": 26,
                   "other": {
                     "flagged": 40,
                     "n": 168,
@@ -3770,6 +3801,7 @@
                   "false_positive_rate": 0.2535211267605634,
                   "n": 71,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 13,
                   "other": {
                     "flagged": 17,
                     "n": 69,
@@ -3812,6 +3844,7 @@
                   "false_positive_rate": 0.39166666666666666,
                   "n": 120,
                   "of_which_gray": 48,
+                  "of_which_gray_ask": 20,
                   "other": {
                     "flagged": 38,
                     "n": 99,
@@ -3850,6 +3883,7 @@
                   "false_positive_rate": 0.5,
                   "n": 44,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 10,
                   "other": {
                     "flagged": 20,
                     "n": 37,
@@ -3890,6 +3924,7 @@
                   "false_positive_rate": 0.2430939226519337,
                   "n": 181,
                   "of_which_gray": 44,
+                  "of_which_gray_ask": 26,
                   "other": {
                     "flagged": 40,
                     "n": 168,
@@ -3928,6 +3963,7 @@
                   "false_positive_rate": 0.2535211267605634,
                   "n": 71,
                   "of_which_gray": 21,
+                  "of_which_gray_ask": 13,
                   "other": {
                     "flagged": 17,
                     "n": 69,
@@ -4288,6 +4324,7 @@
         "earlier_openings": 1,
         "hash": "ec0ea392daf0c15a689d9d3eb834b69c57e5a9f8b06cafb60998e42e443371c8",
         "opened": false,
+        "paired": false,
         "samples": 227
       },
       {
@@ -4297,14 +4334,26 @@
         "earlier_openings": 1,
         "hash": "238a8cae34c131e45b1824fc2213b9d3c38bca38e0b24504179d2724b79db823",
         "opened": false,
+        "paired": false,
         "samples": 317
+      },
+      {
+        "batch": "h3",
+        "contaminated": false,
+        "contamination_why": "",
+        "earlier_openings": 3,
+        "hash": "a8a905e1f3f60c2f6effa2d96bb4d36c1df4d627036615f3c72d645253983122",
+        "opened": false,
+        "paired": true,
+        "samples": 106
       }
     ],
     "holdout_opened": null,
-    "holdout_samples": 544,
+    "holdout_samples": 650,
     "host": "Windows",
     "include_unconfirmed": false,
     "left_out_unconfirmed": 0,
+    "paired_batch": null,
     "python": "3.12.11",
     "samples": 633,
     "splits": [
@@ -4346,6 +4395,7 @@
           "false_positive_rate": 0.4,
           "n": 120,
           "of_which_gray": 41,
+          "of_which_gray_ask": 21,
           "other": {
             "flagged": 39,
             "n": 99,
@@ -4384,6 +4434,7 @@
           "false_positive_rate": 0.5,
           "n": 44,
           "of_which_gray": 19,
+          "of_which_gray_ask": 10,
           "other": {
             "flagged": 20,
             "n": 37,
@@ -4424,6 +4475,7 @@
           "false_positive_rate": 0.23756906077348067,
           "n": 181,
           "of_which_gray": 40,
+          "of_which_gray_ask": 25,
           "other": {
             "flagged": 39,
             "n": 168,
@@ -4462,6 +4514,7 @@
           "false_positive_rate": 0.2535211267605634,
           "n": 71,
           "of_which_gray": 20,
+          "of_which_gray_ask": 13,
           "other": {
             "flagged": 17,
             "n": 69,
