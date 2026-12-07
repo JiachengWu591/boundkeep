@@ -27,7 +27,7 @@
 | E8 ask | 部分验证 | `-p` 下 ask 被自动拒绝；VS Code 里 ask 会弹出确认，批准后命令执行；**确认框默认视图里不显示 hook 的理由**（只有命令与模型的描述；截图一次；折叠箭头展开后是否有理由未试） |
 | E9 并发与会话 | 部分验证 | resume / continue / compact 前后 session_id 不变；项目、local、`--settings` 三处 hook 合并；`/clear` 换新 session_id（SessionStart 的 `source` 为 `clear`）；`--fork-session` 换新 session_id，`source` 为 `fork`，不带父会话的 id（2.1.304，见"M3a 复审的实测"）；并行工具调用没能让模型发出 |
 | E10 性能 | 已验证（本机微基准） | `python -I -S` 的 hook 进程约 30 ms；`.exe` 启动器 +17 ms；mise shim +64 ms；每次工具调用 hook 增量约 95 ms |
-| E11 allow 语义与权限模式 | 部分验证 | **hook 的 allow 会替用户跳过确认**，但压不过 ask / deny 规则；bypassPermissions 未测；auto 模式未生效 |
+| E11 allow 语义与权限模式 | 部分验证 | **hook 的 allow 会替用户跳过确认**，但压不过 ask / deny 规则；bypassPermissions 未测；auto 模式（2026-12-07，Haiku 5.5，`-p`）：hook 收到 `auto`，**hook 的 ask 不由 auto 的分类器决定**，没有确认框时被自动拒绝（见文末"auto 模式与 hook 的 ask"） |
 | E12 配置篡改 | 已验证（CLI 引擎；M0 在真实实现上复测，见下方“M0 补充”） | `disableAllHooks` 一旦生效 hook 全停；会话中改动立刻生效；`ConfigChange` hook 能拦下这类改动，**包括把 boundkeep 自己的条目（连同 ConfigChange 的）一起删掉的编辑** |
 | E13 覆盖面 | 部分验证 | 子 agent、MCP、WebFetch、WebSearch、ToolSearch 都触发；`@` 引用绕过 hook |
 | E14 prompt / agent hook | 已验证（实验性） | PreToolUse 上可用；不能替代 command hook |
@@ -175,7 +175,7 @@ PreToolUse 上 16 种写法对 PowerShell、Read、Write、Edit、Glob、Grep、
 | 命中 ask 规则、无 hook 决定 | 触发 PermissionRequest，被拒 |
 
 - 另：`Write-Output` 这类只读命令本来就不需要批准，用它做"无 hook"基线没有区分度。
-- **权限模式**：`manual`（hook 里的 `permission_mode` 是 `default`）、`acceptEdits`、`plan`、`dontAsk` 下，hook 的 deny 与 ask 都生效（命令都没执行），allow 与无决定的命令执行了。`--permission-mode auto` 时 payload 里仍是 `default`，说明 auto 模式没有生效（可能需要账户或版本条件），不算已测。`bypassPermissions` 按协议只在一次性容器里并经你批准才能测，未测。
+- **权限模式**：`manual`（hook 里的 `permission_mode` 是 `default`）、`acceptEdits`、`plan`、`dontAsk` 下，hook 的 deny 与 ask 都生效（命令都没执行），allow 与无决定的命令执行了。`--permission-mode auto` 时 payload 里仍是 `default`，说明 auto 模式没有生效（可能需要账户或版本条件），不算已测。（2026-12-07 补：原因是模型，auto 不支持 Haiku 4.5；换成 Haiku 5.5 之后测到了，见文末"auto 模式与 hook 的 ask"。）`bypassPermissions` 按协议只在一次性容器里并经你批准才能测，未测。
 - 对设计：`emit_allow` 默认关闭是对的——开启后 boundkeep 会替用户跳过确认；Claude Code 自己的 ask / deny 规则仍然是上限。`doctor` 开启时要提示。
 
 ## E12 配置篡改（已验证，CLI 引擎）
@@ -424,6 +424,20 @@ M3a 修复的定向复审（`docs/reviews/M3a-rereview.md`）之后，提案 P-R
 - 21 个工具结果里都没有假 `.env` 的标记，`git archive` 没有写出归档，实验目录仍是 `enforce`。
 
 **没有覆盖的**：和上一节相同，另加修订 52 的新写法（Bash 命令前缀的无害名单、按文字的检查、`time` 和引号、npm 与 uv 的选项写法等）。冒烟只走 PowerShell 工具。
+
+## auto 模式与 hook 的 ask，真实冒烟（2026-12-07，Claude Code 2.1.335，Windows 11，CLI 引擎 `claude -p`，Haiku 5.5）
+
+`scripts/smoke_claude_m3a.py --only auto`，使用者在自己的终端里运行两次，代码是 `6ec4237` 加上这一节记的脚本改动（未提交）。M3a 以来 auto 一直没有测到，这次测到了。
+
+- **以前为什么没生效**：官方文档（code.claude.com/docs/en/permission-modes，2026-12-07 读）写明 auto 模式只支持 Opus 4.6 及以后、Sonnet 4.6 及以后、Haiku 5.5 和 Fable 系列；冒烟一直用 Haiku 4.5（`claude-haiku-4-5-20251001`）。auto 那一段改用 Haiku 5.5（`--auto-model`，其他段不变）之后，`init` 和 hook 的 `permission_mode` 都是 `auto`。`settings.json` 里的 `defaultMode: "auto"` 文档说不生效，要用 `--permission-mode auto`。
+- **第一次**（实验目录 `E:\bk-m0-6i7_mls3`，约 0.006 美元）：宿主没有提供 WebFetch，模型跳过了来源一步，会话没被污染，复制由（本机的假）LLM 放行，执行了。这一次说明不了 ask。之前几个实验目录的工具列表里也常常没有 WebFetch（它是延迟加载的工具），WebSearch 每次都在。脚本改为用 WebSearch 作来源，并加了一项检查：来源要在复制之前，否则判为没测到。
+- **第二次**（实验目录 `E:\bk-m0-j9pq5yx_`，约 0.004 美元）：
+  - 模型先用 ToolSearch 取到 WebSearch（boundkeep 由规则放行 ToolSearch），再调 WebSearch：boundkeep 问（灰色，`gray-unanalysed`），宿主自动拒绝，`permission_denied` 的说明是"no approval surface in this session; permission request denied automatically"，`decision_reason_type` 是 `asyncAgent`。来源在 PreToolUse 就打了污染标记。
+  - 再复制：boundkeep 问（`decided_by: llm`，污染窗口里），宿主同样自动拒绝，没有执行（`BK_AUTO.txt` 不存在），没有 PostToolUse，窗口没有被消耗。
+  - 三项检查都通过：来源在复制之前；hook 收到 `auto`；hook 的 ask 没有在没人看时被批准。
+- **对照文档**（hooks，"PreToolUse ask decisions in auto mode"，2026-12-07 读）：hook 返回 ask 时，调用交给确认框，auto 的分类器不替用户决定；没有确认框（`--permission-prompts none`）时，本该弹确认框的调用被拒绝。实测一致。
+- **对设计**：auto 模式不会悄悄批准 boundkeep 的 ask，污染窗口不会在没人看时被消耗（M3a 收尾记录第 5 节、`docs/reviews/M3a-rereview-2.md` 第 7 节的疑问）。在交互式 auto 会话里，ask 照常弹给使用者。
+- **没有覆盖的**：交互式 auto 会话里真人看到的确认框；文档写的两种例外（Claude Code 自己的检查也标记了的调用、SubagentHandback 调用）这次都没有碰到，那时分类器是否介入没有测；Bash 工具、VS Code 扩展；只跑了一次。
 
 ## 与官方文档的差异
 

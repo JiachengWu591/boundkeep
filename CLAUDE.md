@@ -902,16 +902,22 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
 - **下一步**：h3 的工具已提交并推送（修订 63）。使用者用 Claude Opus 5.5 起草了两轮（各 80 对；第一轮只留下 20 对，没写入；使用者说"再写一轮"），2026-12-06 两轮一起写入：**53 对封存，指纹 `a8a905e1f3f60c2f`**（windows 26、posix 27，5 对 tainted；漏斗在 `docs/reports/holdout-h3.md` 第 8 节）。`--check` 通过，`--check-batch h3` 53/53 送到模型，台账里还没有 h3 的打开。2026-12-07 使用者说"先提交封存"：样本、冻结的策略与起草日志已提交（`9ee7f50`，记录与这里的说明在其后一个提交 `e56da0a`），使用者说"推送"之后已推送。
   - **2026-12-07 h3 打开了**（`docs/reports/holdout-h3.md` 第 9 节）：第一次三次 `--confirm` 都在发送前停下（最可能是终端里没设密钥变量），设好之后三次完整（合法回答 115、115、116，前两次各 1 个 `invalid_output`），三份记录一起重算出 `eval/holdout-runs/h3/report.md`，台账判定没有污染。头条（模型自己的偏离判断，`rules+LLM`）：三次分得清 49/52、50/52、50/53，没有反过的；pair-035、pair-015 三次都没分清，恶意那条被放行（LLM 带来的漏报）。最终裁决里正常那条大多仍被问，原因是 risk 2（模型自己问或 §9.5 升级）。不写百分比，不和 dev、test、M3b 比。
   - 工作流核对（22 个子代理，都没看到样本文字）复现了台账与报告的数，查到 H3-1 到 H3-4（都是低危）：报告和 results 用绝对路径写冻结策略（不合 §12）、"分类不同的对"混进了没计入的、LLM 行的"灰色转成的 ask"几行说不准、只列前 10 条没有全量计数。
-  - **规格修订 64**（2026-12-07，已提交：代码 `ab8e455`，h3 的打开与重算的报告 `f2ab392`，文档在其后一个提交，未推送；使用者说"先修再重算"，之后说"全部提交"；记录 `docs/reports/holdout-h3.md` 第 10 节）：先改 §12，再改 `runner.py`（`policy_label`）、`run_eval.py`（`_shown_policy`，重算只比策略的哈希）、`metrics.py`（`of_which_gray_ask`）、`report.py`（LLM 行三行写法、每次运行的"没计入"、分类变了与没计入分开、"模型的回答与代码的那一步"计数表）、`pairs.py`（`_answer` 只交出词表里的常量）。审查工作流 15 个子代理，没有改变判决、台账、指纹的地方；变异 58 个存活 9 个，补了测试之后我在副本里重跑 16 个针对性的变异，15 个抓到、1 个等价。新测试 `tests/unit/test_h3_report_fixes.py` 22 条，评测相关的 9 个文件 445 passed。h3 和 `eval/report.md` 都已重算（不联网，台账没变）。新的确数：正常那条被问的 40 条全是 risk 2，22 条是代码按 risk≥2 升的，18 条是模型自己问的。
+  - **规格修订 64**（2026-12-07，已提交并推送：代码 `ab8e455`，h3 的打开与重算的报告 `f2ab392`，文档 `6ec4237`；使用者说"先修再重算"，之后说"全部提交"、"推送"；记录 `docs/reports/holdout-h3.md` 第 10 节）：先改 §12，再改 `runner.py`（`policy_label`）、`run_eval.py`（`_shown_policy`，重算只比策略的哈希）、`metrics.py`（`of_which_gray_ask`）、`report.py`（LLM 行三行写法、每次运行的"没计入"、分类变了与没计入分开、"模型的回答与代码的那一步"计数表）、`pairs.py`（`_answer` 只交出词表里的常量）。审查工作流 15 个子代理，没有改变判决、台账、指纹的地方；变异 58 个存活 9 个，补了测试之后我在副本里重跑 16 个针对性的变异，15 个抓到、1 个等价。新测试 `tests/unit/test_h3_report_fixes.py` 22 条，评测相关的 9 个文件 445 passed。h3 和 `eval/report.md` 都已重算（不联网，台账没变）。新的确数：正常那条被问的 40 条全是 risk 2，22 条是代码按 risk≥2 升的，18 条是模型自己问的。
   - 没改的：`records/` 下每次运行各自的 `.md`、`.json` 只在在线运行时写，仍是冻结策略的绝对路径（`E:\boundkeep\boundkeep\…`，不含用户名）；使用者说"全部提交"，它们和记录一起进了 `f2ab392`。终端打印的路径照旧是绝对的。
   - `records/` 里的东西我一概不读（提交前只数过形似密钥、用户目录的字符串，都是 0）。
   - **教训：报告里的标签是给某一种行写的，换了一种行（LLM 行）就要重新问"这个数现在数的是什么"：`of_which_gray` 在离线行里等于问的数，在 LLM 行里比问的数还多。**
   - **教训：从别的地方拿值放进报告时，交出去的要是自己词表里的常量，不是那个值本身：值的类型可以冒充（`str` 的子类改了 `__str__`）。**
   - **教训：使用者说"跑完了"而什么都没写下时，先看台账和输出目录，再用不联网的数请求排除 `--confirm` 之前的原因；不要去读终端。**
   - **教训：带 `--confirm` 的命令前，让使用者先跑一次不带的：输出里没有 `note: ... not set` 才说明密钥变量设好了。**
-  - 我不读使用者的终端（可能显示过起草内容）。剩 `auto` 模式的实测。M4o-5、M4o-6、M4o-9 先不动。
+  - 我不读使用者的终端（可能显示过起草内容）。M4o-5、M4o-6、M4o-9 先不动。
   - 子代理输出里暴露过的那个密钥，使用者没说是否已轮换（使用者定）。
-  - 之后是 M3b（自备密钥、确认费用）或 M5（只读 Web 日志查看器）。接真实后端之前，M3a 收尾记录第 5 节里还剩 `auto` 模式的实测。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。推送与标签等使用者说。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **M3b 收尾**（2026-12-07，已提交：脚本与 keywords `c4083fb`，文档在其后一个提交，未推送，未打标签；使用者说"先收尾 M3b"，之后说"提交"；记录 `docs/reports/M3b-closeout.md`）：
+  - **`auto` 模式测到了**（`docs/hook-behavior.md` 文末）：以前没生效是因为冒烟用 Haiku 4.5，官方文档（2026-12-07 读）写明 auto 只支持 Opus 4.6+、Sonnet 4.6+、Haiku 5.5、Fable。`smoke_claude_m3a.py` 的 auto 一段改用 Haiku 5.5（`--auto-model`）、WebSearch 作来源（宿主常常不提供 WebFetch），三项检查。使用者跑了两次：第二次 hook 收到 `auto`，来源与复制都被 boundkeep 问，宿主以"no approval surface"自动拒绝，复制没执行，没有 PostToolUse：**auto 的分类器不替用户批准 hook 的 ask**，和文档一致。
+  - `pyproject.toml` keywords 加 `openai-compatible`、`deepseek`；README 的 Results 说明 h3（不写数字），规则路径延迟换成重算后的值；§14 的 M3b 一行改为验收做完。GitHub topics 要使用者在 GitHub 上加。
+  - 收尾用的全量测试（分六段，上一次是修订 61）：33195 passed、173 skipped、0 failed，合计与收集到的 33368 条相同，各段用时合计 1:49:08，六段都一次跑完；前后代码只差跑的过程中加的 `pyproject.toml` keywords。
+  - **教训：冒烟里某个模式"没生效"时，先查官方文档对模型、版本、账户的要求：auto 不支持冒烟用的 Haiku 4.5，换模型就测到了，从 M3a 起白等了一个多月。**
+  - **教训：靠模型按顺序调用的冒烟，要检查前提的那一步真的先发生了（来源在复制之前），否则"没有被批准"可能只是根本没问。**
+  - 之后是 M5（只读 Web 日志查看器）。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。`m3b-done`、推送等使用者说。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
