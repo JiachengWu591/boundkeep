@@ -2,7 +2,7 @@
 
 日期：2026-12-07。依据：`PROJECT_SPEC.md` §14 的 M3b 一行，`docs/reports/M3b.md`，`docs/reports/holdout-h3.md`，`docs/hook-behavior.md`。
 
-> 状态：使用者说"先收尾 M3b"，之后说"提交"。冒烟脚本与 keywords 在 `c4083fb`，这份记录与文档在其后一个提交；没有推送，没有打标签。
+> 状态：使用者说"先收尾 M3b"，之后说"提交"、"推送并打标签"。冒烟脚本与 keywords 在 `c4083fb`，这份记录与文档在 `c54eff1`；都已推送，`m3b-done` 打在 `c54eff1` 上（和 `m3a-done` 一样是轻量标签，打在收尾的文档提交上）。
 
 ## 1. 结论
 
@@ -88,7 +88,8 @@
 
 ## 7. 使用者的决定
 
-（待定：是否打 `m3b-done`；是否推送；GitHub topics。）
+1. **`m3b-done` 与推送**（2026-12-07，"推送并打标签"）：标签打在这一步的文档提交 `c54eff1` 上，连同 `c4083fb` 一起推送。
+2. **GitHub topics**（`openai-compatible`、`deepseek`，§13）：要使用者在 GitHub 上加，还没加。
 
 ## 8. 进入下一步的前置条件
 

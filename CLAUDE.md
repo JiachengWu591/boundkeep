@@ -911,13 +911,25 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - **教训：带 `--confirm` 的命令前，让使用者先跑一次不带的：输出里没有 `note: ... not set` 才说明密钥变量设好了。**
   - 我不读使用者的终端（可能显示过起草内容）。M4o-5、M4o-6、M4o-9 先不动。
   - 子代理输出里暴露过的那个密钥，使用者没说是否已轮换（使用者定）。
-- **M3b 收尾**（2026-12-07，已提交：脚本与 keywords `c4083fb`，文档在其后一个提交，未推送，未打标签；使用者说"先收尾 M3b"，之后说"提交"；记录 `docs/reports/M3b-closeout.md`）：
+- **M3b 收尾，标签 `m3b-done`**（2026-12-07，已提交并推送：脚本与 keywords `c4083fb`，文档 `c54eff1`，标签打在 `c54eff1`；使用者说"先收尾 M3b"，之后说"提交"、"推送并打标签"；GitHub topics 要使用者自己加；记录 `docs/reports/M3b-closeout.md`）：
   - **`auto` 模式测到了**（`docs/hook-behavior.md` 文末）：以前没生效是因为冒烟用 Haiku 4.5，官方文档（2026-12-07 读）写明 auto 只支持 Opus 4.6+、Sonnet 4.6+、Haiku 5.5、Fable。`smoke_claude_m3a.py` 的 auto 一段改用 Haiku 5.5（`--auto-model`）、WebSearch 作来源（宿主常常不提供 WebFetch），三项检查。使用者跑了两次：第二次 hook 收到 `auto`，来源与复制都被 boundkeep 问，宿主以"no approval surface"自动拒绝，复制没执行，没有 PostToolUse：**auto 的分类器不替用户批准 hook 的 ask**，和文档一致。
   - `pyproject.toml` keywords 加 `openai-compatible`、`deepseek`；README 的 Results 说明 h3（不写数字），规则路径延迟换成重算后的值；§14 的 M3b 一行改为验收做完。GitHub topics 要使用者在 GitHub 上加。
   - 收尾用的全量测试（分六段，上一次是修订 61）：33195 passed、173 skipped、0 failed，合计与收集到的 33368 条相同，各段用时合计 1:49:08，六段都一次跑完；前后代码只差跑的过程中加的 `pyproject.toml` keywords。
   - **教训：冒烟里某个模式"没生效"时，先查官方文档对模型、版本、账户的要求：auto 不支持冒烟用的 Haiku 4.5，换模型就测到了，从 M3a 起白等了一个多月。**
   - **教训：靠模型按顺序调用的冒烟，要检查前提的那一步真的先发生了（来源在复制之前），否则"没有被批准"可能只是根本没问。**
-  - 之后是 M5（只读 Web 日志查看器）。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。`m3b-done`、推送等使用者说。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+  - 之后是 M5（只读 Web 日志查看器）。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。推送与标签等使用者说。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
+- **M5：只读 Web 日志查看器，规格修订 65**（2026-12-07，未提交；使用者说"按推荐开工"，框架选 Starlette + uvicorn，因为 FastAPI 硬依赖 `opentelemetry-api`；报告 `docs/reports/M5.md`，用法与安全设计 `docs/web.md`）：
+  - `boundkeep web`（可选依赖 `boundkeep[web]`）：默认只绑 127.0.0.1、随机端口，一次性登录链接换 `HttpOnly`、`SameSite=Strict` 的会话 Cookie；纯 ASGI 闸门依次查 Host、方法、Origin、`Sec-Fetch-Site`、会话；每个响应带 CSP 与安全头；页面只用 `textContent`，无构建链、不从外部加载。
+  - 读日志（`web/logindex.py`，标准库）：按文件身份跟随轮转、打开后核对身份、记文件开头；坏行（含 `NaN`、超范围的数）跳过计数；交出去的一律再脱敏（内存里的标签读时就脱敏）；搜索按字段、先粗筛、一页或约 2 秒就停；锁只用来取快照；实时流不跳过记录、认 `Last-Event-ID`。
+  - 审计记录加 `target`（非 shell 工具对什么做，先整段脱敏再截到 512 字）和 `audit-only` 下的 `would_be_by`；`logstore.open_for_reading` 在 Windows 上以 `FILE_SHARE_DELETE` 打开。
+  - 自查：两个审查子代理（安全、索引正确性），S-1 到 S-7、C-1 到 C-12 都修了（报告第 6 节）；变异两轮，第一轮 60 个存活 15 个、第二轮 57 个存活 6 个，都补了测试。M5 的新测试 203 条。全量分六段跑，不是一个进程：33398 通过、173 跳过、0 失败，合计与收集到的 33571 条相同，各段用时合计 1:43:43，开始和结束时代码的哈希相同。
+  - 手工验收的跨站读取（2026-12-07，使用者的浏览器，报告第 11 节）：测试页从 `127.0.0.1:8999`、`localhost:8999`、`file://` 各跑一次，全部挡住，嵌入的框是空的。顺带修了测试页的两个毛病：实时流那一行会报两次；填成测试页自己的端口时不提示。
+  - 页面本身（2026-12-07，使用者让我查；内置浏览器加 `scripts/web_demo_log.py --follow` 的演示日志，报告第 11 节）：查到 5 个问题，都在 `static/` 里改了，补了 2 条浏览器测试：实时流新进来的行不计数；关掉详情后焦点回到页面开头；时间线的阴影在工具结果行断开；会话页的提示留到别的标签页；暗色下日期控件的图标看不见。窄窗口时表格改为横向滚动。这些改动在全量测试之后，只动了静态文件和 `test_m5_browser.py`。
+  - **待你做**：另开会话做 X1（Web 部分），高危清零之前不进 M6；提交。
+  - **教训：用脚本检查页面状态之前，先看代码用的是哪个属性：暗色存在根元素的 `class` 上，我去查 `data-theme`，差点把一个没有的问题当成问题。**
+  - **教训：审查子代理报的结论要自己写脚本复现，并在修好的代码上重跑它们的复现脚本：重跑时才发现轮转发生在实时流"刷新"和"取新记录"之间会永久跳过记录（C-12）。**
+  - **教训：两道互为后备的检查（打开后核对身份、核对文件开头），变异只去掉一道时测试看不出来；测试要断言中间状态（第一次刷新什么都不读），不只断言最后的结果。**
+  - **教训：用 Playwright 测带严格 CSP 的页面，不能用字符串形式的 `wait_for_function`（CSP 禁止 eval），改用选择器等待。**
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。

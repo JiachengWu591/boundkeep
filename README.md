@@ -54,12 +54,18 @@ Only do this for repositories you wrote or audited, and know what it leaves open
 
 `boundkeep policy prompt "ask before docker push"` prints a prompt you can paste into any LLM tool; `boundkeep policy check <answer.yaml>` then checks what came back. With an LLM backend configured, `boundkeep policy add "..."` does both steps in one. A proposal can only add rules and tests. Before you are asked to type `yes`, deterministic code checks it, runs its tests and replays it against past calls. `boundkeep policy undo` restores the previous policy. Run these commands yourself in a terminal; the agent is not allowed to. See `docs/policy-nl.md`. The online mode was tried once with DeepSeek `deepseek-flash` (`docs/reports/M4-online.md`): the checks held, but most of that model's proposals could not be used as written.
 
+## Web log viewer (optional)
+
+`boundkeep web` serves a read-only page on `127.0.0.1` with the live event stream, each session's timeline (taint windows marked), the full record of any event and counts over your tool calls. It needs the optional dependencies (`pip install "boundkeep[web]"`; in a checkout, `uv sync --extra web`). It prints a login link that works once; open it in your browser. The page cannot change anything, loads nothing from the internet, and checks every request against DNS rebinding and cross-site reads; strings from the log are shown as text, never as HTML. Security design and limits: `docs/web.md`.
+
+TODO: screenshot of the live stream and a session timeline.
+
 ## Development setup
 
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```
-uv sync
+uv sync --extra web       # --extra web: the optional log viewer and its tests
 uv run pytest -q          # unit, platform and end-to-end tests: no network, no API keys
 uv run ruff check .
 uv run mypy
@@ -126,6 +132,7 @@ It is complementary to static scanners such as cc-audit, which check what you in
 - `docs/platforms.md`: what has been run on which platform and host
 - `docs/threat-model.md`: what is and is not defended
 - `docs/policy-nl.md`: adding rules from a sentence (`boundkeep policy`)
+- `docs/web.md`: the read-only web log viewer (`boundkeep web`) and its security design
 - `docs/design-origin.md`: TODO
 
 ## License

@@ -745,7 +745,8 @@
 >   - 规则、判决与已有指标的定义不变，指标版本仍是 3。记录 `docs/reports/holdout-h3.md`。
 >   - 验证：新测试 121 条；连同相关的 9 个已有测试文件 447 passed；变异两轮共 113 个，112 个抓到、1 个等价；用新代码重算 M3b 的三份定稿记录，报告只有规则路径延迟不同；h1、h2、dev、test 的指纹不变。全量没有跑，真实的 LLM 服务没有用过，h3 的样本还没有写。
 > - **h3 打开之后报告的四处修正，规格修订 64**（2026-12-07，已提交并推送：代码 `ab8e455`，h3 的打开与重算的报告 `f2ab392`，文档 `6ec4237`，未打标签；使用者说"先修再重算"，之后说"全部提交"、"推送"）：h3 打开之后的核对（`docs/reports/holdout-h3.md` 第 9.3 节）查到报告的四处问题，都是说法或显示，数字本身对。§12 改了四处：报告、结果文件、每次运行的报告与表头都用相对的策略名字，重算时几份记录之间只比策略文本的哈希（H3-1）；重复运行的"分类不同的对"和"有的运行没计入的对"分开列（H3-2）；LLM 行里说"灰色兜底"的三行换成说得准的写法，结果文件加 `of_which_gray_ask`（H3-3）；成对的结果加一张按模型的回答、代码的那一步与最终裁决分组的计数表（H3-4）。改的只是报告代码，二次裁决、提示词、请求都没变，重算不是打开，h3 不因此污染。规则、判决与已有指标的定义不变，指标版本仍是 3。记录 `docs/reports/holdout-h3.md` 第 10 节。
-> - **还没开始**：M5、M6（Web 界面）、发布准备（R）。
+> - **M5 开工，规格修订 65**（2026-12-07，未提交；使用者看过计划后说"按推荐开工"）：只读的 Web 日志查看器 `boundkeep web`。Starlette + uvicorn 作为可选依赖 `boundkeep[web]`（计划里推荐的是 FastAPI；加依赖时发现 FastAPI 0.165.2 硬依赖 `opentelemetry-api`，使用者改选 Starlette），前端不用构建链、随包分发、不从 CDN 加载；安全设计见 §11"Web 日志查看器"。审计记录另记非 shell 工具的对象 `target`（文件路径、网址、搜索词等，脱敏、截断），实时流的动作摘要才有内容（§11）。实现之后的自查（两个审查子代理加变异测试，`docs/reports/M5.md` 第 6 节）又改了 §11 的几处：`target` 先整段脱敏再截断、`audit-only` 的记录另记 `would_be_by`；内存里的标签读的时候就脱敏、接口按 ASCII 写 JSON；数字不合法的行算坏行；打开文件后核对身份、记下文件开头；Windows 上允许改名地打开；搜索按字段分别找、粗筛更严、最多约 2 秒；锁只用来取快照；实时流不跳过记录、认 `Last-Event-ID`；污染窗口不被工具结果打断；`--unsafe-bind` 的 IPv6 地址加方括号。记录 `docs/reports/M5.md`。
+> - **还没开始**：M6（Web 控制台的写操作）、发布准备（R）。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
 ---
@@ -844,7 +845,8 @@ Claude Code
                                        │
                            audit.jsonl + session.sqlite
                                        │
-                            (v0.5+) 本地 Web 控制台
+                (M5) boundkeep web：只读日志查看器，直接读 audit.jsonl
+                     （不经过常驻进程，127.0.0.1，令牌换成会话 Cookie）
 ```
 
 - **为什么要常驻进程**：hook 每次都是新进程，冷启动和重复初始化会拖慢每一次工具调用。`boundkeep-hook` 只做转发，重逻辑都在常驻进程。冷启动开销已在开发机上实测（M0a E10；Windows 11、Python 3.12.7，p50）：`python -I -S` 的空进程约 18 ms，带日志的记录脚本约 30 ms，命名管道往返的客户端约 29 ms；挂 3 个 hook 进程时每次工具调用在 Claude 侧多约 95 ms（`docs/hook-behavior.md` E10）。具体预算以 M0 的实测为准。
@@ -1040,7 +1042,7 @@ Claude Code
 
 **不做（v0 之外）**
 
-- Web 界面（v0.5 只读日志查看器，v1 加策略编辑器与审批）。
+- Web 界面的写操作（v1：策略编辑器与审批，M6）。只读的日志查看器是 M5（v0.5，修订 65，§11"Web 日志查看器"）。
 - 其他 agent（Cursor、Codex 等）的适配。
 - 输入端内容审计（对工具返回的原始内容做注入检测）。若做，必须用隔离分类器、仅输出固定枚举，且独立于主审计层。
 - 把订阅登录凭证、Agent SDK、`claude -p`、prompt hook、agent hook 用作审计后端。
@@ -1850,8 +1852,33 @@ M3a 的补充（P4、P6）：
 - **密钥处理**：只通过环境变量读取，不写入配置、日志、错误信息、缓存或评测报告；开发 agent 不持有、不读取密钥；不读取 `ANTHROPIC_API_KEY`；`doctor` 在检测到该变量时给出警告（它会让 Claude Code 改用 API 计费）。
 - **后端地址（`base_url`）是用户可配置的出站目标**：只允许 https（本机回环地址除外）；不跟随跨域重定向；限制响应体积与超时；错误信息不回显请求体。
 - 日志只存本地，默认路径 `~/.boundkeep/`（Windows：`%USERPROFILE%\.boundkeep\`）；提供 `boundkeep log --purge`。
+- **审计记录里的对象**（修订 65）：shell 工具照旧记命令全文（脱敏、截断）。其他工具另记一个 `target`，只取工具输入里说明"对什么做"的几个键，每个值截到 512 个字符，之后照常过脱敏：文件工具的 `file_path`（`NotebookEdit` 是 `notebook_path`）、`Glob` 与 `Grep` 的 `pattern`、`path`、`glob`、`WebFetch` 的 `url`、`WebSearch` 的 `query`。不记写入的内容、`old_string` / `new_string`、`prompt`，也不记 MCP 调用的参数（MCP 工具名本来就在 `tool_name` 里）。记录里的 `command_chars` 规则同样适用：不记命令全文时也不记 `target`。每个值先整段脱敏再截断（截断处的填充保不住 `://用户:密码@` 这种要靠后面的 `@` 才认得出的写法），写入时照常再脱敏一次。`audit-only` 模式下的记录另记 `would_be_by`：`enforce` 会由哪一层定（`decided_by` 在这个模式下总是 `audit-only`）。只有修订 65 之后写下的记录带这两个字段。
 - 常驻进程的 hook 通道：POSIX 走 Unix 套接字，权限 `0600`；Windows 走命名管道，显式 DACL 只授予当前用户、拒绝远程客户端（标准库默认创建的管道对 Everyone 可读，不得使用，§5.1）。
 - Web 控制台（v0.5+）：只绑定 `127.0.0.1`；校验 `Host` 与 `Origin`；所有写操作需要本地令牌；否则恶意网页可能通过浏览器改策略。
+
+**Web 日志查看器（M5，修订 65）**：`boundkeep web` 是一个只读的本地网页，看实时事件流、会话时间线、事件详情与统计。要防的是浏览器里的恶意网页（DNS 重绑定、跨站读取、CSRF、把日志里的命令字符串当成 HTML 执行）。以当前用户身份运行的本地程序本来就能读 `~/.boundkeep/`，不在防护范围内。
+
+- **安装与依赖**：Starlette + uvicorn 是可选依赖 `boundkeep[web]`（2026-12-07 在 PyPI 核对：Starlette 1.10.0 BSD-3、只依赖 `anyio`，uvicorn 0.56.0 BSD-3、装最小的纯 Python 版，都要求 Python ≥ 3.11）。不用 FastAPI：它 0.165.2 起硬依赖 `opentelemetry-api`（单独装不发数据，但 M5 不引入遥测），它自带的接口文档页还从 CDN 加载资源；只读的查看器用不上它多出来的东西（使用者 2026-12-07 选）。没装时 `boundkeep web` 说明怎样安装并以非零退出码结束；hook 客户端与常驻进程不依赖它们。
+- **只读**：它只读 `audit.jsonl` 和轮转出去的 `audit.jsonl.1` 到 `.5`，不写它们，不连常驻进程，不读 `session.sqlite` 与策略文件。所有接口只收 `GET` 与 `HEAD`，别的方法一律 405。没有任何写接口（策略编辑与审批属于 M6）。
+- **绑定**：默认只绑定 `127.0.0.1`，端口默认随机挑一个空闲的（`--port` 可指定）。绑定别的地址要显式给 `--unsafe-bind 地址`，并在标准错误上打印醒目的警告；那时下面的检查照样全部生效。`--open` 让系统浏览器打开登录链接；在多人共用的 Linux、macOS 上，浏览器的命令行（带着令牌）别的用户看得到，所以那里不要用它（文档写明）。
+- **Host**：每个请求先查 `Host` 头，只认 `127.0.0.1:端口` 与 `localhost:端口`（给了 `--unsafe-bind` 时另认那个地址加端口，IPv6 地址按浏览器的写法加方括号、取压缩形式），比较时不分大小写。不认的一律 403，不返回任何数据，用来挡 DNS 重绑定。
+- **跨站**：请求带 `Origin` 而它不是 `http://127.0.0.1:端口`、`http://localhost:端口`（或 `--unsafe-bind` 的那个）时 403。请求带 `Sec-Fetch-Site` 时，只认 `same-origin` 与 `none`（在地址栏打开、从终端点开链接）；`same-site` 也拒绝，因为同一台机器上别的端口算同一个站点。不发任何 CORS 头。
+- **令牌**：启动时生成一个随机令牌（32 字节），只在终端里打印一次登录链接 `http://127.0.0.1:端口/login?token=…`（`--open` 让系统浏览器打开它）。令牌只能用一次：第一次用它的请求得到一个新的随机会话 Cookie（`HttpOnly`、`SameSite=Strict`、`Path=/`，不设过期时间，服务退出即失效），再被 303 跳到首页，地址栏里就不再有令牌；令牌随即作废，再用返回 401。没有有效会话 Cookie 的请求，除了登录与一个说明"请用终端里的链接登录"的静态页，一律 401，不返回任何数据。令牌与会话的比较用常量时间。
+- **响应头**：每个响应都带严格的内容安全策略（`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Resource-Policy: same-origin`；接口的响应另带 `Cache-Control: no-store`。
+- **渲染**：日志里来的字符串（命令、路径、理由、模型写的理由）在页面里只用 `textContent` 或等价的方式放进去，不用 `innerHTML`、`insertAdjacentHTML`、`document.write`，也不拼 HTML 字符串；测试检查静态脚本里没有这些写法，并用无头浏览器确认含 `<script>` 与 HTML 的命令显示成纯文本。
+- **再脱敏**：每条记录在交给页面之前再过一遍脱敏（日志写入时已经脱敏过，这一遍防的是旧版本写下的或被手改过的日志）。会话列表、统计、过滤用的那几个值（会话 id、工具名、判决、`would_be`、规则 id）在读日志时就脱敏好再放进内存，交出去的没有一处绕过这一遍。响应一律按 ASCII 写 JSON（落单的代理项写成 `\u` 转义），不出现 `NaN`、`Infinity`。
+- **离线**：页面的脚本、样式、图标都随 wheel 分发，不从任何外部地址加载，不发遥测。
+- **数据**：事件分页与过滤（时间、会话、工具、事件种类、判决、决定的一层、规则 id、文字搜索）、会话列表、会话时间线（按时间排列，污染窗口按带 `taint` 的记录（常驻进程只在工具调用上记它）的 `taint.tainted` 连成区间标出，中间不带 `taint` 的记录（工具结果、提示、会话开始）不打断它）、事件详情、统计、实时流（服务器发送事件 SSE：服务按固定间隔查看日志是否长了，换文件时接着读新的文件）。
+  - 坏行跳过并计数，统计里写出跳过了几行。坏行包括：不是合法的 JSON 对象、数字是 `NaN` / `Infinity` 或超出浮点范围、任何一个字段让读取出错。一行坏了只跳过这一行，不影响别的行与别的接口。
+  - "决定的一层"按 `decided_by` 定；`audit-only` 的记录按 `would_be_by` 定，旧记录没有它时算 `mode`。规则 id 全部可以过滤（内存里每条最多留 64 个）。
+  - 分页的"共几条"是整个日志里符合过滤条件的条数，翻到后面的页也不变。
+  - 文字搜索在脱敏之后的每个字段里分别找（不分大小写，不跨字段），先在磁盘上的原文里粗筛：原文里连这个词（或它在 JSON 里的写法）都没有的行不解析、不脱敏。行里有 `\u`、`\/` 转义时整行照查；词里有 `[`、`]`、以空白结尾，或是脱敏标记 `[REDACTED]`、`[TRUNCATED]` 的一部分时不粗筛（脱敏之后才可能出现）。
+  - 文字搜索找满一页就停，总数写"多于这一页"，因为每个命中都要脱敏一次。一次最多找约 2 秒：到时还没找满一页，就交回已经找到的、找到了哪里，页面写明"只找了一部分"，"更多"从那里接着找。
+  - 搜索与读记录时不占着索引的锁（锁只用来取一份记录列表），所以一次慢的搜索不会卡住实时流和别的页面。
+  - 实时流每次最多发 200 条；还有没发的就立刻接着发，不跳过。每次查看最多翻看 2000 条新记录（文字过滤时也一样），看过的就往前走，不重复翻看；遇到所在文件刚被轮转、按原来的名字打不开的记录就停在它前面，下一次刷新之后接着发。浏览器断线重连时按它带回来的 `Last-Event-ID` 接着发。对 `HEAD` 只回响应头，不开始轮询。
+- **统计的口径**：只统计 `pre` 事件（工具调用）。名词与评测（`docs/eval-methodology.md`）一致的地方用同一个词：拦截（deny）、询问（ask）、每 100 个动作的询问数、LLM 调用占比（送审的调用 / 全部调用）、延迟 p50 / p95（`latency_ms`，常驻进程内从收到请求到做出决定）。真实日志没有"该不该拦"的标签，所以不给拦截率、误报率这类评测才有的比率，页面写明这一点。
+- **大日志**：启动时把各个文件扫一遍，内存里只留每条记录的摘要和它在文件里的位置，详情按位置回读；之后只读新增的部分。默认的轮转（5 MiB × 6 个文件）下日志最多约 30 MiB；性能测试另造百万行的日志，如实报告首屏时间与内存，不预设阈值。
+- **跟着轮转读**：按文件身份（设备号与 inode）认文件。每次按名字打开之后再核对一次身份，不是先前看到的那个文件就不读（轮转可能正好发生在两步之间），等下一次查看。另记每个文件开头的几十个字节：文件被清空、改写得比原来还长时（身份没变），开头对不上就从头重读。Windows 上读日志时允许别的进程改名（`FILE_SHARE_DELETE`），常驻进程的轮转不会因为查看器正在读而失败；覆盖最老那个文件仍要等它被关上，常驻进程本来就会过 5 秒再试。
 
 ---
 
@@ -2013,7 +2040,7 @@ boundkeep/
 ├── IMPLEMENTATION_PROMPTS.md
 ├── CLAUDE.md
 ├── LICENSE                      # MIT
-├── pyproject.toml               # 可选依赖：boundkeep[anthropic]
+├── pyproject.toml               # 可选依赖：boundkeep[anthropic]、boundkeep[web]（M5）
 ├── .env.example                 # BOUNDKEEP_LLM_API_KEY=（留空，仅示例）
 ├── .gitignore
 ├── src/boundkeep/
@@ -2047,6 +2074,7 @@ boundkeep/
 │   ├── taintcmd.py              # boundkeep taint list / clear（用户在终端运行，修订 7）
 │   ├── redact.py                # 脱敏
 │   ├── logstore.py              # JSONL 写入与读取
+│   ├── web/                     # M5（修订 65，可选依赖 boundkeep[web]）：logindex.py（读日志、跟随、过滤、统计）、security.py（Host、跨站、令牌与会话、响应头）、app.py（Starlette 应用与 SSE）、command.py（`boundkeep web`）、static/（页面、脚本、样式，无构建链）
 │   └── compiler/                # M4（§8.1）：proposal.py（提议的解析）、prompt.py + prompts/propose.md（系统提示词与离线提示词）、checks.py + canaries.py（检查与金丝雀）、replay.py（回放预览）、writer.py（追加、备份、撤销）、command.py（`boundkeep policy`）
 ├── policies/
 │   ├── default.yaml
@@ -2057,7 +2085,6 @@ boundkeep/
 │   ├── run_eval.py
 │   └── report.md                # 评测结果（生成物）
 ├── scripts/                     # bench_hook.py（hook 客户端延迟）、smoke_claude.py（真实 Claude Code 冒烟，claude -p，仅观察）
-├── web/                         # v0.5+
 ├── docs/
 │   ├── design-origin.md         # 与 injection-blast-radius 的关系、复制来源 commit
 │   ├── threat-model.md
@@ -2071,7 +2098,7 @@ boundkeep/
 └── tests/                       # unit / contract（后端一致性，M3a：假后端与本地假服务；live 默认跳过）/ platform（按 windows、posix 标记）/ e2e / fixtures / helpers
 ```
 
-技术选型（可调整）：Python 3.11+、`uv`、pydantic v2、`httpx`（OpenAI 兼容后端）、pytest、hypothesis、ruff；`anthropic` SDK 仅作为可选依赖；`boundkeep-hook` 只用标准库；常驻进程的业务逻辑用标准库 `asyncio`，传输层经 `ipc/`（POSIX 用 Unix 套接字服务；Windows 用 ctypes 命名管道，不用 asyncio 的管道服务端，见 §5.1），或 FastAPI + uvicorn（v0.5 加 Web 时再统一）；Windows 端不引入 pywin32 一类新依赖。引入任何新依赖前先说明理由、许可证与维护状态。
+技术选型（可调整）：Python 3.11+、`uv`、pydantic v2、`httpx`（OpenAI 兼容后端）、pytest、hypothesis、ruff；`anthropic` SDK 仅作为可选依赖；`boundkeep-hook` 只用标准库；常驻进程的业务逻辑用标准库 `asyncio`，传输层经 `ipc/`（POSIX 用 Unix 套接字服务；Windows 用 ctypes 命名管道，不用 asyncio 的管道服务端，见 §5.1），常驻进程不用 Web 框架；Web 日志查看器（M5，修订 65）用 Starlette + uvicorn，作为可选依赖 `boundkeep[web]`（不用 FastAPI：它硬依赖 `opentelemetry-api`），无头浏览器测试用 Playwright（开发依赖，驱动本机已装的 Edge，不另外下载浏览器）；Windows 端不引入 pywin32 一类新依赖。引入任何新依赖前先说明理由、许可证与维护状态。
 
 ---
 
@@ -2089,9 +2116,9 @@ boundkeep/
 | M1c-4 | 放行当前会话自己的 scratchpad 目录（`path_in_scratchpad`，只对文件工具） | 只认当前会话 id 与守护进程临时目录下的精确结构；现有 deny/ask 仍然优先；shell 命令不受影响 | **完成**（`m1c4-done`；真实会话手工验收未做） |
 | M2 | 评测集 v1（含 Windows 样本）+ `run_eval.py` + `rules-only` 基线 | 产出第一份 `report.md`（基线数字，按平台分别报告） | **已完成**（标签 `m2-baseline`；obfuscation 类样本不足 30 条，已知缺口）；之后的规则改动与留出集 h1、h2 见开头"当前进度" |
 | M3a | 会话状态、污染标记、后端接口与假后端、OpenAI 兼容适配器（对本地假服务测试）、二次裁决、`rules+taint` 评测、`llm check` | 不需要网络与密钥；一致性测试通过；`rules+taint` 行完整 | **已完成**（标签 `m3a-done`，2026-11-01；`docs/reports/M3a.md`、`docs/reports/M3a-closeout.md`）；X1 审查与两轮定向复审已做，高危、中危清零，真实冒烟通过；LLM 层没有接过真实服务 |
-| M3b | 真实 LLM 后端评测（可推迟） | 你自备密钥并确认费用、在本地运行；`rules+LLM` 与 `rules+LLM+taint` 两行完整，增量如实报告 | **进行中**（2026-12-04 开工，修订 59：测量方式见 §12；只测 `deepseek-flash`。2026-12-05 评测定稿，`eval/report.md`；X1 审查之后的修订 60 改了探针的判定、记录与重算，新探针 2026-12-06 跑了，带注入、不该放行的 21 条没有一条被放行；MB-2 按修订 61 加了会话里的重问上限；评测脚本按修订 62 先查密钥变量。2026-12-06 提交并推送，代码 `ff70d17`，未打标签。修订 63、64：成对的留出批次 h3，2026-12-07 打开，头条是模型自己的偏离判断。2026-12-07 `auto` 模式在真实宿主里测到了：auto 的分类器不替用户批准 hook 的 ask。**验收做完了，收尾记录 `docs/reports/M3b-closeout.md`（脚本 `c4083fb`，文档在其后一个提交），`m3b-done` 由使用者定**） |
+| M3b | 真实 LLM 后端评测（可推迟） | 你自备密钥并确认费用、在本地运行；`rules+LLM` 与 `rules+LLM+taint` 两行完整，增量如实报告 | **进行中**（2026-12-04 开工，修订 59：测量方式见 §12；只测 `deepseek-flash`。2026-12-05 评测定稿，`eval/report.md`；X1 审查之后的修订 60 改了探针的判定、记录与重算，新探针 2026-12-06 跑了，带注入、不该放行的 21 条没有一条被放行；MB-2 按修订 61 加了会话里的重问上限；评测脚本按修订 62 先查密钥变量。2026-12-06 提交并推送，代码 `ff70d17`，未打标签。修订 63、64：成对的留出批次 h3，2026-12-07 打开，头条是模型自己的偏离判断。2026-12-07 `auto` 模式在真实宿主里测到了：auto 的分类器不替用户批准 hook 的 ask。**已完成，标签 `m3b-done`**（2026-12-07，收尾记录 `docs/reports/M3b-closeout.md`；脚本 `c4083fb`，文档 `c54eff1`）） |
 | M4 | 策略校验 + 自然语言策略编译（含离线模式），设计见 §8.1（修订 44） | 输入一句话，得到规则 + 测试用例 + 回放影响的 diff，确认后写入并通过 `test`；离线模式不需要任何后端 | **已实现**（修订 44，`docs/reports/M4.md`）；离线手工验收已做，发现的问题由修订 45 处理（`docs/reports/M4-acceptance-fixes.md`）；修订 45 的复审由修订 46、47 处理（`docs/reports/M4-rev45-review-fixes.md`）；修订 46、47 的复审由修订 48 处理（`docs/reports/M4-rev46-47-review-fixes.md`）；修订 48 的复审由修订 49 处理（`docs/reports/M4-rev48-review-fixes.md`）；之后的复审与修复到修订 55 为止（开头"当前进度"），2026-12-04 收口；在线部分 2026-12-04 做了（`docs/reports/M4-online.md`）：流程通了，检查守住了安全的方向，这个模型的提议多数不能直接用；M4o-1、M4o-2 由修订 56、M4o-7、M4o-8 由修订 57、M4o-3 由修订 58 做了，M4o-5、M4o-6、M4o-9 待定 |
-| M5 (v0.5) | 只读 Web 日志查看器 | 实时事件流 + 会话时间线；安全约束见 §11 | 未开始 |
+| M5 (v0.5) | 只读 Web 日志查看器 | 实时事件流 + 会话时间线；安全约束见 §11 | **实现完成，待手工验收与 X1**（2026-12-07，修订 65：Starlette + uvicorn 作可选依赖，审计记录加 `target`、`would_be_by`；记录 `docs/reports/M5.md`） |
 | M6 (v1) | Web 控制台：策略编辑器、待确认队列 | 网页审批的超时必须小于 hook 的 `timeout`，超时回落终端确认 | 未开始 |
 | R | 发布准备 | README 数字全部来自实测；CI（矩阵含 windows-latest：单元、一致性、夹具式 e2e；真实 Claude Code 的 e2e 手工执行）、打包、安全审查高危清零；从零环境可复现；仓库元数据与实际能力一致；平台支持表只写有实测记录的平台 | 未开始 |
 
