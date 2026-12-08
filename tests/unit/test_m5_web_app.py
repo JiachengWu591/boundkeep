@@ -20,7 +20,7 @@ from starlette.testclient import TestClient
 
 from boundkeep.web.app import create_app
 from boundkeep.web.logindex import LogIndex
-from boundkeep.web.security import COOKIE, CSP, Gate
+from boundkeep.web.security import COOKIE_PREFIX, CSP, Gate
 from tests.unit.test_m5_logindex import SECRET, rec, write
 
 PORT = 47321
@@ -49,11 +49,16 @@ def log(tmp_path: Path) -> Path:
     return path
 
 
+GATES: list[Gate] = []
+
+
 def make(log: Path, **kw: Any) -> TestClient:
+    gate = Gate(TOKEN)
+    GATES.append(gate)  # the last one made: its cookie name is random (spec revision 66)
     app = create_app(
         LogIndex(str(log)),
         port=PORT,
-        gate=Gate(TOKEN),
+        gate=gate,
         poll_s=0.05,
         keepalive_s=0.1,
         stream_limit_s=0.4,
@@ -213,7 +218,8 @@ def test_the_token_works_once_and_becomes_a_strict_cookie(client: TestClient) ->
     assert answer.headers["location"] == "/"
     cookie = answer.headers["set-cookie"]
     name, value = cookie.split(";")[0].split("=", 1)
-    assert name == COOKIE
+    assert name == GATES[-1].cookie
+    assert name.startswith(COOKIE_PREFIX)
     assert value != TOKEN
     assert len(value) >= 40
     flags = {p.strip().lower() for p in cookie.split(";")[1:]}
@@ -232,22 +238,34 @@ def test_the_token_given_twice_in_one_link_is_refused(client: TestClient) -> Non
 
 def test_a_guessed_or_old_cookie_gets_nothing(log: Path) -> None:
     with make(log) as c:
-        c.cookies.set(COOKIE, "guess")
+        name = GATES[-1].cookie
+        c.cookies.set(name, "guess")
         assert c.get("/api/events").status_code == 401
         c.cookies.clear()
         c.get(f"/login?token={TOKEN}")
-        session = c.cookies.get(COOKIE)
+        session = c.cookies.get(name)
     with make(log) as other:  # a restarted viewer: the old session is not known
-        other.cookies.set(COOKIE, session or "")
+        other.cookies.set(GATES[-1].cookie, session or "")
+        other.cookies.set(name, session or "")
         assert other.get("/api/events").status_code == 401
 
 
-def test_two_session_cookies_are_refused(logged_in: TestClient) -> None:
-    session = logged_in.cookies.get(COOKIE)
-    answer = logged_in.get(
-        "/api/events", headers={"cookie": f"{COOKIE}={session}; {COOKIE}={session}"}
-    )
-    assert answer.status_code == 401
+def test_a_second_value_of_the_session_cookie_does_not_lock_the_user_out(
+    logged_in: TestClient,
+) -> None:
+    # revision 66 (X1 MW-2): a value planted next to the real one is ignored, not a reason to refuse
+    name = GATES[-1].cookie
+    session = logged_in.cookies.get(name)
+    logged_in.cookies.clear()
+    for cookie in (
+        f"{name}={session}; {name}={session}",
+        f"{name}=planted; {name}={session}",
+        f"{name}={session}; {name}=planted",
+        f"{name}=; {name}=x; {name}={session}",
+    ):
+        assert logged_in.get("/api/events", headers={"cookie": cookie}).status_code == 200
+    for cookie in (f"{name}=planted; {name}=x", f"{name}=; {name}=", f"{name}={session}x"):
+        assert logged_in.get("/api/events", headers={"cookie": cookie}).status_code == 401
 
 
 # ------------------------------------------------------------------------------------- the API

@@ -10,7 +10,10 @@ and its headers are on every response, errors included. In order, for each HTTP 
    be ``same-origin`` or ``none`` (``same-site`` is refused: another port on the same machine is
    the same site): else 403. No CORS header is ever sent.
 4. ``/login?token=…`` with the one-time token gets a new random session cookie (``HttpOnly``,
-   ``SameSite=Strict``, ``Path=/``, no expiry) and a 303 to ``/``; the token is then spent.
+   ``SameSite=Strict``, ``Path=/``, no expiry) and a 303 to ``/``; the token is then spent. The
+   cookie's name is random too, per start (revision 66, X1 MW-2): cookies do not tell ports apart,
+   so with a fixed name a page on another port could plant a second ``bk_session`` and lock the
+   viewer out, and two viewers in one browser pushed each other out.
 5. Without that cookie: 401, and no data (``/`` gets a short page that says how to log in).
 
 Standard library only (the ASGI interface is plain dicts and callables).
@@ -26,7 +29,7 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 from urllib.parse import parse_qs
 
-__all__ = ["COOKIE", "CSP", "Gate", "Guard", "allowed_hosts", "host_name"]
+__all__ = ["COOKIE_PREFIX", "CSP", "Gate", "Guard", "allowed_hosts", "host_name"]
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -34,7 +37,8 @@ Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
-COOKIE = "bk_session"
+# the session cookie is named this plus 16 random hex digits, new for each start
+COOKIE_PREFIX = "bk_"
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
     "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -102,6 +106,7 @@ class Gate:
 
     def __init__(self, token: str | None = None) -> None:
         self.token = token or secrets.token_urlsafe(32)
+        self.cookie = COOKIE_PREFIX + secrets.token_hex(8)
         self._spent = False
         self._session: str | None = None
         self._lock = threading.Lock()
@@ -117,12 +122,19 @@ class Gate:
             self._session = secrets.token_urlsafe(32)
             return self._session
 
-    def valid(self, session: str | None) -> bool:
+    def valid(self, sessions: list[str]) -> bool:
+        """Is one of ``sessions`` (the values of the session cookie in a request) the session?
+        Each is compared in constant time: a value planted next to the real one cannot get a
+        session, so it must not lock the user out either."""
         with self._lock:
             known = self._session
-        if not session or known is None:
+        if known is None:
             return False
-        return hmac.compare_digest(session.encode("utf-8"), known.encode("utf-8"))
+        expected = known.encode("utf-8")
+        found = False
+        for session in sessions:
+            found |= bool(session) and hmac.compare_digest(session.encode("utf-8"), expected)
+        return found
 
 
 def _headers(scope: Scope) -> dict[bytes, list[bytes]]:
@@ -146,14 +158,15 @@ def _one(headers: dict[bytes, list[bytes]], name: bytes) -> str | None:
         return "\0"
 
 
-def _cookie(headers: dict[bytes, list[bytes]]) -> str | None:
+def _cookies(headers: dict[bytes, list[bytes]], name: str) -> list[str]:
+    """Every value of the cookie ``name`` in the request (a browser sends one per path)."""
     found: list[str] = []
     for raw in headers.get(b"cookie", []):
         for part in raw.decode("latin-1").split(";"):
-            name, sep, value = part.strip().partition("=")
-            if sep and name == COOKIE:
+            key, sep, value = part.strip().partition("=")
+            if sep and key == name:
                 found.append(value)
-    return found[0] if len(found) == 1 else None
+    return found
 
 
 class Guard:
@@ -191,7 +204,7 @@ class Guard:
         if path == "/login":
             await self._login(scope, send)
             return
-        if not self.gate.valid(_cookie(headers)):
+        if not self.gate.valid(_cookies(headers, self.gate.cookie)):
             if path == "/":
                 await _respond(send, 401, _LOGIN_PAGE, b"text/html; charset=utf-8")
             else:
@@ -206,7 +219,7 @@ class Guard:
         if session is None:
             await _plain(send, 401, b"this link is not valid (each link works once)")
             return
-        cookie = f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/".encode("ascii")
+        cookie = f"{self.gate.cookie}={session}; HttpOnly; SameSite=Strict; Path=/".encode("ascii")
         await _respond(
             send, 303, b"", b"text/plain; charset=utf-8",
             extra=((b"location", b"/"), (b"set-cookie", cookie)),

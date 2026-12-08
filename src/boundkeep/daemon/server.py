@@ -42,7 +42,7 @@ from boundkeep.audit.auditor import Auditor
 from boundkeep.daemon import pipeline
 from boundkeep.ipc.base import DEFAULT_INSTANCES, create_server
 from boundkeep.ipc.endpoint import Endpoint
-from boundkeep.logstore import AuditLog, clip_field
+from boundkeep.logstore import AuditLog, clip_field, reclip_field
 from boundkeep.normalize import psparse
 from boundkeep.policy import Policy, PolicyError, load_policy
 from boundkeep.policy.schema import LlmAudit
@@ -94,19 +94,25 @@ _TARGET_KEYS: dict[str, tuple[str, ...]] = {
     "WebSearch": ("query",),
 }
 TARGET_CHARS = 512
+# How much of a value is redacted (spec §11, revision 66, X1 MW-3): enough that
+# ``://user:password@`` ends inside it, and a bound on what the redactor costs, since this runs on
+# the daemon's event loop before the hook gets its answer (tenths of a microsecond per character
+# on hostile text: a model's 2 MB search term took over half a second redacted whole).
+TARGET_REDACT_CHARS = 8192
 
 
 def _target(payload: dict[str, Any]) -> dict[str, str] | None:
-    """The ``target`` of a non-shell tool call, each value redacted whole and then cut to
-    ``TARGET_CHARS`` (the audit log redacts once more). Redacting first: the cut's pad keeps a
-    token recognisable, but not ``://user:password@`` cut before its ``@``."""
+    """The ``target`` of a non-shell tool call: each value cut to ``TARGET_REDACT_CHARS``,
+    redacted, then cut to ``TARGET_CHARS`` (the audit log redacts once more). Redacting before
+    the second cut: a cut's pad keeps a token recognisable, but not ``://user:password@`` cut
+    before its ``@``."""
     tool = payload.get("tool_name")
     keys = _TARGET_KEYS.get(tool) if isinstance(tool, str) else None
     tool_input = payload.get("tool_input")
     if keys is None or not isinstance(tool_input, dict):
         return None
     out = {
-        key: clip_field(redact_text(value), TARGET_CHARS)
+        key: reclip_field(redact_text(clip_field(value, TARGET_REDACT_CHARS)), TARGET_CHARS)
         for key in keys
         if isinstance(value := tool_input.get(key), str) and value
     }

@@ -42,7 +42,7 @@ from typing import BinaryIO
 
 from boundkeep.redact import TRUNCATED, redact_obj
 
-__all__ = ["AuditLog", "clip_field", "open_for_reading"]
+__all__ = ["AuditLog", "clip_field", "open_for_reading", "reclip_field"]
 
 _BLOCK_SIZE = 64 * 1024
 _ROTATION_RETRY_SECONDS = 5.0
@@ -632,6 +632,18 @@ def clip_field(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return f"{text[:limit]}{_CLIP_PAD}\x00{len(text) - limit}\x00"
+
+
+def reclip_field(text: str, limit: int) -> str:
+    """``text`` that came out of :func:`clip_field` and then the redactor, cut again to ``limit``
+    characters; the trailer then counts what both cuts dropped. (The daemon redacts a ``target``
+    value cut to a bound, then cuts it to what the record keeps: spec §11, revision 66.)"""
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    body, dropped = _split_trailer(text)
+    if len(body) <= limit:
+        return text
+    return f"{body[:limit]}{_CLIP_PAD}\x00{len(body) - limit + dropped}\x00"
 
 
 def _split_trailer(text: str) -> tuple[str, int]:

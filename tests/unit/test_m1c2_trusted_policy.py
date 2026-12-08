@@ -185,7 +185,8 @@ def test_trust_is_a_denied_boundkeep_subcommand(name: str) -> None:
     rule = rules["deny-boundkeep-state-commands"]
     assert rule["action"] == "deny"
     # M4 (spec revision 44) adds `policy`: the agent must not propose, apply or undo
-    # policy changes itself
+    # policy changes itself; revision 66 adds `web`: its one-time login link must not reach
+    # the model's context
     assert set(rule["match"]["subcommand"]) == {
         "mode",
         "uninstall",
@@ -194,6 +195,7 @@ def test_trust_is_a_denied_boundkeep_subcommand(name: str) -> None:
         "trust",
         "taint",
         "policy",
+        "web",
     }
     assert rule["match"]["program"] == ["boundkeep", "boundkeep-hook"]
 

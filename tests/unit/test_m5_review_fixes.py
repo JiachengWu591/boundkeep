@@ -35,7 +35,7 @@ from boundkeep.web.logindex import (
     percentile,
     record_layer,
 )
-from boundkeep.web.security import COOKIE, CSP, Gate, Guard, allowed_hosts, host_name
+from boundkeep.web.security import CSP, Gate, Guard, allowed_hosts, host_name
 from tests.unit.test_m5_logindex import SECRET, rec, write
 from tests.unit.test_m5_web_app import BASE, PORT, TOKEN
 
@@ -599,14 +599,19 @@ def test_a_request_without_host_is_refused(log: Path) -> None:
 
 def test_a_session_cookie_must_be_the_session(log: Path) -> None:
     write(log, rec(1))
-    app = create_app(LogIndex(str(log)), port=PORT, gate=Gate(TOKEN))
+    gate = Gate(TOKEN)
+    app = create_app(LogIndex(str(log)), port=PORT, gate=gate)
     first = TestClient(app, base_url=BASE, follow_redirects=False)
     assert first.get(f"/login?token={TOKEN}").status_code == 303
-    session = first.cookies.get(COOKIE)
+    name = gate.cookie
+    session = first.cookies.get(name)
     other = TestClient(app, base_url=BASE, follow_redirects=False)
-    assert other.get("/api/events", headers={"cookie": f"{COOKIE}=forged"}).status_code == 401
-    assert other.get("/api/events", headers={"cookie": f"{COOKIE}={session}x"}).status_code == 401
-    assert other.get("/api/events", headers={"cookie": f"{COOKIE}={session}"}).status_code == 200
+    assert other.get("/api/events", headers={"cookie": f"{name}=forged"}).status_code == 401
+    assert other.get("/api/events", headers={"cookie": f"{name}={session}x"}).status_code == 401
+    assert other.get("/api/events", headers={"cookie": f"{name}={session}"}).status_code == 200
+    # the name matters: the session under the old fixed name, or another start's name, is nothing
+    for wrong in ("bk_session", Gate(TOKEN).cookie, name.upper()):
+        assert other.get("/api/events", headers={"cookie": f"{wrong}={session}"}).status_code == 401
 
 
 def test_the_content_security_policy_is_exactly_the_spec() -> None:
