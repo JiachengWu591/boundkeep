@@ -38,10 +38,11 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
+from typing import BinaryIO
 
 from boundkeep.redact import TRUNCATED, redact_obj
 
-__all__ = ["AuditLog"]
+__all__ = ["AuditLog", "clip_field", "open_for_reading"]
 
 _BLOCK_SIZE = 64 * 1024
 _ROTATION_RETRY_SECONDS = 5.0
@@ -120,11 +121,37 @@ if sys.platform == "win32":
         msvcrt.setmode(fd, os.O_BINARY)  # no "\n" -> "\r\n" translation
         return fd
 
+    _GENERIC_READ = 0x80000000
+    _OPEN_EXISTING = 3
+
+    def open_for_reading(path: str) -> BinaryIO:
+        """The file opened for reading, sharing read, write AND delete: while it is open the
+        writer can still rename it (rotation). Python's ``open`` does not share delete, and a
+        reader that holds the current log would make every rotation fail until it lets go
+        (measured; overwriting a file that is open fails either way)."""
+        if "\x00" in path:
+            raise ValueError("embedded null character in path")
+        handle = _kernel32.CreateFileW(
+            path, _GENERIC_READ, _FILE_SHARE_ALL, None, _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None
+        )
+        if handle is None or handle == _INVALID_HANDLE_VALUE:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+        except OSError:
+            _kernel32.CloseHandle(handle)
+            raise
+        return os.fdopen(fd, "rb")
+
 else:
 
     def _open_append(path: str) -> int:
         """File descriptor whose writes append atomically (O_APPEND), mode 0600 when created."""
         return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+
+    def open_for_reading(path: str) -> BinaryIO:
+        """The file opened for reading (POSIX: a rename never cares about readers)."""
+        return open(path, "rb")
 
 
 def _ends_cleanly(path: str) -> bool:
@@ -593,6 +620,18 @@ class AuditLog:
             self._next_rotation = None
             self._tail_clean = None
         return removed
+
+
+def clip_field(text: str, limit: int) -> str:
+    """``text`` cut to ``limit`` characters for a record field, in the form :meth:`AuditLog.append`
+    understands: the pad keeps a secret cut in half recognisable to the redactor, which runs after
+    this, and the trailer becomes ``...[truncated N chars]`` once the record is written. Shorter
+    text is returned as it is. (Cutting first and redacting later is only safe with the pad.)"""
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}{_CLIP_PAD}\x00{len(text) - limit}\x00"
 
 
 def _split_trailer(text: str) -> tuple[str, int]:

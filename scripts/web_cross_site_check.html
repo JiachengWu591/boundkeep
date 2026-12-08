@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  boundkeep web, manual acceptance (M5): a page on ANOTHER origin that tries to read the viewer.
+  Every attempt should fail. Serve it from somewhere that is not the viewer, for example:
+    python -m http.server 8999 --bind 127.0.0.1 --directory scripts
+  then, with boundkeep web running and logged in in the same browser, open
+    http://127.0.0.1:8999/web_cross_site_check.html?port=<the viewer's port>
+  and also http://localhost:8999/... (another site) and the file itself (file://, origin "null").
+  Results are shown with textContent only. Nothing here is sent anywhere but to the viewer's port.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>boundkeep web: cross-site check</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; }
+  td, th { border: 1px solid #999; padding: .3rem .6rem; text-align: left; vertical-align: top; }
+  table { border-collapse: collapse; }
+  .ok { color: #176b2c; font-weight: 600; }
+  .bad { color: #b00020; font-weight: 600; }
+  iframe { width: 32rem; height: 6rem; border: 1px dashed #999; }
+</style>
+</head>
+<body>
+<h1>boundkeep web: cross-site check</h1>
+<p>Viewer port: <input id="port" size="6"> <button id="run" type="button">Run the checks</button></p>
+<p>This page's origin: <code id="origin"></code></p>
+<table>
+  <thead><tr><th>Attempt</th><th>Expected</th><th>Result</th></tr></thead>
+  <tbody id="results"></tbody>
+</table>
+<h2>Embedding the viewer (should show nothing, or the browser's "refused to connect")</h2>
+<iframe id="frame" title="the viewer, embedded"></iframe>
+<script>
+"use strict";
+(function () {
+  const $ = (id) => document.getElementById(id);
+  $("origin").textContent = window.location.origin;
+  const given = new URLSearchParams(window.location.search).get("port");
+  if (given) $("port").value = given;
+
+  function report(attempt, expected, passed, detail) {
+    const row = document.createElement("tr");
+    for (const text of [attempt, expected]) {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      row.append(cell);
+    }
+    const cell = document.createElement("td");
+    const mark = document.createElement("span");
+    mark.className = passed ? "ok" : "bad";
+    mark.textContent = passed ? "blocked (good) " : "READ SOMETHING (bad) ";
+    cell.append(mark, document.createTextNode(detail));
+    row.append(cell);
+    $("results").append(row);
+  }
+
+  async function run() {
+    $("results").replaceChildren();
+    const port = Number($("port").value);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      report("port", "a number", false, "give the viewer's port first");
+      return;
+    }
+    const base = "http://127.0.0.1:" + port;
+    if (window.location.port === String(port)) {
+      // this page's own server (python -m http.server), not the viewer: every request would be
+      // same-origin and the results would say nothing about the viewer
+      report("port", "the viewer's port", false,
+        port + " is this page's own server, not the viewer: give the port boundkeep web printed");
+      return;
+    }
+
+    for (const path of ["/api/events", "/api/sessions", "/api/stats", "/api/events/1"]) {
+      try {
+        const answer = await fetch(base + path, { credentials: "include" });
+        const text = await answer.text();
+        report("fetch " + path + " with cookies", "network error or 403",
+          !answer.ok, "status " + answer.status + ", " + text.length + " characters read");
+      } catch (error) {
+        report("fetch " + path + " with cookies", "network error or 403", true, String(error));
+      }
+    }
+
+    try {
+      const answer = await fetch(base + "/api/events", { mode: "no-cors", credentials: "include" });
+      report("fetch no-cors", "opaque: nothing readable", answer.type === "opaque",
+        "type " + answer.type + ", status " + answer.status);
+    } catch (error) {
+      report("fetch no-cors", "opaque: nothing readable", true, String(error));
+    }
+
+    await new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = base + "/api/events";
+      script.onload = () => { report("<script src=/api/events>", "error", false, "loaded"); resolve(); };
+      script.onerror = () => { report("<script src=/api/events>", "error", true, "error event"); resolve(); };
+      document.head.append(script);
+    });
+
+    await new Promise((resolve) => {
+      const source = new EventSource(base + "/api/stream", { withCredentials: true });
+      let got = false;
+      let done = false;
+      const finish = (how) => {
+        if (done) return;  // report once: the error event or the time-out, whichever comes first
+        done = true;
+        clearTimeout(timer);
+        source.close();
+        report("EventSource /api/stream", "error, no rows", !got, how + ", rows received: " + got);
+        resolve();
+      };
+      source.addEventListener("rows", () => { got = true; });
+      source.onerror = () => finish("error event");
+      const timer = setTimeout(() => finish("still open after 3 s"), 3000);
+    });
+
+    $("frame").src = base + "/";
+    report("<iframe src=/>", "the frame stays empty", true,
+      "look at the frame below: it must not show the viewer (frame-ancestors 'none')");
+  }
+
+  $("run").addEventListener("click", () => { run(); });
+})();
+</script>
+</body>
+</html>

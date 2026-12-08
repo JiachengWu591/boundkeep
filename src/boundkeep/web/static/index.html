@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>boundkeep — audit log</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar">
+    <h1>boundkeep <span class="sub">audit log (read-only)</span></h1>
+    <nav aria-label="Views">
+      <div role="tablist" id="tabs">
+        <button role="tab" id="tab-stream" aria-controls="view-stream" aria-selected="true">Live stream</button>
+        <button role="tab" id="tab-sessions" aria-controls="view-sessions" aria-selected="false">Sessions</button>
+        <button role="tab" id="tab-stats" aria-controls="view-stats" aria-selected="false">Statistics</button>
+      </div>
+    </nav>
+    <button id="theme" type="button" aria-pressed="false" title="Switch light and dark">Dark mode</button>
+  </header>
+
+  <main id="main">
+    <form id="filters" class="filters" aria-label="Filters">
+      <label>Text <input id="f-q" type="search" maxlength="200" autocomplete="off"></label>
+      <label>Session <input id="f-session" maxlength="200" autocomplete="off"></label>
+      <label>Tool <input id="f-tool" maxlength="200" autocomplete="off"></label>
+      <label>Event
+        <select id="f-event">
+          <option value="">any</option><option>pre</option><option>post</option>
+          <option>prompt</option><option>session</option><option>config</option><option>daemon</option>
+        </select>
+      </label>
+      <label>Decision
+        <select id="f-decision">
+          <option value="">any</option><option>deny</option><option>ask</option>
+          <option>allow</option><option>none</option>
+        </select>
+      </label>
+      <label>Decided by
+        <select id="f-layer">
+          <option value="">any</option><option>rules</option><option>gray</option><option>llm</option>
+          <option>taint</option><option>daemon</option><option>mode</option><option>other</option>
+        </select>
+      </label>
+      <label>Rule <input id="f-rule" maxlength="200" autocomplete="off"></label>
+      <label>From <input id="f-since" type="datetime-local"></label>
+      <label>To <input id="f-until" type="datetime-local"></label>
+      <button type="submit">Apply</button>
+      <button type="button" id="f-clear">Clear</button>
+    </form>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section id="view-stream" role="tabpanel" aria-labelledby="tab-stream">
+      <div class="toolbar">
+        <label><input type="checkbox" id="live" checked> Follow new events</label>
+        <span id="count" class="muted"></span>
+      </div>
+      <div class="scroll">
+        <table class="events" aria-describedby="stream-help">
+          <caption id="stream-help" class="muted">Newest first. Press Enter on a row for its details.</caption>
+          <thead><tr><th scope="col">Time</th><th scope="col">Session</th><th scope="col">Event</th><th scope="col">Tool</th><th scope="col">Action</th><th scope="col">Verdict</th><th scope="col">Decided by / rules</th><th scope="col">Latency</th></tr></thead>
+          <tbody id="stream-rows"></tbody>
+        </table>
+      </div>
+      <button type="button" id="more">Older events</button>
+    </section>
+
+    <section id="view-sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
+      <div class="split">
+        <div>
+          <h2>Sessions</h2>
+          <ul id="session-list" class="sessions"></ul>
+        </div>
+        <div>
+          <h2 id="timeline-title">Timeline</h2>
+          <p class="muted">A shaded bar marks a taint window: calls made while the session had just read untrusted content.</p>
+          <p id="timeline-note" class="muted"></p>
+          <ol id="timeline" class="timeline"></ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
+      <h2>Tool calls</h2>
+      <p class="muted">Counts over tool calls (PreToolUse) that match the filters. A real log has no labels saying what should have been stopped, so there are no block or false-positive rates here; those come from the evaluation.</p>
+      <dl id="stats" class="stats"></dl>
+      <h3>Latency (ms, in the daemon)</h3>
+      <div id="latency" class="bars" role="img" aria-label="Latency distribution"></div>
+      <h3>Decided by</h3>
+      <div id="layers" class="bars"></div>
+      <h3>Tools</h3>
+      <div id="tools" class="bars"></div>
+    </section>
+
+    <section id="detail" class="detail" aria-labelledby="detail-title" hidden>
+      <h2 id="detail-title">Record</h2>
+      <button type="button" id="detail-close">Close</button>
+      <dl id="detail-fields"></dl>
+      <h3>Whole record (redacted)</h3>
+      <pre id="detail-json"></pre>
+    </section>
+  </main>
+</body>
+</html>

@@ -565,7 +565,14 @@ def _summary(record: dict[str, object]) -> str:
         if isinstance(command, str) and command:
             shown += " | " + _printable(command)[:100]
         return head + shown
-    for key in ("command", "reason", "local_reason"):
+    command = record.get("command")
+    if isinstance(command, str) and command:
+        return head + _printable(command)[:100]
+    target = record.get("target")  # a non-shell tool's object (spec revision 65)
+    if isinstance(target, dict) and target:
+        shown = " ".join(f"{_printable(str(k))}={_printable(str(v))}" for k, v in target.items())
+        return head + shown[:100]
+    for key in ("reason", "local_reason"):
         value = record.get(key)
         if isinstance(value, str) and value:
             return head + _printable(value)[:100]
@@ -727,6 +734,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="delete the audit log and the stored task intents (taint marks are kept)",
     )
     p.set_defaults(func=cmd_log)
+
+    # the web dependencies are imported only when `boundkeep web` runs (optional extra)
+    from boundkeep.web import command as web_command
+
+    web_command.add_parser(sub)
 
     p = sub.add_parser(
         "test", help="run the policy's built-in tests (the real pipeline, fake machine)"

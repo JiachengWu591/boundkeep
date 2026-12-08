@@ -42,10 +42,11 @@ from boundkeep.audit.auditor import Auditor
 from boundkeep.daemon import pipeline
 from boundkeep.ipc.base import DEFAULT_INSTANCES, create_server
 from boundkeep.ipc.endpoint import Endpoint
-from boundkeep.logstore import AuditLog
+from boundkeep.logstore import AuditLog, clip_field
 from boundkeep.normalize import psparse
 from boundkeep.policy import Policy, PolicyError, load_policy
 from boundkeep.policy.schema import LlmAudit
+from boundkeep.redact import redact_text
 from boundkeep.session.store import SessionStore, UnavailableStore, open_store
 
 POLICY_RETRY_S = (
@@ -78,6 +79,38 @@ _LOG_FIELDS = (
     "source",
     "cwd",
 )
+
+# What a tool other than a shell acts on, for the audit record's ``target`` (spec revision 65):
+# only these keys of its input, never written content, old/new strings, prompts or MCP arguments.
+_TARGET_KEYS: dict[str, tuple[str, ...]] = {
+    "Read": ("file_path",),
+    "Write": ("file_path",),
+    "Edit": ("file_path",),
+    "MultiEdit": ("file_path",),
+    "NotebookEdit": ("notebook_path",),
+    "Glob": ("pattern", "path"),
+    "Grep": ("pattern", "path", "glob"),
+    "WebFetch": ("url",),
+    "WebSearch": ("query",),
+}
+TARGET_CHARS = 512
+
+
+def _target(payload: dict[str, Any]) -> dict[str, str] | None:
+    """The ``target`` of a non-shell tool call, each value redacted whole and then cut to
+    ``TARGET_CHARS`` (the audit log redacts once more). Redacting first: the cut's pad keeps a
+    token recognisable, but not ``://user:password@`` cut before its ``@``."""
+    tool = payload.get("tool_name")
+    keys = _TARGET_KEYS.get(tool) if isinstance(tool, str) else None
+    tool_input = payload.get("tool_input")
+    if keys is None or not isinstance(tool_input, dict):
+        return None
+    out = {
+        key: clip_field(redact_text(value), TARGET_CHARS)
+        for key in keys
+        if isinstance(value := tool_input.get(key), str) and value
+    }
+    return out or None
 
 
 def _now() -> str:
@@ -118,6 +151,8 @@ def build_record(
         record["reason"] = decision.reason
     if decision.would_be:
         record["would_be"] = decision.would_be
+    if decision.would_be_by:
+        record["would_be_by"] = decision.would_be_by
     if decision.verdict:
         record["verdict"] = decision.verdict
     if decision.rule_ids:
@@ -140,6 +175,10 @@ def build_record(
             record["command"] = command
         else:
             record["command_chars"] = len(command)
+    elif include_command and request.event in (protocol.EVENT_PRE, protocol.EVENT_POST):
+        target = _target(payload)
+        if target is not None:
+            record["target"] = target
     prompt = payload.get("prompt")
     if request.event == protocol.EVENT_PROMPT and isinstance(prompt, str):
         record["prompt_chars"] = len(prompt)

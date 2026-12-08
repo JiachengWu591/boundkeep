@@ -34,6 +34,11 @@ dependencies = [
 
 [project.optional-dependencies]
 anthropic = []  # no Anthropic adapter yet (it comes with its own X6 step); empty until then
+# boundkeep web (M5, spec revision 65): the read-only log viewer; nothing else imports these
+web = [
+  "starlette>=1.10",
+  "uvicorn>=0.56",
+]
 
 [project.scripts]
 boundkeep = "boundkeep.cli:main"
@@ -48,6 +53,7 @@ dev = [
   "pre-commit",
   "types-PyYAML",
   "pytest-cov>=7.1.0",
+  "playwright>=1.65",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -84,6 +90,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/e2e/test_cli_hardening.py" = ["F811"]  # imports the `machine` fixture
 "tests/e2e/test_cli_m1.py" = ["F811"]  # imports the `machine` fixture
+"tests/e2e/test_m5_web_e2e.py" = ["F811"]  # imports the `machine` and `daemon` fixtures
 # the evaluation report is written in Chinese like the project docs: full-width punctuation and long
 # literal lines are the text, not mistakes
 "src/boundkeep/evalkit/report.py" = ["RUF001", "RUF003", "E501"]

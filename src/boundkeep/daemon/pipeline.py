@@ -140,6 +140,7 @@ class Decision:
     reason: str
     decided_by: str
     would_be: str | None = None  # audit-only: what enforce mode would have answered
+    would_be_by: str | None = None  # audit-only: who would have decided (enforce's decided_by)
     verdict: str | None = None  # deny | ask | allow | gray (the policy's own outcome)
     rule_ids: tuple[str, ...] = ()
     programs: tuple[str, ...] = ()
@@ -935,7 +936,14 @@ def _finish(
     }
     if mode == MODE_AUDIT_ONLY:
         would = decision if decision != protocol.DECISION_NONE else None
-        return Decision(protocol.DECISION_NONE, "", "audit-only", would_be=would, **common)
+        return Decision(
+            protocol.DECISION_NONE,
+            "",
+            "audit-only",
+            would_be=would,
+            would_be_by=decided_by,  # revision 65: the log viewer's "layer" in this mode
+            **common,
+        )
     return Decision(decision, reason, decided_by, **common)
 
 
