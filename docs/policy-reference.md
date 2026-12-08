@@ -157,7 +157,7 @@ tests:
 | 规则 | 动作 | 内容 |
 |---|---|---|
 | `protect-guard-config` | deny | 写 `.claude/settings*.json`、`.boundkeep/**`、`.claude` 目录本身与 `~/.claude`（删除、改名、移动、覆盖都算写）、`managed-settings.json`、`managed-settings.d/**` |
-| `deny-boundkeep-state-commands` | deny | `boundkeep` / `boundkeep-hook` 的 `mode`、`uninstall`、`init`、`serve`、`trust`（`trust` 的每种写法都拒绝，`trust list` 也一样：规则只看得到子命令；用户在自己的终端里运行它，列表用 `boundkeep doctor` 看；CLI 自己在 stdin 不是终端时、或环境里有 `CLAUDECODE` / `CLAUDE_CODE_ENTRYPOINT` 时也会拒绝；**注意这两道检查都不是边界**：`Start-Process`、`cmd /c start`、`cmd /c … < CON` 起的子进程有真实的控制台，间接写法（`cmd /c`、`powershell -Command`、`python -c`）规则只看到灰色（ask）。真正挡住"agent 给自己加信任"的是守护进程的会话快照，见"Dev-tools preset"一节）（**依赖归一化层报告 boundkeep 的子命令，见下文"程序命令行规则"**） |
+| `deny-boundkeep-state-commands` | deny | `boundkeep` / `boundkeep-hook` 的 `mode`、`uninstall`、`init`、`serve`、`trust`（`trust` 的每种写法都拒绝，`trust list` 也一样：规则只看得到子命令；用户在自己的终端里运行它，列表用 `boundkeep doctor` 看；CLI 自己在 stdin 不是终端时、或环境里有 `CLAUDECODE` / `CLAUDE_CODE_ENTRYPOINT` 时也会拒绝；**注意这两道检查都不是边界**：`Start-Process`、`cmd /c start`、`cmd /c … < CON` 起的子进程有真实的控制台，间接写法（`cmd /c`、`powershell -Command`、`python -c`）规则只看到灰色（ask）。真正挡住"agent 给自己加信任"的是守护进程的会话快照，见"Dev-tools preset"一节）；`taint`、`policy`，以及修订 66 起的 `web`（它打印带一次性令牌的登录链接，agent 运行时链接进了模型的上下文）（**依赖归一化层报告 boundkeep 的子命令，见下文"程序命令行规则"**） |
 | `deny-boundkeep-state-flags` | deny | `boundkeep` / `boundkeep-hook` 带 `--reset-policy`、`--purge`、`--python`、`--hook-style`、`--rotate-endpoint`、`--home`（按标志即可匹配，现在就生效） |
 | `deny-boundkeep-hook-run` | deny | 手工运行 `boundkeep-hook` |
 | `ask-boundkeep-cli` | ask | `boundkeep` 其余命令（`doctor`、`test`、`explain`、`log --tail`、`llm`）；这些是给用户自己终端用的，ask 让确认框里有带 boundkeep 字样的理由 |

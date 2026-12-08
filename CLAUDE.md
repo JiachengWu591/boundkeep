@@ -918,18 +918,28 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - **教训：冒烟里某个模式"没生效"时，先查官方文档对模型、版本、账户的要求：auto 不支持冒烟用的 Haiku 4.5，换模型就测到了，从 M3a 起白等了一个多月。**
   - **教训：靠模型按顺序调用的冒烟，要检查前提的那一步真的先发生了（来源在复制之前），否则"没有被批准"可能只是根本没问。**
   - 之后是 M5（只读 Web 日志查看器）。O-6 在门里堵不堵（要先量代价）等你定；这台机器已经设了 `safe.bareRepository=explicit`，别的机器要各自设。推送与标签等使用者说。总览见 `PROJECT_SPEC.md` 开头的"当前进度"与 §14 的状态列。
-- **M5：只读 Web 日志查看器，规格修订 65**（2026-12-07，未提交；使用者说"按推荐开工"，框架选 Starlette + uvicorn，因为 FastAPI 硬依赖 `opentelemetry-api`；报告 `docs/reports/M5.md`，用法与安全设计 `docs/web.md`）：
+- **M5：只读 Web 日志查看器，规格修订 65**（2026-12-07，已提交并推送：代码 `24d8be1`，文档 `a088656`，未打标签；使用者说"按推荐开工"，框架选 Starlette + uvicorn，因为 FastAPI 硬依赖 `opentelemetry-api`；报告 `docs/reports/M5.md`，用法与安全设计 `docs/web.md`）：
   - `boundkeep web`（可选依赖 `boundkeep[web]`）：默认只绑 127.0.0.1、随机端口，一次性登录链接换 `HttpOnly`、`SameSite=Strict` 的会话 Cookie；纯 ASGI 闸门依次查 Host、方法、Origin、`Sec-Fetch-Site`、会话；每个响应带 CSP 与安全头；页面只用 `textContent`，无构建链、不从外部加载。
   - 读日志（`web/logindex.py`，标准库）：按文件身份跟随轮转、打开后核对身份、记文件开头；坏行（含 `NaN`、超范围的数）跳过计数；交出去的一律再脱敏（内存里的标签读时就脱敏）；搜索按字段、先粗筛、一页或约 2 秒就停；锁只用来取快照；实时流不跳过记录、认 `Last-Event-ID`。
   - 审计记录加 `target`（非 shell 工具对什么做，先整段脱敏再截到 512 字）和 `audit-only` 下的 `would_be_by`；`logstore.open_for_reading` 在 Windows 上以 `FILE_SHARE_DELETE` 打开。
   - 自查：两个审查子代理（安全、索引正确性），S-1 到 S-7、C-1 到 C-12 都修了（报告第 6 节）；变异两轮，第一轮 60 个存活 15 个、第二轮 57 个存活 6 个，都补了测试。M5 的新测试 203 条。全量分六段跑，不是一个进程：33398 通过、173 跳过、0 失败，合计与收集到的 33571 条相同，各段用时合计 1:43:43，开始和结束时代码的哈希相同。
   - 手工验收的跨站读取（2026-12-07，使用者的浏览器，报告第 11 节）：测试页从 `127.0.0.1:8999`、`localhost:8999`、`file://` 各跑一次，全部挡住，嵌入的框是空的。顺带修了测试页的两个毛病：实时流那一行会报两次；填成测试页自己的端口时不提示。
   - 页面本身（2026-12-07，使用者让我查；内置浏览器加 `scripts/web_demo_log.py --follow` 的演示日志，报告第 11 节）：查到 5 个问题，都在 `static/` 里改了，补了 2 条浏览器测试：实时流新进来的行不计数；关掉详情后焦点回到页面开头；时间线的阴影在工具结果行断开；会话页的提示留到别的标签页；暗色下日期控件的图标看不见。窄窗口时表格改为横向滚动。这些改动在全量测试之后，只动了静态文件和 `test_m5_browser.py`。
-  - **待你做**：另开会话做 X1（Web 部分），高危清零之前不进 M6；提交。
+  - X1（Web 部分）已由另开的会话做完（`docs/reviews/M5-review.md`）：高危 0，修复见下一条。
   - **教训：用脚本检查页面状态之前，先看代码用的是哪个属性：暗色存在根元素的 `class` 上，我去查 `data-theme`，差点把一个没有的问题当成问题。**
   - **教训：审查子代理报的结论要自己写脚本复现，并在修好的代码上重跑它们的复现脚本：重跑时才发现轮转发生在实时流"刷新"和"取新记录"之间会永久跳过记录（C-12）。**
   - **教训：两道互为后备的检查（打开后核对身份、核对文件开头），变异只去掉一道时测试看不出来；测试要断言中间状态（第一次刷新什么都不读），不只断言最后的结果。**
   - **教训：用 Playwright 测带严格 CSP 的页面，不能用字符串形式的 `wait_for_function`（CSP 禁止 eval），改用选择器等待。**
+- **M5 的 X1 审查之后的修复，规格修订 66**（2026-12-08，未提交；使用者说"按建议修"，包括把 `web` 加进默认策略的拒绝规则；记录 `docs/reports/M5-x1-fixes.md`）：
+  - X1 审查（独立会话，`docs/reviews/M5-review.md`）：高危 0、中危 1、低危 2、信息 5。先改规格 §11，再改代码。
+  - MW-1（中，M6 之前必须修）：日志里的双向控制字符让页面把一条 `curl -d @.env …` 显示成 `ls` 加注释。现在 `app.js` 把 `str.isprintable()` 认为不可打印的字符（换行、制表符除外）显示成红框里的 `⟨U+XXXX⟩`（行、时间线、会话列表、统计、详情、整条记录的 JSON、悬停提示），`app.css` 让日志里的文字按逻辑顺序从左到右显示（从右到左的字母本身也会调换 `>`、`<` 的位置：`cat א > ב` 原来显示成 `cat ב < א`）。
+  - MW-2（低）：会话 Cookie 的名字每次启动随机取（`Gate.cookie`，`bk_` 加 16 个十六进制字符），几个同名的值逐个比较。仍然能做的：别的端口的网页塞满 Cookie 让请求头超限（约 200 KB 回 400），文档写了清 Cookie。
+  - MW-3（低）：`target` 每个值先 `clip_field` 到 8192 个字符再脱敏，再 `logstore.reclip_field` 到 512（计数包括两次截掉的）。三个键各 2 MB 的刁钻输入由 521 到 637 毫秒降到最多约 32 毫秒。
+  - MW-4（信息）：`asText`，类型不对的字段不再让详情打不开。MW-7（信息）：default 与 strict 的 `deny-boundkeep-state-commands` 加 `web`（`boundkeep test` 1151 → 1158、338 → 342，0 失败）。MW-6、MW-8 只改文档；MW-5 留到以后改 `logstore` 时处理。
+  - 验证：新测试 `test_m5_x1_fixes.py`、`test_m5_x1_browser.py`（在修订 65 的代码上，行为测试全部失败）；变异 36 个，34 个抓到，2 个对日志文字等价；评测两种离线配置与策略编译基准逐项不变（`eval/report.md` 没有重新生成：LLM 行的记录是旧策略文本下做的）。全量分六段跑：33428 passed、173 skipped、1 failed，合计与收集到的 33602 条相同，1:44:34，前后哈希相同；失败的是 `test_norm_paths.py` 的一条 Hypothesis 健康检查（`filter_too_much`，这次没有改它碰到的代码），单独跑 5 次、第 4 段整段重跑都通过。
+  - 已经装好的策略文件不会自己加上 `web`：用 `boundkeep init --reset-policy` 或自己加。
+  - **教训：Bash 的 heredoc 里写 Python 时，`'\\x00'` 被减半成 `'\x00'`，文件里写进了真的 NUL 字节（`grep` 报"Binary file matches"才发现）。含反斜杠的脚本用 Write 工具写；双引号里的反引号也会被执行。**
+  - **教训：`textContent` 挡得住 HTML，挡不住显示欺骗：方向控制字符和从右到左的字母都能让屏幕上的顺序和执行的顺序不同。检查"显示的是不是执行的"，要按每个字符在屏幕上的位置量，不能只比文字。**
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
