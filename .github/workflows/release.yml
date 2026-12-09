@@ -1,0 +1,181 @@
+# Release (release step R, IMPLEMENTATION_PROMPTS.md). A pushed tag v<version>:
+#   1. build:          the tagged commit is on main and its CI run passed; build the sdist and
+#                      the wheel; scripts/release_check.py (tag = version, the changelog has the
+#                      dated section, the two files carry what they should and nothing else);
+#   2. install-check:  the wheel installed into a fresh environment on windows-latest, Python
+#                      3.11, 3.12 and 3.13, and the user's first steps run (init, test, the hook
+#                      denies reading .env, uninstall restores the settings, the web extra);
+#   3. publish-pypi:   upload through PyPI Trusted Publishing: no token is stored anywhere, PyPI
+#                      accepts this workflow's identity (environment "pypi");
+#   4. github-release: the GitHub Release, described by the changelog section, with the sdist,
+#                      the wheel and the evaluation report attached.
+# Started by hand (workflow_dispatch) it is a dry run: steps 1 and 2 only, nothing is published.
+# Pushing the tag is the release action, and it is the maintainer's (docs/release-checklist.md).
+# Third-party and GitHub actions are pinned to a commit; the comment names the version.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.7.11"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read  # to see the CI run of the tagged commit
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # every branch: the tag must be on main
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "uv==${UV_VERSION}"
+      - name: The tagged commit is on main and its CI run passed
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::the tagged commit $GITHUB_SHA is not on main"
+            exit 1
+          fi
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+            --status success --json databaseId --jq 'length')
+          if [ "${passed:-0}" -lt 1 ]; then
+            echo "::error::no successful CI run for $GITHUB_SHA: wait for CI to pass, then re-run this job"
+            exit 1
+          fi
+      - name: Build the sdist and the wheel
+        run: |
+          uv build --out-dir dist
+          rm -f dist/.gitignore  # uv's own; not a package
+      - name: Version, changelog and contents
+        id: check
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          if [ -n "$TAG" ]; then
+            python scripts/release_check.py --dist dist --notes release-notes.md --tag "$TAG"
+          else
+            python scripts/release_check.py --dist dist --notes release-notes.md
+          fi
+      - name: The release's description and the evaluation report
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          mkdir extras
+          cp release-notes.md extras/release-notes.md
+          cp eval/report.md "extras/boundkeep-${VERSION}-eval-report.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: extras
+          path: extras/
+          if-no-files-found: error
+
+  install-check:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    name: install-check (py${{ matrix.python }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Hide PowerShell 7, so the parser helper runs Windows PowerShell 5.1
+        # the supported, measured configuration (see ci.yml)
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:ProgramFiles "PowerShell"
+          if (Test-Path $dir) { Rename-Item -LiteralPath $dir -NewName "PowerShell.hidden-by-ci" -ErrorAction Stop }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Install the wheel into a fresh environment and run the first steps
+        shell: powershell
+        env:
+          PIPX: ${{ matrix.python == '3.11' && '--pipx' || '' }}
+        run: |
+          $wheel = (Get-ChildItem dist\*.whl).FullName
+          $more = @(); if ($env:PIPX) { $more += $env:PIPX }
+          python scripts/check_clean_install.py --wheel $wheel @more
+          exit $LASTEXITCODE
+
+  publish-pypi:
+    if: github.event_name == 'push'
+    needs: [build, install-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/boundkeep/${{ needs.build.outputs.version }}
+    permissions:
+      id-token: write  # Trusted Publishing: PyPI exchanges this job's identity for an upload token
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: dist
+
+  github-release:
+    if: github.event_name == 'push'
+    needs: [build, publish-pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # to create the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: extras
+          path: extras
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "boundkeep $VERSION" --notes-file extras/release-notes.md "${flags[@]}" \
+            dist/* "extras/boundkeep-${VERSION}-eval-report.md"
