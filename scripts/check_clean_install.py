@@ -233,7 +233,11 @@ def main() -> int:
         p.error(f"not a wheel: {wheel}")
     failed = 0
     for i, python in enumerate(args.python or [sys.executable]):
-        root = Path(tempfile.mkdtemp(prefix="bk-install-"))
+        # resolve(): the long spelling. Where TEMP is spelled with an 8.3 short name (GitHub's
+        # windows runner: C:\Users\RUNNER~1\...), a package installed under that spelling cannot
+        # be protected by a rule, the daemon calls the policy unusable and every call asks (the
+        # first dry run of the release workflow, 2026-12-09; docs/release-checklist.md section 4)
+        root = Path(tempfile.mkdtemp(prefix="bk-install-")).resolve()
         print(f"{python}:", flush=True)
         check = Check(wheel, python, root)
         try:
