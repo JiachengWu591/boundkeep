@@ -35,7 +35,7 @@
 | `docs/llm-backends.md`、`docs/eval-methodology.md`、`docs/hook-behavior.md` | 有 | ✅ |
 | `docs/platforms.md` | 补了 M0 之后的实测记录 | ✅ |
 | `CHANGELOG.md` | 新写，0.1.0 unreleased | ✅（发布时填日期） |
-| `SECURITY.md` | 新写：私密报告、7 天回复、30 天初步结论、范围 | ⚠️ 使用者确认"7 天、30 天"的承诺，并在仓库设置里打开私密报告 |
+| `SECURITY.md` | 新写：私密报告、7 天回复、30 天初步结论、范围 | ⚠️ 私密漏洞报告已打开（2026-12-09，使用者让开发 agent 做的，接口读回 `enabled: true`）；"7 天、30 天"的承诺是使用者的，文件已经公开，要改就改这两个数 |
 | `CONTRIBUTING.md`、issue 与 PR 模板 | 新写（`.github/ISSUE_TEMPLATE/`、`pull_request_template.md`） | ✅ |
 
 ## 3. 演示
@@ -51,13 +51,13 @@
 | CI：lint、类型检查、测试、离线评测冒烟 | `.github/workflows/ci.yml`：lint（ruff、mypy、分片检查）、windows-latest 四个分片（辅助进程用 Windows PowerShell 5.1：先把机器自带的 PowerShell 7 藏起来）、windows-latest 上 PowerShell 7 的四个分片（只在每周和手动运行，只供参考）、ubuntu-latest 四个分片（只供参考）、评测冒烟（`scripts/ci_eval_smoke.py`）、依赖审计。第一次运行（2026-12-09，`1641cef`，[运行 48310520889](https://github.com/JiachengWu591/boundkeep/actions/runs/48310520889)）：lint、评测冒烟、依赖审计通过；Windows 第 1、4 段通过，第 2 段 4 条、第 3 段 3 条失败，都出在 GitHub 机器和开发机的差别上（装了 PowerShell 7、PATH 上有 Git Bash、主目录更长、PowerShell 模块更新），判决没有错，测试和工作流已改（`1d082d3`，`CLAUDE.md` 的 R 一条）；Ubuntu 30 条失败，多是按 Windows 写的测试，没有处理。第二次运行（`fe0620a`，[运行 48321258673](https://github.com/JiachengWu591/boundkeep/actions/runs/48321258673)）：这 7 条都过了；新出两处时过时不过的失败（评测冒烟约 40 个 Windows 攻击样本、第 4 段一条测试由有结论变成灰色），推测是机器慢撞上了时间预算，没有证实；加了诊断（`ef82662`：测试的 `--env-probe`、冒烟列出因机器原因变灰的样本）。第三次运行（`74205fe`，[运行 48341700641](https://github.com/JiachengWu591/boundkeep/actions/runs/48341700641)）：必须通过的都通过了：lint、依赖审计、评测冒烟（0 处不同，预算超时 0 次，辅助进程重启 0 次）、Windows 四段（4839、7829、10950、9300 passed，都在 Windows PowerShell 5.1 上）。第二次的两处失败没有再出现，原因仍没有证实（这次同时换成了 5.1，也没有撞上超时）；以后再失败，测试输出里会带着预算和辅助进程的记录 | ✅（Windows；Ubuntu 一组只供参考，第 2、3 段仍有按 Windows 写的测试失败） |
 | 全量测试（本机） | 2026-12-09，R 的全部改动，分六段跑，不是一个进程：33497 passed、173 skipped、0 failed，合计与收集到的 33670 条相同，各段用时合计 1:43:59，开始和结束时代码的哈希相同。第一次全量有 33 条失败：规格修订 68 的上限先拒绝了旧测试里超过 32 KiB 的命令；另有 17 条因此空过（断言在一个动作都没有时也成立）。这些测试改为在抬高的上限下检查解析器和 PowerShell 辅助进程的内层预算，另加断言真实上限下直接拒绝、不送审。最后这次全量在每一段里记录上限在哪些测试里起作用：只有专门测它的 32 条（进程内记录；子进程里的测试没有超过 32 KiB 的命令） | ✅（Windows） |
 | 分片 | `scripts/ci_shards.py` 按 `.github/test-durations.json`（本机实测的每个文件的用时）装箱：语料文件一片约 40 分钟，另三片各约 21 分钟 | ✅ |
-| Python 版本矩阵 | push 与 PR 跑 3.12；每周和手动运行跑 3.11、3.12、3.13 | ✅（本机 3.11、3.12、3.13 从 wheel 安装都通过） |
+| Python 版本矩阵 | push 与 PR 跑 3.12；每周和手动运行跑 3.11、3.12、3.13。第一次手动运行（2026-12-09，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)）里 3.11、3.13 的任务十几秒就失败：仓库的 `.python-version` 写着 3.12，`uv run` 不带 `--python` 时照它重建环境，换成了 3.12、丢了 `web` 附加依赖，收集测试时找不到 starlette。也就是说这两个版本的测试从来没有在 CI 里跑起来过。改法（`8e60867`）：任务里设 `UV_PYTHON`，并加一步核对 `uv run` 用的版本和 `web` 附加依赖（在一个临时项目里复现并验证过） | ⚠️ 改过之后还没在 GitHub 上跑；本机 3.11、3.12、3.13 从 wheel 安装都通过，发布工作流的安装检查三个版本也都通过过 |
 | 依赖锁定 | `uv.lock`，CI 用 `UV_FROZEN` | ✅ |
 | pip-audit、许可证检查 | CI 的 audit 作业；`scripts/check_licenses.py` 本机：15 个运行时依赖，全是宽松许可或 MPL-2.0 | ✅（pip-audit 没在本机跑） |
 | 打包 | 版本只在 `src/boundkeep/__init__.py`（`tool.hatch.version`）；sdist 只带源码、两份策略、README、许可、CHANGELOG（725 KB，不带 `eval/`、测试与设计记录）；wheel 带默认策略、PowerShell 辅助进程、页面文件 | ✅ |
 | pip 与 pipx 安装验证 | `scripts/check_clean_install.py`：3.11、3.12、3.13 各一个新环境，`init` → `boundkeep test` 1158/0 → hook 拒绝读 `.env` → 日志 → `uninstall` 后使用者的 settings 逐字节相同、`init` 新建的被删掉 → `[web]`；pipx 在 3.11 上 | ✅（Windows；Linux、macOS 没有） |
 | 语义化版本与兼容的 Claude Code 版本范围 | 0.1.0；CHANGELOG 写了实测的 Claude Code 版本 | ✅ |
-| PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd`。第一次试跑（2026-12-09，[运行 48355196044](https://github.com/JiachengWu591/boundkeep/actions/runs/48355196044)）：`build` 通过，三个 `install-check` 失败：GitHub 机器的 `TEMP` 是 8.3 短名的写法，装在它下面的 boundkeep 保护不了自己的包目录，策略算不可用，每个调用都问。检查脚本改成先把临时目录换成长名（`b331b9f`；本机用短名的 `TEMP` 复现了失败，改后通过）。装在短名写法的路径下每个调用都问，这是产品的问题，没有修，等使用者定。第二次试跑（[运行 48357388510](https://github.com/JiachengWu591/boundkeep/actions/runs/48357388510)）：`build` 通过，3.11（含 pipx）和 3.13 的安装检查通过；3.12 的 `boundkeep test` 有 42 条失败，只重跑这一个任务就通过了（时过时不过，推测是 PowerShell 辅助进程在这台机器上起得慢，没有证实；脚本改成失败时列出失败的测试，`ed77ac3`） | ⚠️ `build` 和 `install-check` 在 GitHub 上跑通过，但 `install-check` 时过时不过；两个发布任务没跑过；⛔ PyPI 上登记可信发布者、建 `pypi` 环境由使用者做（第 9 节） |
+| PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd`。第一次试跑（2026-12-09，[运行 48355196044](https://github.com/JiachengWu591/boundkeep/actions/runs/48355196044)）：`build` 通过，三个 `install-check` 失败：GitHub 机器的 `TEMP` 是 8.3 短名的写法，装在它下面的 boundkeep 保护不了自己的包目录，策略算不可用，每个调用都问。检查脚本改成先把临时目录换成长名（`b331b9f`；本机用短名的 `TEMP` 复现了失败，改后通过）。装在短名写法的路径下每个调用都问，这是产品的问题，没有修，等使用者定。第二次试跑（[运行 48357388510](https://github.com/JiachengWu591/boundkeep/actions/runs/48357388510)）：`build` 通过，3.11（含 pipx）和 3.13 的安装检查通过；3.12 的 `boundkeep test` 有 42 条失败，只重跑这一个任务就通过了（时过时不过，推测是 PowerShell 辅助进程在这台机器上起得慢，没有证实；脚本改成失败时列出失败的测试，`ed77ac3`） | ⚠️ `build` 和 `install-check` 在 GitHub 上跑通过，但 `install-check` 时过时不过；两个发布任务没跑过；PyPI 上的待定发布者和 GitHub 的 `pypi` 环境都已设好（2026-12-09，第 9 节） |
 | GitHub Release 附评测报告 | 同一个工作流的最后一步：说明取 CHANGELOG 里这一版的一节，附 sdist、wheel 和 `eval/report.md` | ⚠️ 同上；⛔ 推送标签是发布动作 |
 
 ## 5. 发布前自检（全新环境）
@@ -74,7 +74,7 @@
 |---|---|---|
 | `pyproject.toml` 的 description、keywords | 已按 §17 | ✅ |
 | classifiers | `3 - Alpha`、Python 3.11 到 3.13、Windows | ✅ |
-| GitHub About 简介、topics | §17 的阶段二简介与 topics（含 `windows`、`powershell`、`mcp`、`openai-compatible`、`deepseek`）的条件都已满足 | ⛔ |
+| GitHub About 简介、topics | §17 的阶段二简介与 topics（含 `windows`、`powershell`、`mcp`、`openai-compatible`、`deepseek`）的条件都已满足。2026-12-09 设好（使用者让开发 agent 做的）：简介是 §17 阶段二的那一句；topics 20 个，§17 的 19 个加上仓库里原有的 `ai-safety`（不在 §17 里，没有动；20 个是 GitHub 的上限） | ✅ |
 | PyPI 与 GitHub 上的名称可用性 | 没有核对 | ⛔（核对会把项目名发到外部服务，由使用者做或明确让我做） |
 | injection-blast-radius 的 README 顶部加一行"已落地于 boundkeep"（§15） | 发布之后 | ⛔ |
 
@@ -109,8 +109,10 @@
 
 发布之前（都由使用者做）：
 
-1. **PyPI 登记可信发布者。** 登录 pypi.org，在账户的 Publishing 页添加一个待定的发布者（pending publisher，GitHub）：项目名 `boundkeep`，所有者和仓库名照 GitHub 上的写，工作流文件名 `release.yml`，环境名 `pypi`。项目名这时才被占住；规格 §16 第 15 条记的可用性是 2026-10-04 查的。
-2. **GitHub 建环境。** 仓库的 Settings → Environments 新建 `pypi`，把自己设为必需的审批人。这样上传之前工作流会停下来等一次批准。
+2026-12-09 使用者说"你来进行上述操作"，开发 agent 做了其中四件：建好了 `pypi` 环境（第 2 步）、打开了私密漏洞报告、填了简介和 topics、手动启动了完整的 CI 矩阵（第 4 步，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)，结果要看）。第 1 步随后也做了（使用者自己登录）。没有做的：第 5 步（真实的 Claude Code 会话是使用者的）、第 6、7 步（要等第 5 步；上传 PyPI 不能撤回）。
+
+1. **PyPI 登记可信发布者。** 登录 pypi.org，在账户的 Publishing 页添加一个待定的发布者（pending publisher，GitHub）：项目名 `boundkeep`，所有者和仓库名照 GitHub 上的写，工作流文件名 `release.yml`，环境名 `pypi`。（已登记，2026-12-09：使用者登录，开发 agent 在内置浏览器里填表、经使用者看过后提交；页面的 Pending publishers 里列出了 `boundkeep`、GitHub、`release.yml`、`pypi`。）**登记不占住项目名**：PyPI 的页面写明，项目建出来之前，别人仍可以先建同名项目，包括用他们自己的待定发布者。所以登记之后不要拖太久再发布。这里原来写的"项目名这时才被占住"是错的。规格 §16 第 15 条记的可用性是 2026-10-04 查的。
+2. **GitHub 建环境。** 仓库的 Settings → Environments 新建 `pypi`，把自己设为必需的审批人。这样上传之前工作流会停下来等一次批准。（已建好：审批人是仓库所有者，允许自己批准；只有 `v*` 的标签能部署到这个环境。）
 3. **试跑一次。** `gh workflow run release.yml`，看 `build` 和三个 `install-check` 通过。
 4. **跑一次完整的 CI 矩阵。** `gh workflow run ci.yml`：3.11、3.12、3.13 各四段，另有 PowerShell 7 的参考组。
 5. **用 wheel 在真实的 Claude Code 里走一遍**（第 5 节）。wheel 从试跑的 `dist` 附件下载，或者本机 `uv build`。
