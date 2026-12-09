@@ -136,4 +136,5 @@ markers = [
   "posix: needs POSIX (skipped on Windows)",
   "live: real external services or a real Claude Code; skipped unless --live is given",
   "e2e: spawns real processes (daemon plus hook client)",
+  "machine_tables: compares the PowerShell alias and parameter tables with the modules of the machine they were generated on (the development machine); CI deselects it, its runners have other module versions",
 ]

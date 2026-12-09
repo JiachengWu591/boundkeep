@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 from typing import Any
 
 import pytest
@@ -721,8 +722,16 @@ WGET_TESTS = [
 
 
 @pytest.mark.parametrize("length", [485, 486, 490, 496])
-def test_a_long_home_glob_in_the_policy_does_not_stop_a_proposal(length: int) -> None:
-    # revision 48 raised PolicyError for 486 to 496 (its homes were 11 characters longer)
+def test_a_long_home_glob_in_the_policy_does_not_stop_a_proposal(
+    length: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # revision 48 raised PolicyError for 486 to 496 (its homes were 11 characters longer).
+    # The written policy is also loaded under the real home (``~`` expanded), so the real home
+    # is pinned to the fake machine's: on GitHub's runner (C:\Users\runneradmin, 3 characters
+    # longer) a 496-character glob is over the loader's 512 there, and that refusal is right.
+    fake = policycli._FAKE["windows" if sys.platform == "win32" else "posix"]["home"]
+    monkeypatch.setenv("USERPROFILE", fake)
+    monkeypatch.setenv("HOME", fake)
     report = shared_run([WGET_DENY], copy.deepcopy(WGET_TESTS), policy=_long_glob_policy(length))
     assert not report.refused, [f.message for f in report.findings if f.level == "refuse"]
 

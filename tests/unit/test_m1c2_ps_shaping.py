@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from boundkeep.normalize import psprograms
+from boundkeep.normalize import psparse, psprograms
 from boundkeep.normalize.model import Action, Word
 
 from .test_norm_event import WORLDS, run
@@ -251,7 +251,6 @@ CLEAN = [
     ("Get-Process | Select-Object .\\.env", "select-object", []),
     ("Get-Process | Select-Object `\n  -First 1", "select-object", ["-First"]),
     ("Get-Process | Sort-Object `\n  CPU `\n  -Descending", "sort-object", ["-Descending"]),
-    ("Get-Process | Sel`ect-Object -First 1", "select-object", ["-First"]),
     ("Get-Process | & Select-Object -First 1", "select-object", ["-First"]),
     ("Get-Process | & 'Select-Object' -First 1", "select-object", ["-First"]),
     (
@@ -275,6 +274,17 @@ def test_clean_end_to_end(command: str, program: str, flags: list[str]) -> None:
     assert a.wrappers == ()
     assert set(flags) <= set(a.flags)
     assert all(not x.gray for x in acts(command))
+
+
+@needs_ps
+def test_a_backtick_e_in_a_cmdlet_name_is_a_plain_e_in_windows_powershell() -> None:
+    # Windows PowerShell 5.1 reads `e as e; PowerShell 7 reads it as ESC (U+001B), so there the
+    # name is another command (the first CI run on GitHub, which has PowerShell 7 installed).
+    psparse.warm_up(wait_s=60)
+    version = psparse.status().get("version")
+    if isinstance(version, str) and not version.startswith("5."):
+        pytest.skip(f"PowerShell {version} reads `e as ESC")
+    test_clean_end_to_end("Get-Process | Sel`ect-Object -First 1", "select-object", ["-First"])
 
 
 @needs_ps

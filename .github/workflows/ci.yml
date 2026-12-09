@@ -58,13 +58,57 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install "uv==${env:UV_VERSION}"
       - run: uv sync --extra web --python ${{ matrix.python }}
+      - name: Hide PowerShell 7, so the parser helper runs Windows PowerShell 5.1
+        # windows-latest has PowerShell 7, and boundkeep's helper prefers it, as Claude Code
+        # does (psparse.find_powershell). The measured and supported configuration is Windows
+        # PowerShell 5.1, so this job tests that one; test-windows-pwsh7 tests 7.
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:ProgramFiles "PowerShell"
+          if (Test-Path $dir) { Rename-Item -LiteralPath $dir -NewName "PowerShell.hidden-by-ci" -ErrorAction Stop }
+          $ps = uv run python -c "from boundkeep.normalize.psparse import find_powershell; print(find_powershell())"
+          if ($ps -notlike "*\WindowsPowerShell\v1.0\powershell.exe") { throw "the parser helper would run $ps" }
+          "parser helper: $ps"
       - name: pytest (shard ${{ matrix.shard }} of 4)
         # Windows PowerShell, as on the development machine; the browser tests use the Edge
-        # that windows-latest has, through Playwright (no browser download)
+        # that windows-latest has, through Playwright (no browser download). machine_tables:
+        # the PowerShell tables are compared with the development machine's modules only.
         shell: powershell
         run: |
           $files = @(python scripts/ci_shards.py --shards 4 --shard ${{ matrix.shard }})
-          uv run pytest -q -p no:cacheprovider @files
+          uv run pytest -q -p no:cacheprovider -m "not machine_tables" @files
+          exit $LASTEXITCODE
+
+  test-windows-pwsh7:
+    # Informational, weekly and manual runs only: the parser helper on PowerShell 7, which it
+    # prefers when installed (as Claude Code does) but which has not been measured.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: test-windows-pwsh7 (shard ${{ matrix.shard }}, informational)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "uv==${env:UV_VERSION}"
+      - run: uv sync --extra web --python 3.12
+      - name: The parser helper runs PowerShell 7
+        shell: powershell
+        run: |
+          $ps = uv run python -c "from boundkeep.normalize.psparse import find_powershell; print(find_powershell())"
+          if ($ps -notlike "*\pwsh.exe") { throw "the parser helper would run $ps" }
+          "parser helper: $ps"
+      - name: pytest (shard ${{ matrix.shard }} of 4)
+        shell: powershell
+        run: |
+          $files = @(python scripts/ci_shards.py --shards 4 --shard ${{ matrix.shard }})
+          uv run pytest -q -p no:cacheprovider -m "not machine_tables" @files
           exit $LASTEXITCODE
 
   test-ubuntu:

@@ -920,6 +920,14 @@ def _working_bash() -> str | None:
 BASH = _working_bash()
 needs_bash = pytest.mark.skipif(BASH is None, reason="no working bash on this machine")
 
+
+def _script_bytes(script: str) -> bytes:
+    """The script goes to bash on stdin, not as ``-c`` text: on Windows an argument crosses a
+    command line that Git Bash's runtime splits again, and ``a\\\\b`` arrived as ``a\\b`` (the
+    first CI run on GitHub, whose PATH has Git Bash; here ``bash`` is the WSL launcher)."""
+    return script.encode("utf-8", "surrogateescape")
+
+
 # Word-splitting samples: no expansions, no globs; arguments of one command.
 WORD_SAMPLES = [
     "a b c",
@@ -948,7 +956,8 @@ def test_word_splitting_matches_real_bash(sample: str, tmp_path: Path) -> None:
     assert BASH is not None
     script = "printf '%s\\0' " + sample
     proc = subprocess.run(
-        [BASH, "--noprofile", "--norc", "-c", script],
+        [BASH, "--noprofile", "--norc"],
+        input=_script_bytes(script),
         capture_output=True,
         cwd=tmp_path,
         timeout=15,
@@ -994,7 +1003,8 @@ def test_command_structure_matches_real_bash(sample: str, tmp_path: Path) -> Non
     assert BASH is not None
     prelude = 'f() { printf "<%s>" "$@"; echo; }; g() { printf "<%s>" "$@"; echo; return 1; };\n'
     proc = subprocess.run(
-        [BASH, "--noprofile", "--norc", "-c", prelude + sample],
+        [BASH, "--noprofile", "--norc"],
+        input=_script_bytes(prelude + sample),
         capture_output=True,
         cwd=tmp_path,
         timeout=15,

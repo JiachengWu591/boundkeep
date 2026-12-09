@@ -1111,18 +1111,21 @@ def real(tmp_path_factory: pytest.TempPathFactory) -> Real:
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_real_powershell_is_windows_powershell_5_1(real: Real) -> None:
     assert real.edition == "Desktop"
     assert real.version.startswith("5.1."), real.version
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_every_real_builtin_alias_is_in_the_table(real: Real) -> None:
     missing = sorted(a for a in real.aliases if a not in ALIASES)
     assert not missing, f"aliases of this machine missing from psaliases.ALIASES: {missing}"
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_every_core_alias_has_the_real_definition(real: Real) -> None:
     wrong = {
         a: (target, real.aliases.get(a))
@@ -1133,6 +1136,7 @@ def test_every_core_alias_has_the_real_definition(real: Real) -> None:
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_every_autoload_alias_exists_with_the_real_definition(real: Real) -> None:
     wrong = {
         a: (target, real.alias_defs.get(a))
@@ -1143,6 +1147,7 @@ def test_every_autoload_alias_exists_with_the_real_definition(real: Real) -> Non
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_command_names_have_the_real_canonical_spelling(real: Real) -> None:
     for n, real_name in real.names.items():
         assert real_name, f"{n} is not a command of this machine"
@@ -1153,6 +1158,7 @@ def test_command_names_have_the_real_canonical_spelling(real: Real) -> None:
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_every_parameter_matches_the_real_metadata(real: Real) -> None:
     problems: list[str] = []
     for spec in CMDLETS.values():
@@ -1190,6 +1196,7 @@ def test_every_parameter_matches_the_real_metadata(real: Real) -> None:
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_every_abbreviation_resolves_like_the_real_binder(real: Real) -> None:
     """Brute force: every prefix of every real parameter name and alias, plus a non-matching
     extension of each, resolved by ``CommandInfo.ResolveParameter`` in every provider context.
@@ -1227,6 +1234,7 @@ def test_every_abbreviation_resolves_like_the_real_binder(real: Real) -> None:
 
 
 @pytest.mark.windows
+@pytest.mark.machine_tables
 def test_data_blocks_match_the_generator_output() -> None:
     """The checked-in tables equal what scripts/gen_ps_aliases.py produces on this machine."""
     exe = shutil.which("powershell.exe")

@@ -1483,6 +1483,9 @@ class TestRealHelper:
         assert samples[len(samples) // 2] < 0.1  # generous: ~3 ms on the development machine
 
     def test_fixtures_match_the_live_helper(self, real: psparse.PsHelper) -> None:
+        if real.status()["version"].split(".")[0] != "5":
+            # PowerShell 7 parses `$x ? 1 : 2` and reads `e as ESC (the first CI run on GitHub)
+            pytest.skip("the fixtures were made with Windows PowerShell 5.1")
         index = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
         assert index
         for command, name in index.items():
