@@ -15,6 +15,23 @@
 | WSL 2 | CLI | Bash | 未验证：本机 WSL 里只有 `docker-desktop` 发行版 | 未验证 |
 | macOS / Linux | — | — | 未验证：没有环境 | 未验证 |
 
+## M0 之后的实测记录（2026-12-08 汇总）
+
+"支持"的两行（Windows 11 原生的 VS Code 扩展与交互式 CLI，PowerShell 工具）之后又做过的，按时间：
+
+| 日期 | 宿主 | Claude Code | 做了什么 | 记录 |
+|---|---|---|---|---|
+| 2026-10 | VS Code 扩展与交互式 CLI | 2.1.296 | M1 手工验收：规则层的拒绝带理由、正常动作不受影响、没有规则定案的会问 | `docs/manual-acceptance-m1.md` |
+| 2026-10-19 | VS Code 扩展与交互式 CLI | 未记版本 | M1b 手工验收（PowerShell 解析）的第二轮复测：init、doctor、`boundkeep test`、读 `.env` 与删界外目录被拒绝、`mode audit-only` 被拒绝 | `docs/manual-acceptance-m1b.md` |
+| 2026-10-30 到 11-01 | CLI 引擎（`claude -p`） | 2.1.304 | MCP 资源工具的 hook、fork 与 resume、M3a 的真实冒烟（26 项） | `docs/hook-behavior.md` |
+| 2026-11-06、11-12 | CLI 引擎（`claude -p`） | 2.1.318 | 修订 10 到 24 的读法，真实冒烟 | `docs/hook-behavior.md` |
+| 2026-12-03 | CLI 引擎（`claude -p`） | 2.1.335 | 修订 10 到 30 的读法，真实冒烟（26 项 0 失败） | `docs/hook-behavior.md` |
+| 2026-12-07 | CLI 引擎（`claude -p`） | 2.1.335 | `auto` 权限模式：hook 的 ask 不会被 auto 的分类器替用户批准（Haiku 5.5） | `docs/hook-behavior.md` |
+
+- M1c、M1c-2 的手工验收文件里结果表是空的（`CLAUDE.md` 记 M1c-2 通过，文件里没有逐项结果），所以上表不列它们。
+- 冒烟都是 CLI 引擎、PowerShell 工具、Windows 11；VS Code 扩展与交互式 CLI 在 M1b 之后没有再做手工验收。发布前用发布的 wheel 在这两个宿主里再走一遍（`docs/release-checklist.md` 第 5 节）。
+- Linux 容器里的自动测试只在 2026-10-08（M1）跑过；之后靠 CI（发布准备里加的 ubuntu 作业），不算支持。
+
 ## 当前判断
 
 - **引擎层，Windows 原生可行**：hook 在 CLI 引擎里对 PowerShell、Bash、Read、Write 全部触发，exec 形式、退出码与超时语义、拒绝理由回传都符合规格 §5 与 §10 的设计；没有发现需要推翻设计的事实。

@@ -1,6 +1,6 @@
 # 隐私：什么离开本机，什么留在本机
 
-> 状态：2026-10-30（M3a）；2026-12-04 加了第 1b 节（M3b，DeepSeek 的条款链接）。boundkeep 默认**不配置任何 LLM 后端**（`llm_audit.backend: none`），这时没有任何数据离开本机。M3a 实现了 OpenAI 兼容接口的适配器，但**没有接过任何真实服务**（只对本地假服务做过一致性测试），所以这里不声明支持任何厂商，也不替任何厂商的数据保留与训练条款做承诺：配置一个后端之前，请自己读那家服务的条款。哪些后端实测过、版本与结论，M3b 起记在 `docs/llm-backends.md`。
+> 状态：2026-10-30（M3a）；2026-12-04 加了第 1b 节（M3b，DeepSeek 的条款链接）；2026-12-08 加了第 1c 节（怎样关掉 LLM 审计，发布准备）。boundkeep 默认**不配置任何 LLM 后端**（`llm_audit.backend: none`），这时没有任何数据离开本机。实测过的真实服务只有一个：DeepSeek `deepseek-flash`（M3b，2026-12-05，`docs/llm-backends.md`）。这里不替任何厂商的数据保留与训练条款做承诺：配置一个后端之前，请自己读那家服务的条款。哪些后端实测过、版本与结论，M3b 起记在 `docs/llm-backends.md`。
 
 ## 1. 发给 LLM 后端的内容（只在配置了后端时，只对规则判不了的动作）
 
@@ -37,6 +37,14 @@
 - 总的使用条款：<https://cdn.deepseek.com/policies/en-US/deepseek-terms-of-use.html>
 
 M3b 的评测（`eval/run_eval.py --llm-config`）把评测集里送审的灰色样本按同样的出口发出去：合成的样本，加上 6 次来自使用者自己会话的正常样本（导入时已脱敏，使用者确认过，也同意了发送）。哪些实测过、哪个版本，见 `docs/llm-backends.md`。
+
+### 1c. 怎样关掉 LLM 审计
+
+- 默认就是关着的：`boundkeep init` 写下的默认策略是 `llm_audit.backend: none`，什么都不发。
+- 配置过后端、想关掉：在你自己的终端里编辑 `~/.boundkeep/policy.yaml`，把 `llm_audit` 下的 `backend` 改回 `none`（或者删掉整个 `llm_audit` 块）。常驻进程在下一个工具调用时发现策略文件变了，重新加载，之后灰色的调用直接问你，不再送审。agent 改不了这个文件（`protect-guard-config`）。
+- 只是取消环境变量 `BOUNDKEEP_LLM_API_KEY` 也不会发出请求（没有密钥时适配器不发送），但每个灰色调用都会按 `on_failure` 处理并在日志里记一次失败；要关掉就改策略。
+- 用一句话加规则（`boundkeep policy add`）用同一个后端设置；离线的 `boundkeep policy prompt` / `check` 不联网。
+- 关掉之后，已经发出去的请求不会因此从服务方那里删除，按那家服务的条款处理。
 
 ## 2. 留在本机的内容（`~/.boundkeep/`，只有当前用户能读）
 

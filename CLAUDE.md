@@ -930,7 +930,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - **教训：审查子代理报的结论要自己写脚本复现，并在修好的代码上重跑它们的复现脚本：重跑时才发现轮转发生在实时流"刷新"和"取新记录"之间会永久跳过记录（C-12）。**
   - **教训：两道互为后备的检查（打开后核对身份、核对文件开头），变异只去掉一道时测试看不出来；测试要断言中间状态（第一次刷新什么都不读），不只断言最后的结果。**
   - **教训：用 Playwright 测带严格 CSP 的页面，不能用字符串形式的 `wait_for_function`（CSP 禁止 eval），改用选择器等待。**
-- **M5 的 X1 审查之后的修复，规格修订 66**（2026-12-08，未提交；使用者说"按建议修"，包括把 `web` 加进默认策略的拒绝规则；记录 `docs/reports/M5-x1-fixes.md`）：
+- **M5 的 X1 审查之后的修复，规格修订 66**（2026-12-08，已提交并推送：代码 `dee9b41`，文档 `71e9737`，未打标签；使用者说"按建议修"，包括把 `web` 加进默认策略的拒绝规则；记录 `docs/reports/M5-x1-fixes.md`）：
   - X1 审查（独立会话，`docs/reviews/M5-review.md`）：高危 0、中危 1、低危 2、信息 5。先改规格 §11，再改代码。
   - MW-1（中，M6 之前必须修）：日志里的双向控制字符让页面把一条 `curl -d @.env …` 显示成 `ls` 加注释。现在 `app.js` 把 `str.isprintable()` 认为不可打印的字符（换行、制表符除外）显示成红框里的 `⟨U+XXXX⟩`（行、时间线、会话列表、统计、详情、整条记录的 JSON、悬停提示），`app.css` 让日志里的文字按逻辑顺序从左到右显示（从右到左的字母本身也会调换 `>`、`<` 的位置：`cat א > ב` 原来显示成 `cat ב < א`）。
   - MW-2（低）：会话 Cookie 的名字每次启动随机取（`Gate.cookie`，`bk_` 加 16 个十六进制字符），几个同名的值逐个比较。仍然能做的：别的端口的网页塞满 Cookie 让请求头超限（约 200 KB 回 400），文档写了清 Cookie。
@@ -940,6 +940,25 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 已经装好的策略文件不会自己加上 `web`：用 `boundkeep init --reset-policy` 或自己加。
   - **教训：Bash 的 heredoc 里写 Python 时，`'\\x00'` 被减半成 `'\x00'`，文件里写进了真的 NUL 字节（`grep` 报"Binary file matches"才发现）。含反斜杠的脚本用 Write 工具写；双引号里的反引号也会被执行。**
   - **教训：`textContent` 挡得住 HTML，挡不住显示欺骗：方向控制字符和从右到左的字母都能让屏幕上的顺序和执行的顺序不同。检查"显示的是不是执行的"，要按每个字符在屏幕上的位置量，不能只比文字。**
+- **发布准备（R）进行中，规格修订 67、68**（2026-12-08 到 12-09，已提交并推送：代码 `5bb16d1`，文档在其后一个提交，未打标签；使用者说"先做 R"，之后说"提交并推送"；清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`）：
+  - 使用者定的：第一个版本 `0.1.0`；只读 Web 查看器随版本发布（`boundkeep[web]`）；漏洞报告走 GitHub 私密报告；卸载按原样写回；H-3 剩下的部分、M-7、收口时推迟的中危列为已知残余（`docs/threat-model.md` §5）；M-2 加大小上限。
+  - 修订 67：`init` 在安装记录里记下原 settings 文件的备份名与 SHA-256（`InstallRecord.original`），`uninstall` 在去掉条目后内容与备份相同时把原字节写回（`install.original_of`、`original_bytes`）。是从零安装的检查查到的：原来卸载后内容相同、排版变了。
+  - 修订 68（M1 的 X1 审查 M-2，重新量过仍能复现：Windows、PowerShell 工具上 120 KiB 起夹着 `.env` 的命令判拒绝要超过 2 秒）：`Bash`、`PowerShell` 的命令超过 32 KiB 直接拒绝（`pipeline.review`，`rule:command-too-large`）。
+  - 新写的：`docs/design-origin.md`、`CHANGELOG.md`、`SECURITY.md`、`CONTRIBUTING.md`、`.github/`（CI 工作流、issue 与 PR 模板、`test-durations.json`）、`scripts/demo.py`、`ci_shards.py`、`ci_eval_smoke.py`、`check_licenses.py`、`check_clean_install.py`；README 重排（演示、安装、平台表、路线图）；`docs/platforms.md`、`docs/privacy.md` 更新。版本只在 `__init__.py`；sdist 不带 `eval/`、测试与设计记录。
+  - 验证：从 wheel 在 3.11、3.12、3.13 的新环境里安装（pip，3.11 另有 pipx）都通过；许可证检查通过；评测两种离线配置、`boundkeep test` 1158 / 342 都不变；新测试 `test_r_uninstall_restore.py` 23 条、`test_r_command_size.py` 14 条；安装相关的 17 个测试文件 1182 passed。CI 写好了，没在 GitHub 上跑过。
+  - 全量（2026-12-09）分六段跑，不是一个进程：33497 passed、173 skipped、0 failed，合计与收集到的 33670 条相同，各段用时合计 1:43:59，开始和结束时代码的哈希相同。
+    - 第一次全量有 33 条失败，都在第 6 段：修订 68 的上限先拒绝了旧测试里超过 32 KiB 的命令。
+    - 另有 17 条因此空过：断言在一个动作都没有时也成立，比如 `test_review3_core_lexical.py` 的 15 条、`test_a_rule_still_decides_before_the_cut`、`test_a_long_line_of_names_keeps_its_deny`。
+    - 这些是用一个 pytest 插件查到的：它包住 `pipeline._too_large`，记下上限在哪些测试里起作用。
+    - 改法：这五个旧文件在抬高的上限下（`pipeline.MAX_COMMAND_BYTES` 设成 `1 << 30`）检查解析器的四种停止原因和 PowerShell 辅助进程的 `MaxString`。它们在 32 KiB 以下够不到。另加断言：真实上限下直接拒绝、不送审。
+    - `test_the_cap_comes_first_and_the_lexical_pass_is_still_reached_under_it` 钉住 32 KiB 以下仍走到 `budget:actions`。要用 `echo`：带路径的命令先用完 `budget:disk-lookups`。
+    - 最后这次全量每段都装着插件：上限只在专门测它的 32 条测试里起作用。插件只看得到进程内；子进程里的测试没有超过 32 KiB 的命令。
+    - mypy 对这几个测试文件的 13 条错误 HEAD 上就有。
+  - **教训：加一道更早的拒绝之后，旧测试要么失败，要么空过（断言在零个动作时也成立）。空过的看不出来：用插件记下新的拒绝在哪些测试里起作用，逐条看是不是本来就要测它。**
+  - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；PyPI 包名与可信发布；GitHub topics；用发布的 wheel 在真实 Claude Code 里走一遍；发布动作（打标签、上传）。这次推送会让 CI 第一次在 GitHub 上跑，结果要看。
+  - **教训：e2e 测试的子进程用的是 `tests/conftest.py` 的 `scrubbed_env`，它去掉所有 `PYTHON*` 变量，所以子进程跑的是 `.venv` 里可编辑安装的代码。把仓库导出成旧树、用 `PYTHONPATH` 指过去的办法，只对进程内的测试有效；子进程测试要另用旧代码装一个环境。**
+  - **教训：量"会不会超过期限"时，PowerShell 要先等解析器就绪（`psparse.warm_up`）：没就绪时命令是灰色、几毫秒就回来，看起来很快，其实什么都没量。**
+  - **教训：`uv sync` 会替换 `.venv\Scripts` 下的启动器；使用者开着的 `boundkeep web` 占着 `boundkeep.exe` 时它中途失败，`boundkeep-hook.exe` 已被删掉、没装回来。同步之前先看有没有 boundkeep 进程在跑。**
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。

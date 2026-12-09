@@ -122,6 +122,7 @@ trusted_projects:
 - **带 `gray` 标记的 Action（解析不了、动态内容、未知工具、PowerShell 里解析不了或动态的构造）永远不会命中 allow 规则**；deny / ask 规则仍按已知部分匹配。
 - 内部出错对 deny / ask 规则算"命中"，对 allow 规则算"不命中"：失败只会更严。
 - 内置规则 `m0-canary`（命令文本里含 `BOUNDKEEP_CANARY` → deny）总是最先评估，不写在 YAML 里。
+- 内置的大小上限（规格修订 68，X1 审查 M-2）：`Bash`、`PowerShell` 的命令按 UTF-8 超过 32 KiB 时，不归一化、不匹配任何规则，直接 deny（`rule:command-too-large`），理由让 agent 改用 Write 工具写大文件。规则匹配没有工作量预算，这样大的命令能把本该拒绝的调用拖过常驻进程 2 秒的期限；不能在策略里关掉或调大。
 - 另有一条随机器而定的规则：设置了 `CLAUDE_CONFIG_DIR` 时，守护进程在加载策略时给该目录的 `settings*.json` 加上和 `protect-guard-config` 一样的写保护（`protect-guard-config-dir`）。
 
 ### 路径与 glob
