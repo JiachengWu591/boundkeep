@@ -57,7 +57,7 @@
 | 打包 | 版本只在 `src/boundkeep/__init__.py`（`tool.hatch.version`）；sdist 只带源码、两份策略、README、许可、CHANGELOG（725 KB，不带 `eval/`、测试与设计记录）；wheel 带默认策略、PowerShell 辅助进程、页面文件 | ✅ |
 | pip 与 pipx 安装验证 | `scripts/check_clean_install.py`：3.11、3.12、3.13 各一个新环境，`init` → `boundkeep test` 1158/0 → hook 拒绝读 `.env` → 日志 → `uninstall` 后使用者的 settings 逐字节相同、`init` 新建的被删掉 → `[web]`；pipx 在 3.11 上 | ✅（Windows；Linux、macOS 没有） |
 | 语义化版本与兼容的 Claude Code 版本范围 | 0.1.0；CHANGELOG 写了实测的 Claude Code 版本 | ✅ |
-| PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd` | ⚠️ 工作流写好了，没在 GitHub 上跑过；⛔ PyPI 上登记可信发布者、建 `pypi` 环境由使用者做（第 9 节） |
+| PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd`。第一次试跑（2026-12-09，[运行 48355196044](https://github.com/JiachengWu591/boundkeep/actions/runs/48355196044)）：`build` 通过，三个 `install-check` 失败：GitHub 机器的 `TEMP` 是 8.3 短名的写法，装在它下面的 boundkeep 保护不了自己的包目录，策略算不可用，每个调用都问。检查脚本改成先把临时目录换成长名（`b331b9f`；本机用短名的 `TEMP` 复现了失败，改后通过）。装在短名写法的路径下每个调用都问，这是产品的问题，没有修，等使用者定 | ⚠️ `build` 在 GitHub 上跑通了；`install-check` 改过之后还没在 GitHub 上跑；两个发布任务没跑过；⛔ PyPI 上登记可信发布者、建 `pypi` 环境由使用者做（第 9 节） |
 | GitHub Release 附评测报告 | 同一个工作流的最后一步：说明取 CHANGELOG 里这一版的一节，附 sdist、wheel 和 `eval/report.md` | ⚠️ 同上；⛔ 推送标签是发布动作 |
 
 ## 5. 发布前自检（全新环境）

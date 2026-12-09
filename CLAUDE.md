@@ -992,6 +992,11 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 新测试 `tests/unit/test_r_release_check.py` 72 条，其中 5 条钉住工作流：只有版本标签才发布；没有 `secrets.`、权限最小；action 钉在提交上；`run` 里没有 `${{ }}`；检查在上传附件之前。
     - 本机：`uv build` 出的 sdist（107 个文件）和 wheel（105 个）过了检查；带 `--tag v0.1.0` 时因 CHANGELOG 还是 `unreleased` 被拒绝（应当如此）。工作流没在 GitHub 上跑过。
     - 使用者的步骤写在 `docs/release-checklist.md` 第 9 节。
+  - 发布工作流的第一次试跑（2026-12-09，`d3fc810`，运行 48355196044，手动运行）：`build` 通过（两个包过了检查，新版本的 action 都能用），两个发布任务按设计跳过，三个 `install-check` 都失败。
+    - 原因：GitHub 的 Windows 机器上 `TEMP` 是 8.3 短名的写法（`C:\Users\RUNNER~1\AppData\Local\Temp`），检查脚本把虚拟环境建在它下面。常驻进程给自己的包目录生成保护规则时，带短名的路径算不确定（`short-name-unresolved`），`pipeline._guard_key` 给不出 key，于是报"the boundkeep package directory cannot be protected by a rule"，策略算不可用，每个调用都问。
+    - 本机复现：把 `TEMP` 设成短名的写法，旧脚本同样失败；`check_clean_install.py` 改成把临时目录先 `resolve()` 成长名之后通过（`b331b9f`，使用者说"提交并再试跑"；记录在其后一个提交）。
+    - **这是产品里的一个问题，没有修，等使用者定**：boundkeep 装在写法带 8.3 短名的路径下时，闸门对每个调用都问（方向是安全的，但提示里看不出该怎么办）。`_installed_paths` 其实同时记了包目录的 `realpath`（长名），只是第一种写法给不出 key 就算有问题。一般的安装位置（项目里的 `.venv`、pipx、`uv tool`）是长名，碰到它要用短名的写法启动解释器。修它要改保护规则的生成，先改规格。
+  - **教训：从 wheel 安装的检查在本机通过，不代表换一台机器也通过：临时目录的写法（短名）、用户名的长度都会变。检查脚本建目录时先 `resolve()`；产品代码里凡是"给不出 key 就算失败"的地方，要问一句用户的路径会不会就是这种写法。**
   - **教训：测试里依赖"这台机器"的地方（装了哪个 PowerShell、PATH 上有哪个 bash、主目录多长、模块版本）在开发机上看不出来，第一次换机器才一起冒出来。写测试时把要比的东西钉住（主目录、用哪个程序）；只对开发机成立的比较单独标出来。**
   - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；在 PyPI 上登记可信发布者、在 GitHub 上建 `pypi` 环境（清单第 9 节）；GitHub topics；用 wheel 在真实 Claude Code 里走一遍；CHANGELOG 填日期；打标签并推送（发布动作）。
   - **教训：e2e 测试的子进程用的是 `tests/conftest.py` 的 `scrubbed_env`，它去掉所有 `PYTHON*` 变量，所以子进程跑的是 `.venv` 里可编辑安装的代码。把仓库导出成旧树、用 `PYTHONPATH` 指过去的办法，只对进程内的测试有效；子进程测试要另用旧代码装一个环境。**
