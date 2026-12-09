@@ -945,7 +945,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 修订 67：`init` 在安装记录里记下原 settings 文件的备份名与 SHA-256（`InstallRecord.original`），`uninstall` 在去掉条目后内容与备份相同时把原字节写回（`install.original_of`、`original_bytes`）。是从零安装的检查查到的：原来卸载后内容相同、排版变了。
   - 修订 68（M1 的 X1 审查 M-2，重新量过仍能复现：Windows、PowerShell 工具上 120 KiB 起夹着 `.env` 的命令判拒绝要超过 2 秒）：`Bash`、`PowerShell` 的命令超过 32 KiB 直接拒绝（`pipeline.review`，`rule:command-too-large`）。
   - 新写的：`docs/design-origin.md`、`CHANGELOG.md`、`SECURITY.md`、`CONTRIBUTING.md`、`.github/`（CI 工作流、issue 与 PR 模板、`test-durations.json`）、`scripts/demo.py`、`ci_shards.py`、`ci_eval_smoke.py`、`check_licenses.py`、`check_clean_install.py`；README 重排（演示、安装、平台表、路线图）；`docs/platforms.md`、`docs/privacy.md` 更新。版本只在 `__init__.py`；sdist 不带 `eval/`、测试与设计记录。
-  - 验证：从 wheel 在 3.11、3.12、3.13 的新环境里安装（pip，3.11 另有 pipx）都通过；许可证检查通过；评测两种离线配置、`boundkeep test` 1158 / 342 都不变；新测试 `test_r_uninstall_restore.py` 23 条、`test_r_command_size.py` 14 条；安装相关的 17 个测试文件 1182 passed。CI 写好了，没在 GitHub 上跑过。
+  - 验证：从 wheel 在 3.11、3.12、3.13 的新环境里安装（pip，3.11 另有 pipx）都通过；许可证检查通过；评测两种离线配置、`boundkeep test` 1158 / 342 都不变；新测试 `test_r_uninstall_restore.py` 23 条、`test_r_command_size.py` 14 条；安装相关的 17 个测试文件 1182 passed。
   - 全量（2026-12-09）分六段跑，不是一个进程：33497 passed、173 skipped、0 failed，合计与收集到的 33670 条相同，各段用时合计 1:43:59，开始和结束时代码的哈希相同。
     - 第一次全量有 33 条失败，都在第 6 段：修订 68 的上限先拒绝了旧测试里超过 32 KiB 的命令。
     - 另有 17 条因此空过：断言在一个动作都没有时也成立，比如 `test_review3_core_lexical.py` 的 15 条、`test_a_rule_still_decides_before_the_cut`、`test_a_long_line_of_names_keeps_its_deny`。
@@ -955,7 +955,21 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 最后这次全量每段都装着插件：上限只在专门测它的 32 条测试里起作用。插件只看得到进程内；子进程里的测试没有超过 32 KiB 的命令。
     - mypy 对这几个测试文件的 13 条错误 HEAD 上就有。
   - **教训：加一道更早的拒绝之后，旧测试要么失败，要么空过（断言在零个动作时也成立）。空过的看不出来：用插件记下新的拒绝在哪些测试里起作用，逐条看是不是本来就要测它。**
-  - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；PyPI 包名与可信发布；GitHub topics；用发布的 wheel 在真实 Claude Code 里走一遍；发布动作（打标签、上传）。这次推送会让 CI 第一次在 GitHub 上跑，结果要看。
+  - CI 第一次运行（2026-12-09，`1641cef`，运行 48310520889）：
+    - lint、评测冒烟、依赖审计通过；Windows 第 1 段（只有语料文件）4839 passed，用了 55 分钟（本机约 40 分钟），第 4 段通过，第 2 段 4 条失败、第 3 段 3 条失败。
+    - Ubuntu（只供参考）第 2、3 段共 30 条失败，多是按 Windows 写的、在 Linux 上没跳过的测试，没有处理。
+    - Windows 的 7 条都出在 GitHub 机器和开发机的差别上，判决没有错。
+    - 机器装了 PowerShell 7，辅助进程按设计优先用它（和 Claude Code 一样）。两条测试写死了 5.1 的读法：`` Sel`ect-Object `` 里的 `` `e ``，7 读成 ESC；夹具里的 `$x ? 1 : 2`，7 能解析。使用者选"5.1 为主，7 另跑"：
+      - Windows 主任务在跑测试之前把 `%ProgramFiles%\PowerShell` 改名藏起来，并核对辅助进程用的是 `powershell.exe`；
+      - 新任务 `test-windows-pwsh7` 只在每周和手动运行时跑，只供参考；
+      - 这两条测试在 7 上跳过。
+    - PATH 上有 Git Bash（开发机的 `bash` 是用不了的 WSL，这些测试直接跳过）。和真实 bash 对照的测试用 `-c` 传脚本，`a\\b` 过 Windows 命令行时少了一半反斜杠。改成从标准输入传：本机用 Git Bash 复现了 `-c` 的错，改后 37 条都过。
+    - 主目录 `C:\Users\runneradmin` 比假机器的 `C:\Users\testuser` 长 3 个字符，一条测试按真实主目录展开 `~`，超过了 512。测试里把主目录钉成假机器的。
+    - 机器上的 PowerShell 模块比开发机新（PowerShellGet、Defender）。`test_norm_psaliases.py` 拿开发机生成的别名表和参数表，和运行测试那台机器的模块逐项比。这 8 条加了标记 `machine_tables`，CI 用 `-m "not machine_tables"` 跳过，开发机照旧跑。
+    - 本机验证：ruff、mypy（`src`）通过；改过的测试本机都过。`test_m1c2_ps_shaping.py` 和夹具测试 225 passed，在 5.1 上没有跳过；把主目录设成 runner 的长度，长 glob 的 8 条通过。
+    - 已提交并推送（使用者说"提交并推送"）：测试与工作流 `1d082d3`，文档在其后一个提交。推送之后的第二次运行要看。
+  - **教训：测试里依赖"这台机器"的地方（装了哪个 PowerShell、PATH 上有哪个 bash、主目录多长、模块版本）在开发机上看不出来，第一次换机器才一起冒出来。写测试时把要比的东西钉住（主目录、用哪个程序）；只对开发机成立的比较单独标出来。**
+  - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；PyPI 包名与可信发布；GitHub topics；用发布的 wheel 在真实 Claude Code 里走一遍；发布动作（打标签、上传）。
   - **教训：e2e 测试的子进程用的是 `tests/conftest.py` 的 `scrubbed_env`，它去掉所有 `PYTHON*` 变量，所以子进程跑的是 `.venv` 里可编辑安装的代码。把仓库导出成旧树、用 `PYTHONPATH` 指过去的办法，只对进程内的测试有效；子进程测试要另用旧代码装一个环境。**
   - **教训：量"会不会超过期限"时，PowerShell 要先等解析器就绪（`psparse.warm_up`）：没就绪时命令是灰色、几毫秒就回来，看起来很快，其实什么都没量。**
   - **教训：`uv sync` 会替换 `.venv\Scripts` 下的启动器；使用者开着的 `boundkeep web` 占着 `boundkeep.exe` 时它中途失败，`boundkeep-hook.exe` 已被删掉、没装回来。同步之前先看有没有 boundkeep 进程在跑。**

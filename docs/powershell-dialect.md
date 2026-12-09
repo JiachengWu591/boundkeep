@@ -150,7 +150,7 @@ Claude Code 的 PowerShell 工具调用
 12. **不同的小输入反复超时仍可能各花一次重启。** 2048 字节以内、每次都不一样、每次都超过 0.3 秒预算的输入，哈希缓存和节流都挡不住：每条可能让辅助进程被杀并重启一次（约 2 秒灰色）。缓解：哈希缓存 + 节流；熔断不会被它触发。
 13. **超时会杀掉唯一共享的辅助进程**（重启约 2 秒），没有热备。重启期间所有 PowerShell 命令灰色（ask），不会放行。
 14. **脚本钉住有毫秒级间隙**：校验 `pshelper.ps1` 的哈希与 PowerShell 打开它之间没有封死。
-15. **只验证了 Windows PowerShell 5.1。** 若装了 pwsh 7（`%ProgramFiles%\PowerShell\<版本>`），会优先使用它；那条路径与 Linux / macOS 的 pwsh 都没有实测。pwsh 7 的语法（`&&` `||` `?:` `??`）在 5.1 里是解析错误 → 灰色。
+15. **只验证了 Windows PowerShell 5.1。** 若装了 pwsh 7（`%ProgramFiles%\PowerShell\<版本>`），会优先使用它；那条路径与 Linux / macOS 的 pwsh 都没有实测。pwsh 7 的语法（`&&` `||` `?:` `??`）在 5.1 里是解析错误 → 灰色。两者的读法也有不同：`` `e `` 在 7 里是 ESC 字符，`` Sel`ect-Object `` 在 5.1 里是 `Select-Object`，在 7 里是另一个名字。GitHub 的 windows-latest 装着 PowerShell 7，CI 第一次运行（2026-12-09）的测试实际跑在 7 上：四段里和 7 有关的失败只有两条写死 5.1 读法的测试（语料那一段 4839 条全部通过）。这只是单元测试，真实宿主里没有在 7 上跑过。之后 CI 的主任务藏起 7、用 5.1，7 的那一组只在每周和手动运行时跑、只供参考。
 16. **机器策略与辅助进程**：如果机器策略把执行策略设成 `AllSigned` 且无法被 `-ExecutionPolicy Bypass` 覆盖，辅助脚本（未签名）无法启动，状态变成 `disabled` / `unavailable`，PowerShell 命令全部灰色。这一点没有在真实的受管机器上验证。
 
 **使用上的后果**
