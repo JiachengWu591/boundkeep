@@ -978,9 +978,22 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
       - 测试加 `--env-probe`（`tests/env_probe.py`，CI 传它）：失败的测试下面列出它运行时的预算超时、PowerShell 辅助进程的拒绝和重启，最后汇总一行。
       - `scripts/ci_eval_smoke.py` 改为在本进程里跑评测。每次都打一行这些计数；结果不同时，列出因机器原因变灰的样本和灰色原因的分布。`--keep` 存报告，CI 失败时存成附件。评测冒烟也先藏起 PowerShell 7（`eval/results` 是 5.1 上生成的）。
       - 本机：冒烟 0 处不同，预算超时 0 次，辅助进程重启 0 次；把预算调紧时两种诊断都打出来了；碰到探针的 6 个测试文件带着探针 1455 passed。
-      - 已提交并推送（使用者说"Commit and push"）：诊断 `ef82662`，记录在其后一个提交。原因要看推送之后的那次运行。
+      - 已提交并推送（使用者说"Commit and push"）：诊断 `ef82662`，记录 `74205fe`。
+  - CI 第三次运行（2026-12-09，`74205fe`，运行 48341700641）：必须通过的都通过了。
+    - lint、依赖审计通过；评测冒烟 0 处不同，预算超时 0 次，辅助进程重启 0 次。
+    - Windows 四段 4839、7829、10950、9300 passed，都在 5.1 上。Ubuntu 第 2、3 段仍失败（只供参考）。
+    - 第二次的两处失败没有再出现，原因仍没有证实：这次同时换成了 5.1，也没有撞上超时。辅助进程在 GitHub 机器上启动用了 5.5 秒，本机约 0.4 秒。
+    - 探针的汇总里有预算超时（第 2、3、4 段分别 3、13、4 次 `time`，第 1 段没有），没有让任何测试失败；有的测试故意触发预算，本机同样几段的数没有量过，所以这些数现在说明不了什么。
+  - 发布工作流（2026-12-09，使用者说"先写发布工作流"，之后说"提交、推送并试跑"；已提交并推送：工作流与检查 `fc9e2dd`，记录在其后一个提交）：
+    - `.github/workflows/release.yml`：推送标签 `v<版本>` 时四步，`build` → `install-check`（windows-latest，3.11、3.12、3.13，从 wheel 安装后跑 `check_clean_install.py`）→ `publish-pypi`（可信发布，环境 `pypi`，不存令牌）→ `github-release`（说明取 CHANGELOG 的一节，附 sdist、wheel、`eval/report.md`）。手动运行只做前两步，不发布。
+    - `build` 先核对打标签的提交在 `main` 上、有一次通过的 CI 运行（`gh run list --commit`，本机对 HEAD 查到 1 次，对别的提交 0 次）。
+    - `scripts/release_check.py`：标签等于 `v` 加 `__version__`；CHANGELOG 的这一节有日期（试跑时接受 `unreleased`）；`dist` 里正好一个 sdist、一个 wheel，内容该有的有、不该有的没有（`eval/`、测试、文档、`.env`、留出样本、LLM 运行记录）。
+    - 每个 action 都钉在提交上（2026-12-09 查的最新版本：checkout v7.0.1、setup-python v7.1.0、upload-artifact v7.0.2、download-artifact v8.0.2、pypa/gh-action-pypi-publish v1.14.3）。`ci.yml` 仍用 `@v4`、`@v5`，没有改。
+    - 新测试 `tests/unit/test_r_release_check.py` 72 条，其中 5 条钉住工作流：只有版本标签才发布；没有 `secrets.`、权限最小；action 钉在提交上；`run` 里没有 `${{ }}`；检查在上传附件之前。
+    - 本机：`uv build` 出的 sdist（107 个文件）和 wheel（105 个）过了检查；带 `--tag v0.1.0` 时因 CHANGELOG 还是 `unreleased` 被拒绝（应当如此）。工作流没在 GitHub 上跑过。
+    - 使用者的步骤写在 `docs/release-checklist.md` 第 9 节。
   - **教训：测试里依赖"这台机器"的地方（装了哪个 PowerShell、PATH 上有哪个 bash、主目录多长、模块版本）在开发机上看不出来，第一次换机器才一起冒出来。写测试时把要比的东西钉住（主目录、用哪个程序）；只对开发机成立的比较单独标出来。**
-  - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；PyPI 包名与可信发布；GitHub topics；用发布的 wheel 在真实 Claude Code 里走一遍；发布动作（打标签、上传）。
+  - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；在 PyPI 上登记可信发布者、在 GitHub 上建 `pypi` 环境（清单第 9 节）；GitHub topics；用 wheel 在真实 Claude Code 里走一遍；CHANGELOG 填日期；打标签并推送（发布动作）。
   - **教训：e2e 测试的子进程用的是 `tests/conftest.py` 的 `scrubbed_env`，它去掉所有 `PYTHON*` 变量，所以子进程跑的是 `.venv` 里可编辑安装的代码。把仓库导出成旧树、用 `PYTHONPATH` 指过去的办法，只对进程内的测试有效；子进程测试要另用旧代码装一个环境。**
   - **教训：量"会不会超过期限"时，PowerShell 要先等解析器就绪（`psparse.warm_up`）：没就绪时命令是灰色、几毫秒就回来，看起来很快，其实什么都没量。**
   - **教训：`uv sync` 会替换 `.venv\Scripts` 下的启动器；使用者开着的 `boundkeep web` 占着 `boundkeep.exe` 时它中途失败，`boundkeep-hook.exe` 已被删掉、没装回来。同步之前先看有没有 boundkeep 进程在跑。**

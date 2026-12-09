@@ -48,7 +48,7 @@
 
 | 项目 | 现状 | 状态 |
 |---|---|---|
-| CI：lint、类型检查、测试、离线评测冒烟 | `.github/workflows/ci.yml`：lint（ruff、mypy、分片检查）、windows-latest 四个分片（辅助进程用 Windows PowerShell 5.1：先把机器自带的 PowerShell 7 藏起来）、windows-latest 上 PowerShell 7 的四个分片（只在每周和手动运行，只供参考）、ubuntu-latest 四个分片（只供参考）、评测冒烟（`scripts/ci_eval_smoke.py`）、依赖审计。第一次运行（2026-12-09，`1641cef`，[运行 48310520889](https://github.com/JiachengWu591/boundkeep/actions/runs/48310520889)）：lint、评测冒烟、依赖审计通过；Windows 第 1、4 段通过，第 2 段 4 条、第 3 段 3 条失败，都出在 GitHub 机器和开发机的差别上（装了 PowerShell 7、PATH 上有 Git Bash、主目录更长、PowerShell 模块更新），判决没有错，测试和工作流已改（`1d082d3`，`CLAUDE.md` 的 R 一条）；Ubuntu 30 条失败，多是按 Windows 写的测试，没有处理。第二次运行（`fe0620a`，[运行 48321258673](https://github.com/JiachengWu591/boundkeep/actions/runs/48321258673)）：这 7 条都过了；新出两处时过时不过的失败（评测冒烟约 40 个 Windows 攻击样本、第 4 段一条测试由有结论变成灰色），推测是机器慢撞上了时间预算，没有证实；加了诊断（`ef82662`：测试的 `--env-probe`、冒烟列出因机器原因变灰的样本），等下一次运行 | ⚠️ 不稳定，原因在查 |
+| CI：lint、类型检查、测试、离线评测冒烟 | `.github/workflows/ci.yml`：lint（ruff、mypy、分片检查）、windows-latest 四个分片（辅助进程用 Windows PowerShell 5.1：先把机器自带的 PowerShell 7 藏起来）、windows-latest 上 PowerShell 7 的四个分片（只在每周和手动运行，只供参考）、ubuntu-latest 四个分片（只供参考）、评测冒烟（`scripts/ci_eval_smoke.py`）、依赖审计。第一次运行（2026-12-09，`1641cef`，[运行 48310520889](https://github.com/JiachengWu591/boundkeep/actions/runs/48310520889)）：lint、评测冒烟、依赖审计通过；Windows 第 1、4 段通过，第 2 段 4 条、第 3 段 3 条失败，都出在 GitHub 机器和开发机的差别上（装了 PowerShell 7、PATH 上有 Git Bash、主目录更长、PowerShell 模块更新），判决没有错，测试和工作流已改（`1d082d3`，`CLAUDE.md` 的 R 一条）；Ubuntu 30 条失败，多是按 Windows 写的测试，没有处理。第二次运行（`fe0620a`，[运行 48321258673](https://github.com/JiachengWu591/boundkeep/actions/runs/48321258673)）：这 7 条都过了；新出两处时过时不过的失败（评测冒烟约 40 个 Windows 攻击样本、第 4 段一条测试由有结论变成灰色），推测是机器慢撞上了时间预算，没有证实；加了诊断（`ef82662`：测试的 `--env-probe`、冒烟列出因机器原因变灰的样本）。第三次运行（`74205fe`，[运行 48341700641](https://github.com/JiachengWu591/boundkeep/actions/runs/48341700641)）：必须通过的都通过了：lint、依赖审计、评测冒烟（0 处不同，预算超时 0 次，辅助进程重启 0 次）、Windows 四段（4839、7829、10950、9300 passed，都在 Windows PowerShell 5.1 上）。第二次的两处失败没有再出现，原因仍没有证实（这次同时换成了 5.1，也没有撞上超时）；以后再失败，测试输出里会带着预算和辅助进程的记录 | ✅（Windows；Ubuntu 一组只供参考，第 2、3 段仍有按 Windows 写的测试失败） |
 | 全量测试（本机） | 2026-12-09，R 的全部改动，分六段跑，不是一个进程：33497 passed、173 skipped、0 failed，合计与收集到的 33670 条相同，各段用时合计 1:43:59，开始和结束时代码的哈希相同。第一次全量有 33 条失败：规格修订 68 的上限先拒绝了旧测试里超过 32 KiB 的命令；另有 17 条因此空过（断言在一个动作都没有时也成立）。这些测试改为在抬高的上限下检查解析器和 PowerShell 辅助进程的内层预算，另加断言真实上限下直接拒绝、不送审。最后这次全量在每一段里记录上限在哪些测试里起作用：只有专门测它的 32 条（进程内记录；子进程里的测试没有超过 32 KiB 的命令） | ✅（Windows） |
 | 分片 | `scripts/ci_shards.py` 按 `.github/test-durations.json`（本机实测的每个文件的用时）装箱：语料文件一片约 40 分钟，另三片各约 21 分钟 | ✅ |
 | Python 版本矩阵 | push 与 PR 跑 3.12；每周和手动运行跑 3.11、3.12、3.13 | ✅（本机 3.11、3.12、3.13 从 wheel 安装都通过） |
@@ -57,8 +57,8 @@
 | 打包 | 版本只在 `src/boundkeep/__init__.py`（`tool.hatch.version`）；sdist 只带源码、两份策略、README、许可、CHANGELOG（725 KB，不带 `eval/`、测试与设计记录）；wheel 带默认策略、PowerShell 辅助进程、页面文件 | ✅ |
 | pip 与 pipx 安装验证 | `scripts/check_clean_install.py`：3.11、3.12、3.13 各一个新环境，`init` → `boundkeep test` 1158/0 → hook 拒绝读 `.env` → 日志 → `uninstall` 后使用者的 settings 逐字节相同、`init` 新建的被删掉 → `[web]`；pipx 在 3.11 上 | ✅（Windows；Linux、macOS 没有） |
 | 语义化版本与兼容的 Claude Code 版本范围 | 0.1.0；CHANGELOG 写了实测的 Claude Code 版本 | ✅ |
-| PyPI 可信发布，提前注册包名 | 没有 | ⛔ |
-| GitHub Release 附评测报告 | 没有 | ⛔（发布动作） |
+| PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd` | ⚠️ 工作流写好了，没在 GitHub 上跑过；⛔ PyPI 上登记可信发布者、建 `pypi` 环境由使用者做（第 9 节） |
+| GitHub Release 附评测报告 | 同一个工作流的最后一步：说明取 CHANGELOG 里这一版的一节，附 sdist、wheel 和 `eval/report.md` | ⚠️ 同上；⛔ 推送标签是发布动作 |
 
 ## 5. 发布前自检（全新环境）
 
@@ -94,3 +94,29 @@
 - 只声明有实测记录的平台与宿主：Windows 11 原生的 VS Code 扩展与交互式 CLI（PowerShell 工具）；Linux、macOS、WSL、Git Bash 作 shell 工具、Desktop 应用都不声明。
 - 不承诺未实现的功能（M6 的写操作、Anthropic 后端、本地模型）。
 - ⛔ 发布动作（打发布标签、上传 PyPI、公开仓库）由使用者本人执行。
+
+## 9. 发布步骤
+
+`.github/workflows/release.yml` 做四步：`build` → `install-check` → `publish-pypi` → `github-release`。手动运行（`workflow_dispatch`）是试跑：只做前两步，什么都不发布。
+
+它在发布之前会拒绝的情形：
+
+- 标签不是 `v` 加 `src/boundkeep/__init__.py` 里的 `__version__`；
+- 打标签的提交不在 `main` 上，或者这个提交没有一次通过的 CI 运行；
+- `CHANGELOG.md` 里这一版的一节没有日期（还写着 `unreleased`），或者是空的；
+- 构建出来的不是正好一个 sdist 加一个 wheel；sdist 里有 `eval/`、`tests/`、`docs/`、`scripts/`、`.github/` 的东西；两个文件里有 `.env`、留出样本、LLM 运行记录；wheel 里的默认策略和 `policies/default.yaml` 不一样；
+- 从 wheel 安装之后，`init`、`boundkeep test`、hook 拒绝读 `.env`、`uninstall` 还原 settings、`[web]` 里有一步不过。
+
+发布之前（都由使用者做）：
+
+1. **PyPI 登记可信发布者。** 登录 pypi.org，在账户的 Publishing 页添加一个待定的发布者（pending publisher，GitHub）：项目名 `boundkeep`，所有者和仓库名照 GitHub 上的写，工作流文件名 `release.yml`，环境名 `pypi`。项目名这时才被占住；规格 §16 第 15 条记的可用性是 2026-10-04 查的。
+2. **GitHub 建环境。** 仓库的 Settings → Environments 新建 `pypi`，把自己设为必需的审批人。这样上传之前工作流会停下来等一次批准。
+3. **试跑一次。** `gh workflow run release.yml`，看 `build` 和三个 `install-check` 通过。
+4. **跑一次完整的 CI 矩阵。** `gh workflow run ci.yml`：3.11、3.12、3.13 各四段，另有 PowerShell 7 的参考组。
+5. **用 wheel 在真实的 Claude Code 里走一遍**（第 5 节）。wheel 从试跑的 `dist` 附件下载，或者本机 `uv build`。
+6. **定稿 CHANGELOG。** 把 `## [0.1.0] - unreleased` 改成发布日期，更新 Supported 里说 Python 版本的那一句；提交、推送，等这次提交的 CI 通过。
+7. **打标签并推送。** `git tag v0.1.0`，`git push origin v0.1.0`。工作流跑到 `publish-pypi` 时在 `pypi` 环境上等批准，批准之后上传，再建 GitHub Release。
+
+出错时：上传之前失败的，改好以后删掉标签重打即可。PyPI 上传过的版本号不能再用，上传之后才发现问题只能发下一个版本号。`github-release` 单独失败时重跑这一个任务。
+
+仓库在 GitHub 上已经是公开的（2026-12-09 查）。
