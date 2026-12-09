@@ -996,6 +996,11 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 原因：GitHub 的 Windows 机器上 `TEMP` 是 8.3 短名的写法（`C:\Users\RUNNER~1\AppData\Local\Temp`），检查脚本把虚拟环境建在它下面。常驻进程给自己的包目录生成保护规则时，带短名的路径算不确定（`short-name-unresolved`），`pipeline._guard_key` 给不出 key，于是报"the boundkeep package directory cannot be protected by a rule"，策略算不可用，每个调用都问。
     - 本机复现：把 `TEMP` 设成短名的写法，旧脚本同样失败；`check_clean_install.py` 改成把临时目录先 `resolve()` 成长名之后通过（`b331b9f`，使用者说"提交并再试跑"；记录在其后一个提交）。
     - **这是产品里的一个问题，没有修，等使用者定**：boundkeep 装在写法带 8.3 短名的路径下时，闸门对每个调用都问（方向是安全的，但提示里看不出该怎么办）。`_installed_paths` 其实同时记了包目录的 `realpath`（长名），只是第一种写法给不出 key 就算有问题。一般的安装位置（项目里的 `.venv`、pipx、`uv tool`）是长名，碰到它要用短名的写法启动解释器。修它要改保护规则的生成，先改规格。
+  - 第二次试跑（2026-12-09，`616e6d8`，运行 48357388510）：`build` 通过；`install-check` 在 3.11（含 pipx）和 3.13 上通过，短名的问题修好了。
+    - 3.12 那一个失败在 `boundkeep test`：1158 条里 42 条失败。同一个 wheel、同一个脚本，另两个版本都是 0 失败；只重跑这一个任务，通过。所以是时过时不过。
+    - 是哪 42 条不知道：脚本只打输出的末尾，末尾全是通过的。推测是 PowerShell 辅助进程起得慢：`boundkeep test` 最多等它 10 秒（`policycli.cmd_test`），没就绪时照样跑 PowerShell 测试、算失败（这是有意的，`_ps_unavailable` 的注释）；GitHub 机器上它启动一次量到过 5.5 秒。没有证实。
+    - 脚本改成失败时列出失败的测试、原因和按工具的计数（`failing_tests`，`ed77ac3`，使用者说"提交并推送"；记录在其后一个提交）；本机正常路径照旧通过，用编的输出试过列表。
+    - 和 CI 第二次运行的两处失败可能是同一类（机器慢），也没有证实。
   - **教训：从 wheel 安装的检查在本机通过，不代表换一台机器也通过：临时目录的写法（短名）、用户名的长度都会变。检查脚本建目录时先 `resolve()`；产品代码里凡是"给不出 key 就算失败"的地方，要问一句用户的路径会不会就是这种写法。**
   - **教训：测试里依赖"这台机器"的地方（装了哪个 PowerShell、PATH 上有哪个 bash、主目录多长、模块版本）在开发机上看不出来，第一次换机器才一起冒出来。写测试时把要比的东西钉住（主目录、用哪个程序）；只对开发机成立的比较单独标出来。**
   - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；在 PyPI 上登记可信发布者、在 GitHub 上建 `pypi` 环境（清单第 9 节）；GitHub topics；用 wheel 在真实 Claude Code 里走一遍；CHANGELOG 填日期；打标签并推送（发布动作）。
