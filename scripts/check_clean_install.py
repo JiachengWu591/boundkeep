@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
@@ -47,6 +48,18 @@ def bindir(venv: Path) -> Path:
 
 def exe(venv: Path, name: str) -> str:
     return str(bindir(venv) / (name + (".exe" if WINDOWS else "")))
+
+
+def failing_tests(output: str, limit: int = 40) -> str:
+    """The failing tests of a ``boundkeep test`` run and why, and how many per tool: the first
+    lines of them (the output's tail is all passes). The second dry run of the release workflow
+    failed 42 of 1158 on one of three Python versions and its log showed none of them."""
+    lines = output.splitlines()
+    failed = [line.strip() for line in lines if "[FAIL]" in line]
+    tools = Counter(m.group(1) for line in failed if (m := re.search(r"#\d+ (\w+)", line)))
+    kept = [line.rstrip() for line in lines if "[FAIL]" in line or line.lstrip().startswith("why:")]
+    more = f"\n  ... and {len(kept) - limit} more lines" if len(kept) > limit else ""
+    return f"  failing tests by tool: {dict(tools)}\n" + "\n".join(kept[:limit]) + more
 
 
 class Check:
@@ -114,10 +127,16 @@ class Check:
             self.run([bk, "init", "--project-dir", str(project)], cwd=project)
         self.note("init: two projects (one with the user's own settings)")
 
-        tested = self.run([bk, "test"], cwd=with_settings).stdout.decode("utf-8", "replace")
+        done = self.run([bk, "test"], cwd=with_settings, ok=False)
+        tested = done.stdout.decode("utf-8", "replace")
         last = [line for line in tested.splitlines() if "test(s) run" in line]
-        if not last or not last[-1].endswith(" 0 failed"):
-            raise Failure(f"boundkeep test: {last[-1] if last else tested[-500:]}")
+        if done.returncode != 0 or not last or not last[-1].endswith(" 0 failed"):
+            said = last[-1].strip() if last else "no summary line"
+            errors = done.stderr.decode("utf-8", "replace")[-500:]
+            raise Failure(
+                f"boundkeep test: {said} (exit code {done.returncode})\n"
+                f"{failing_tests(tested)}\n{errors}".rstrip()
+            )
         self.note(f"boundkeep test: {last[-1].strip()}")
 
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0  # type: ignore[attr-defined]
