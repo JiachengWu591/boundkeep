@@ -51,6 +51,11 @@ jobs:
         python: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.11", "3.12", "3.13"]' || '["3.12"]') }}
         shard: [1, 2, 3, 4]
     name: test-windows (py${{ matrix.python }}, shard ${{ matrix.shard }})
+    env:
+      # every uv command of the job, `uv run` too: without it `uv run` follows .python-version
+      # (3.12), rebuilds the environment for 3.12 and drops the web extra. The first manual run
+      # of the matrix (2026-12-09) failed its 3.11 and 3.13 jobs that way, on a missing starlette.
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -58,6 +63,14 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install "uv==${env:UV_VERSION}"
       - run: uv sync --extra web --python ${{ matrix.python }}
+      - name: The tests run on Python ${{ matrix.python }} with the web extra
+        shell: powershell
+        env:
+          WANT: ${{ matrix.python }}
+        run: |
+          $got = uv run python -c "import sys, starlette; print('%d.%d' % sys.version_info[:2])"
+          if ($LASTEXITCODE -ne 0 -or $got -ne $env:WANT) { throw "uv run uses Python '$got', not $($env:WANT), or the web extra is missing" }
+          "uv run: Python $got"
       - name: Hide PowerShell 7, so the parser helper runs Windows PowerShell 5.1
         # windows-latest has PowerShell 7, and boundkeep's helper prefers it, as Claude Code
         # does (psparse.find_powershell). The measured and supported configuration is Windows
