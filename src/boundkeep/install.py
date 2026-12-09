@@ -508,6 +508,20 @@ class HookFile:
 
 
 @dataclass(frozen=True)
+class OriginalFile:
+    """The settings file as it was before boundkeep's first ``init`` changed it (spec §5.1,
+    revision 67): the name of its copy in the backups directory and the SHA-256 of its bytes.
+    ``uninstall`` writes those bytes back when nothing but boundkeep's entries changed."""
+
+    backup: str
+    sha256: str
+
+
+_BACKUP_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}\.bak")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
 class InstallRecord:
     settings_path: str
     scope: str
@@ -524,6 +538,9 @@ class InstallRecord:
     # Revision 8: the Claude Code events whose entries init wrote. None for an older record, which
     # had ``ownhook.BASE_EVENTS`` (no SessionStart); ``ownhook.required_events`` reads it.
     events: tuple[str, ...] | None = None
+    # Revision 67: the file before the first init, for uninstall; None when init created the file,
+    # when it already held boundkeep entries, or for an older record.
+    original: OriginalFile | None = None
 
 
 def _strip_extended_prefix(path: str) -> str:
@@ -592,7 +609,22 @@ def _record_from_json(item: object, path: str) -> InstallRecord:
         hook_files=_hook_files_from_json(item.get("hook_files"), bad),
         watched=_watched_from_json(item.get("watched"), bad),
         events=_events_from_json(item.get("events"), bad),
+        original=_original_from_json(item.get("original"), bad),
     )
+
+
+def _original_from_json(value: object, bad: Any) -> OriginalFile | None:
+    """``original`` (revision 67): a backup's bare file name and a lower-case hex SHA-256."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise bad("original must be an object")
+    backup, sha = value.get("backup"), value.get("sha256")
+    if not isinstance(backup, str) or not _BACKUP_NAME.fullmatch(backup) or ".." in backup:
+        raise bad("original.backup must be the bare name of a .bak file")
+    if not isinstance(sha, str) or not _SHA256.fullmatch(sha):
+        raise bad("original.sha256 must be 64 lower-case hex digits")
+    return OriginalFile(backup=backup, sha256=sha)
 
 
 def _events_from_json(value: object, bad: Any) -> tuple[str, ...] | None:
@@ -679,6 +711,8 @@ def _record_to_json(r: InstallRecord) -> dict[str, Any]:
         item["watched"] = dict(r.watched)
     if r.events is not None:
         item["events"] = list(r.events)
+    if r.original is not None:
+        item["original"] = {"backup": r.original.backup, "sha256": r.original.sha256}
     return item
 
 
@@ -721,7 +755,8 @@ def upsert_record(records: Sequence[InstallRecord], record: InstallRecord) -> li
     """Replace the record for the same settings file (in place) or append a new one.
 
     Re-running ``init`` must not forget that the first run created the file: when a record for
-    the path exists and says ``created_file``, that fact is kept.
+    the path exists and says ``created_file``, that fact is kept. Likewise the ``original`` the
+    first run recorded is kept: a later run sees a file that already holds boundkeep's entries.
     """
     result: list[InstallRecord] = []
     placed = False
@@ -742,12 +777,68 @@ def upsert_record(records: Sequence[InstallRecord], record: InstallRecord) -> li
                     hook_files=record.hook_files,
                     watched=record.watched,
                     events=record.events,
+                    original=existing.original or record.original,
                 )
             )
             placed = True
     if not placed:
         result.append(record)
     return result
+
+
+def original_of(raw: bytes, data: Mapping[str, Any], backup: str | None) -> OriginalFile | None:
+    """What ``init`` records about the file it is about to change (spec §5.1, revision 67).
+
+    ``raw`` and ``data`` are the file as ``init`` read it, ``backup`` the copy it just made. None
+    when there is no copy, when the file already held boundkeep entries (it is not the original
+    any more), or when the copy is not the bytes that were read (the file changed in between).
+    """
+    if backup is None:
+        return None
+    try:
+        _, ours = remove_hooks(data)
+    except SettingsError:
+        return None
+    if ours:
+        return None
+    try:
+        with open(backup, "rb") as handle:
+            copied = handle.read()
+    except OSError:
+        return None
+    digest = hashlib.sha256(copied).hexdigest()
+    if digest != hashlib.sha256(raw).hexdigest():
+        return None
+    return OriginalFile(backup=os.path.basename(backup), sha256=digest)
+
+
+def original_bytes(
+    record: InstallRecord, backups_dir: str, remaining: Mapping[str, Any]
+) -> bytes | None:
+    """The bytes ``uninstall`` writes back (revision 67), or None to render the file as usual.
+
+    Only when the recorded backup exists, still hashes to the recorded SHA-256 and holds exactly
+    ``remaining`` (the settings without boundkeep's entries): writing it back then changes the
+    layout and nothing else.
+    """
+    original = record.original
+    if original is None:
+        return None
+    path = os.path.join(backups_dir, original.backup)
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return None
+    if hashlib.sha256(data).hexdigest() != original.sha256:
+        return None
+    try:
+        parsed = load_settings(path)
+    except SettingsError:
+        return None
+    if not parsed.exists or parsed.raw != data or parsed.data != dict(remaining):
+        return None
+    return data
 
 
 def drop_record(records: Sequence[InstallRecord], settings_path: str) -> list[InstallRecord]:

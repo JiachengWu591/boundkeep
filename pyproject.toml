@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "boundkeep"
-version = "0.0.0.dev0"
+dynamic = ["version"]  # __version__ in src/boundkeep/__init__.py (tool.hatch.version)
 description = "Runtime guardrail for coding agents (Claude Code first): rules, session taint tracking and an optional LLM task-intent audit."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,11 +16,14 @@ keywords = [
   "policy as code", "audit log", "pretooluse", "openai-compatible", "deepseek",
 ]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
+  "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Security",
   "Topic :: Software Development",
   "Typing :: Typed",
@@ -56,8 +59,17 @@ dev = [
   "playwright>=1.65",
 ]
 
+[tool.hatch.version]
+path = "src/boundkeep/__init__.py"  # the one place for the version
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/boundkeep"]
+
+# The source distribution carries what a build needs. The evaluation data and run records (holdout
+# batches, LLM requests), the design notes and the tests stay in the repository: release step R.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "policies", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
+exclude = ["__pycache__", "*.pyc"]
 
 # The default policy lives at policies/default.yaml (spec section 13); the wheel carries a copy
 # so `boundkeep init` can write it. Source checkouts read it from policies/ directly.

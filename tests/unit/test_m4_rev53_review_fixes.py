@@ -32,6 +32,7 @@ import pytest
 
 from boundkeep import doctor
 from boundkeep.compiler import checks
+from boundkeep.daemon import pipeline
 from boundkeep.normalize import bash, programs, pscmd
 from boundkeep.normalize.model import Platform, Word
 from boundkeep.policy import default_policy_text
@@ -749,13 +750,20 @@ def test_the_parser_records_at_most_eight_names_too() -> None:
     assert 0 < len([u for u in result.unshown if u.startswith("env-named")]) <= 8
 
 
-def test_a_long_line_of_names_keeps_its_deny() -> None:
+def test_a_long_line_of_names_keeps_its_deny(monkeypatch: pytest.MonkeyPatch) -> None:
     # revision 52: 2000 commands times 20,000 names ran into the time budget, deny became gray
     line = "pwd; " * 2000 + "cat ~/.ssh/id_rsa # " + " ".join(f"GIT_TRACE{n}" for n in range(20000))
     acts = _actions(line)
     assert all(len(a.unshown) <= 16 for a in acts)
     judge = checks.Judge(default_policy_text())
-    assert judge.verdict("posix", "Bash", {"command": line}).decision == "deny"
+    # Since spec revision 68 a line this long (about 300 KB) is denied by the 32 KiB cap before it
+    # is normalized; with the cap lifted the deny has to come from the rule, as it did
+    capped = judge.verdict("posix", "Bash", {"command": line})
+    assert (capped.decision, capped.rule_ids) == ("deny", ("command-too-large",))
+    monkeypatch.setattr(pipeline, "MAX_COMMAND_BYTES", 1 << 30)
+    verdict = judge.verdict("posix", "Bash", {"command": line})
+    assert verdict.decision == "deny"
+    assert "command-too-large" not in verdict.rule_ids
 
 
 # ------------------------------------------------- R52-10: +=, npm --no-, rustc +DIR

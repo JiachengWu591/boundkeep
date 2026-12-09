@@ -22,6 +22,8 @@ Nothing is run: the helper only parses, the model is a fake one.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from boundkeep import protocol
@@ -85,9 +87,29 @@ def test_a_line_with_a_cut_string_is_not_seen_whole(command: str) -> None:
     assert pipeline.incomplete_analysis(actions) == TOO_LARGE
 
 
+def _over_the_cap(command: str) -> bool:
+    return len(command.encode("utf-8")) > pipeline.MAX_COMMAND_BYTES
+
+
+@pytest.fixture
+def behind_the_cap(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Since spec revision 68 a shell command over 32 KiB is denied before it is parsed. A string
+    over the helper's MaxString (32768 characters) makes the line longer than that, so those lines
+    are checked here with the cap lifted, and the ``ps-too-large`` behind it stays tested; what the
+    cap does with them is ``test_over_the_cap_a_line_with_such_a_string_is_denied_unsent``. A
+    pipeline head over MaxHeadString (4096) fits under the cap and is checked as it comes."""
+
+    def lift(command: str) -> None:
+        if _over_the_cap(command):
+            monkeypatch.setattr(pipeline, "MAX_COMMAND_BYTES", 1 << 30)
+
+    return lift
+
+
 @pytest.mark.windows
 @pytest.mark.parametrize("command", LONG, ids=range(len(LONG)))
-def test_a_line_with_a_cut_string_is_not_sent(command: str) -> None:
+def test_a_line_with_a_cut_string_is_not_sent(command: str, behind_the_cap: Any) -> None:
+    behind_the_cap(command)
     decision, backend = _decide(command, llm=True)
     assert_not_sent(decision, backend)
     assert decision.verdict == "gray"
@@ -95,16 +117,39 @@ def test_a_line_with_a_cut_string_is_not_sent(command: str) -> None:
 
 @pytest.mark.windows
 @pytest.mark.parametrize("command", LONG, ids=range(len(LONG)))
-def test_without_a_backend_the_level_is_the_same(command: str) -> None:
+def test_without_a_backend_the_level_is_the_same(command: str, behind_the_cap: Any) -> None:
+    behind_the_cap(command)
     decision, _ = _decide(command, llm=False)
     assert decision.verdict == "gray"
     assert decision.decision == protocol.DECISION_ASK
 
 
+def test_only_the_pipeline_head_case_fits_under_the_cap() -> None:
+    assert [i for i, c in enumerate(LONG) if not _over_the_cap(c)] == [6]
+
+
 @pytest.mark.windows
-def test_a_rule_still_decides_before_the_cut() -> None:
-    decision, _ = _decide(f"Get-Content .env; Invoke-Expression '{PAD}'", llm=True)
+@pytest.mark.parametrize("llm", [True, False], ids=["llm", "no-llm"])
+@pytest.mark.parametrize(
+    "command",
+    [c for c in LONG if _over_the_cap(c)],
+    ids=[str(i) for i, c in enumerate(LONG) if _over_the_cap(c)],
+)
+def test_over_the_cap_a_line_with_such_a_string_is_denied_unsent(command: str, llm: bool) -> None:
+    decision, backend = _decide(command, llm=llm)
+    if llm:
+        assert backend.requests == []
+    assert decision.decision == protocol.DECISION_DENY
+    assert decision.decided_by == "rule:command-too-large"
+
+
+@pytest.mark.windows
+def test_a_rule_still_decides_before_the_cut(behind_the_cap: Any) -> None:
+    command = f"Get-Content .env; Invoke-Expression '{PAD}'"
+    behind_the_cap(command)  # over 32 KiB: otherwise the cap denies first (spec revision 68)
+    decision, _ = _decide(command, llm=True)
     assert decision.verdict == "deny"
+    assert decision.decided_by != "rule:command-too-large"
 
 
 @pytest.mark.windows

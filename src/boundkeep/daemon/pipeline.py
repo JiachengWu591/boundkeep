@@ -75,6 +75,12 @@ PART_CHARS = 100  # one reason part (a rule's reason fits; attacker text is cut 
 GRAY_PART_CHARS = 80  # gray reasons, program names: text the agent controls
 MAX_REASON_CHARS = 600  # the whole reason shown to the user
 HARMLESS_ID = "harmless-tool"  # the verdict of a tool that touches nothing (no rule needed)
+# Spec §7, revision 68 (X1 review M-2): a shell command larger than this is denied before it is
+# normalized. Rule matching has no work budget and the normalizer's budget ends in an ask, so a big
+# enough command could push a deny past the daemon's 2-second deadline and turn it into an ask.
+TOO_LARGE_ID = "command-too-large"
+MAX_COMMAND_BYTES = 32 * 1024
+SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 TAINT_STEP_ID = "taint-step"  # an allow that no rule made, turned into an ask by the taint step
 
 
@@ -549,6 +555,9 @@ def review(
     runs the policy's tests on made-up home and project paths): there the real disk behind a
     made-up path must not decide the verdict.
     """
+    too_large = _too_large(payload)
+    if too_large is not None:
+        return Review((), Verdict("deny", (too_large,), (TOO_LARGE_ID,), ()))
     platform = platform or local_platform()
     env = env if env is not None else os.environ
     actions = tuple(
@@ -567,6 +576,25 @@ def review(
         # Tools that touch nothing on the machine need no rule; they are never gray.
         verdict = Verdict("allow", (), (HARMLESS_ID,), verdict.actions)
     return Review(actions, taint_step(verdict, actions, session, policy))
+
+
+def _too_large(payload: Mapping[str, Any]) -> str | None:
+    """Why a shell command is too large to check (spec §7, revision 68), or None."""
+    tool = payload.get("tool_name")
+    tool_input = payload.get("tool_input")
+    # a hook event is untrusted input: a list or dict as the tool name must not reach the set
+    if not isinstance(tool, str) or tool not in SHELL_TOOLS or not isinstance(tool_input, Mapping):
+        return None
+    command = tool_input.get("command")
+    if not isinstance(command, str):
+        return None
+    size = len(command.encode("utf-8", "surrogatepass"))
+    if size <= MAX_COMMAND_BYTES:
+        return None
+    # one reason part is cut at PART_CHARS (100): keep it shorter
+    return (
+        f"command too large to check ({size} > {MAX_COMMAND_BYTES} bytes); use Write for big files"
+    )
 
 
 def _clean(text: object, limit: int) -> str:

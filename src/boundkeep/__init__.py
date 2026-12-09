@@ -4,4 +4,4 @@ Keep this module import-light: the hook client imports ``boundkeep.*`` submodule
 ``python -I -S`` and every extra import is paid on every tool call.
 """
 
-__version__ = "0.0.0.dev0"
+__version__ = "0.1.0"

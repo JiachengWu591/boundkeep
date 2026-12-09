@@ -68,6 +68,12 @@ def _no_wall_clock_cut(monkeypatch: pytest.MonkeyPatch) -> None:
     # budget and the 1400-command case saw budget:time (X1 re-review of the M3a fixes, report §6).
     monkeypatch.setattr(ev, "LEXICAL_TIME_BUDGET_S", 60.0)
     monkeypatch.setattr(ev, "TIME_BUDGET_S", 60.0)
+    # Since spec revision 68 a shell command over 32 KiB is denied before it is normalized, so
+    # several lines here (3000 path commands, 8000 echoes, the 100 KB line) would only test that
+    # cap, and the checks that the deny came from the rule would pass with no actions at all. The
+    # cap is lifted so they test the lexical pass behind it, as they did; the cap itself is
+    # test_the_cap_comes_first_and_the_lexical_pass_is_still_reached_under_it below.
+    monkeypatch.setattr(pipeline, "MAX_COMMAND_BYTES", 1 << 30)
 
 
 def echoes(count: int) -> str:
@@ -86,6 +92,22 @@ def test_a_deny_after_1400_distinct_commands_is_still_a_deny(w: World) -> None:
     assert review.verdict.decision == "deny"
     assert "no-secret-read" in review.verdict.rule_ids
     assert "budget:actions" in reasons_of(review)  # the budget did run out
+
+
+def test_the_cap_comes_first_and_the_lexical_pass_is_still_reached_under_it(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "MAX_COMMAND_BYTES", 32 * 1024)
+    under = echoes(2500) + "cat .env"
+    over = echoes(3000) + "cat .env"
+    assert len(under.encode()) <= 32 * 1024 < len(over.encode())
+    review = w.review(under)
+    assert review.verdict.decision == "deny"
+    assert "no-secret-read" in review.verdict.rule_ids
+    assert "budget:actions" in reasons_of(review)  # past MAX_ACTIONS: the lexical pass ran
+    review = w.review(over)
+    assert review.verdict.rule_ids == ("command-too-large",)
+    assert review.actions == ()
 
 
 def test_a_deny_after_any_number_of_distinct_commands(w: World) -> None:

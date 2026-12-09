@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import json
 import os
 import sys
@@ -321,11 +322,19 @@ def _apply_init(
     manifest_path = paths.manifest_file(home)
     old_records = install.load_manifest(manifest_path)
     old_manifest = install.read_manifest_bytes(manifest_path)
+    backup: str | None = None
+    if not unchanged:
+        # The copy comes first, so the record can name it (spec §5.1, revision 67): uninstall
+        # writes these bytes back when nothing but boundkeep's entries changed. A failure here
+        # has written nothing yet.
+        backup = settings_io.backup_file(settings_path, paths.backups_dir(home))
+        if doc.exists:
+            original = install.original_of(doc.raw, doc.data, backup)
+            record = dataclasses.replace(record, original=original)
     install.save_manifest(manifest_path, install.upsert_record(old_records, record))
     fsperm.ensure_private_file(manifest_path)
     if not unchanged:
         try:
-            backup = settings_io.backup_file(settings_path, paths.backups_dir(home))
             settings_io.write_atomic(
                 settings_path, settings_io.render_settings(doc, merged), expect_raw=doc.raw
             )
@@ -448,9 +457,21 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         else:
             try:
                 backup = settings_io.backup_file(settings_path, paths.backups_dir(home))
+                original = (
+                    install.original_bytes(record, paths.backups_dir(home), remaining)
+                    if record is not None
+                    else None
+                )
                 if not remaining and record is not None and record.created_file:
                     os.unlink(settings_path)  # init created it and nothing else is in it
                     console.out(f"removed {removed} hook entries and the file init created")
+                elif original is not None:
+                    # spec §5.1, revision 67: the same settings as before init, so its exact bytes
+                    settings_io.write_atomic(settings_path, original, expect_raw=doc.raw)
+                    console.out(
+                        f"removed {removed} hook entries: {settings_path} is back to the bytes "
+                        "it had before init"
+                    )
                 else:
                     settings_io.write_atomic(
                         settings_path,
@@ -458,6 +479,11 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
                         expect_raw=doc.raw,
                     )
                     console.out(f"removed {removed} hook entries from {settings_path}")
+                    if record is not None and record.original is not None:
+                        console.out(
+                            "note: the settings changed since init (or its backup did), so the "
+                            "file keeps its current layout instead of the original bytes"
+                        )
                 if backup:
                     console.out(f"backup: {backup}")
             except (OSError, SettingsError) as exc:

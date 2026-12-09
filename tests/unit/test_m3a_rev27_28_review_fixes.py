@@ -27,6 +27,7 @@ Nothing is run: the helper only parses, the model is a fake one.
 from __future__ import annotations
 
 import shlex
+from typing import Any
 
 import pytest
 
@@ -67,18 +68,68 @@ def test_the_parser_says_where_it_stopped(command: str, reason: str) -> None:
     assert reason in parse_bash(command, max_words=20000).gray
 
 
+def _over_the_cap(command: str) -> bool:
+    return len(command.encode("utf-8")) > pipeline.MAX_COMMAND_BYTES
+
+
+@pytest.fixture
+def behind_the_cap(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Since spec revision 68 a shell command over 32 KiB is denied before it is parsed, and four
+    of these stops (words, tokens, 1 MiB, ``bash -c`` 9 deep) need a longer line. Those lines are
+    checked here with the cap lifted, so the handling behind it stays tested; what the cap does with
+    them is ``test_over_the_cap_such_a_line_is_denied_before_the_parser``."""
+
+    def lift(command: str) -> None:
+        if _over_the_cap(command):
+            monkeypatch.setattr(pipeline, "MAX_COMMAND_BYTES", 1 << 30)
+
+    return lift
+
+
 @pytest.mark.parametrize(("command", "reason"), STOPPED, ids=IDS)
-def test_a_line_the_parser_did_not_finish_is_not_sent(command: str, reason: str) -> None:
+def test_a_line_the_parser_did_not_finish_is_not_sent(
+    command: str, reason: str, behind_the_cap: Any
+) -> None:
+    behind_the_cap(command)
     decision, backend = audited(bash(command))
     assert_not_sent(decision, backend)
     assert decision.llm["detail"] in STOPS
 
 
 @pytest.mark.parametrize(("command", "reason"), STOPPED, ids=IDS)
-def test_without_a_backend_it_is_asked_as_before(command: str, reason: str) -> None:
+def test_without_a_backend_it_is_asked_as_before(
+    command: str, reason: str, behind_the_cap: Any
+) -> None:
     """What follows the stop is in no command, so a deny there is not seen: the line is gray and
     asked, the same as before (a parse that fails degrades to ask)."""
+    behind_the_cap(command)
     assert decide(bash(command), policy(llm=False)).verdict == "gray"
+
+
+OVER_THE_CAP = [(c, r) for c, r in STOPPED if _over_the_cap(c)]
+
+
+def test_four_of_the_stops_need_a_line_over_the_cap() -> None:
+    assert sorted(r for _c, r in OVER_THE_CAP) == [
+        "depth-exceeded",
+        "too-long",
+        "too-many-tokens",
+        "too-many-words",
+    ]
+
+
+@pytest.mark.parametrize(("command", "reason"), OVER_THE_CAP, ids=[r for _c, r in OVER_THE_CAP])
+@pytest.mark.parametrize("llm", [True, False], ids=["llm", "no-llm"])
+def test_over_the_cap_such_a_line_is_denied_before_the_parser(
+    command: str, reason: str, llm: bool
+) -> None:
+    if llm:
+        decision, backend = audited(bash(command))
+        assert backend.requests == []
+    else:
+        decision = decide(bash(command), policy(llm=False))
+    assert decision.decision == "deny"
+    assert decision.decided_by == "rule:command-too-large"
 
 
 @pytest.mark.parametrize("reason", STOPS)
