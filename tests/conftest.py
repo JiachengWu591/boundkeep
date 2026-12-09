@@ -33,6 +33,20 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="run tests marked 'live' (real external services or a real Claude Code)",
     )
+    parser.addoption(
+        "--env-probe",
+        action="store_true",
+        default=False,
+        help="report time-budget overruns and PowerShell helper refusals under failing tests "
+        "(tests/env_probe.py; CI passes it)",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if config.getoption("--env-probe"):
+        from tests.env_probe import EnvProbe
+
+        config.pluginmanager.register(EnvProbe(), "boundkeep-env-probe")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

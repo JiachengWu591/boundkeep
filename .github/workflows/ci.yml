@@ -76,7 +76,7 @@ jobs:
         shell: powershell
         run: |
           $files = @(python scripts/ci_shards.py --shards 4 --shard ${{ matrix.shard }})
-          uv run pytest -q -p no:cacheprovider -m "not machine_tables" @files
+          uv run pytest -q -p no:cacheprovider --env-probe -m "not machine_tables" @files
           exit $LASTEXITCODE
 
   test-windows-pwsh7:
@@ -108,7 +108,7 @@ jobs:
         shell: powershell
         run: |
           $files = @(python scripts/ci_shards.py --shards 4 --shard ${{ matrix.shard }})
-          uv run pytest -q -p no:cacheprovider -m "not machine_tables" @files
+          uv run pytest -q -p no:cacheprovider --env-probe -m "not machine_tables" @files
           exit $LASTEXITCODE
 
   test-ubuntu:
@@ -131,7 +131,7 @@ jobs:
       - name: pytest (shard ${{ matrix.shard }} of 4)
         run: |
           mapfile -t files < <(python scripts/ci_shards.py --shards 4 --shard ${{ matrix.shard }})
-          uv run pytest -q -p no:cacheprovider "${files[@]}"
+          uv run pytest -q -p no:cacheprovider --env-probe "${files[@]}"
 
   eval-smoke:
     runs-on: windows-latest
@@ -143,9 +143,31 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install "uv==${env:UV_VERSION}"
       - run: uv sync
+      - name: Hide PowerShell 7, so the parser helper runs Windows PowerShell 5.1
+        # eval/results were made with Windows PowerShell 5.1 (see test-windows)
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:ProgramFiles "PowerShell"
+          if (Test-Path $dir) { Rename-Item -LiteralPath $dir -NewName "PowerShell.hidden-by-ci" -ErrorAction Stop }
+          $ps = uv run python -c "from boundkeep.normalize.psparse import find_powershell; print(find_powershell())"
+          if ($ps -notlike "*\WindowsPowerShell\v1.0\powershell.exe") { throw "the parser helper would run $ps" }
+          "parser helper: $ps"
       - run: uv run python eval/run_eval.py --check
+        shell: powershell
       - name: Offline evaluation equals eval/results
-        run: uv run python scripts/ci_eval_smoke.py
+        # on a difference it also lists the samples that went gray for a machine reason (time
+        # budget, parser helper); the report and results are kept as an artifact
+        shell: powershell
+        run: |
+          uv run python scripts/ci_eval_smoke.py --keep "$env:RUNNER_TEMP\eval-smoke"
+          exit $LASTEXITCODE
+      - name: Keep the evaluation's report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-smoke-report
+          path: ${{ runner.temp }}/eval-smoke
+          retention-days: 14
 
   audit:
     runs-on: ubuntu-latest
