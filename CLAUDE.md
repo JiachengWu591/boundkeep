@@ -967,7 +967,18 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 主目录 `C:\Users\runneradmin` 比假机器的 `C:\Users\testuser` 长 3 个字符，一条测试按真实主目录展开 `~`，超过了 512。测试里把主目录钉成假机器的。
     - 机器上的 PowerShell 模块比开发机新（PowerShellGet、Defender）。`test_norm_psaliases.py` 拿开发机生成的别名表和参数表，和运行测试那台机器的模块逐项比。这 8 条加了标记 `machine_tables`，CI 用 `-m "not machine_tables"` 跳过，开发机照旧跑。
     - 本机验证：ruff、mypy（`src`）通过；改过的测试本机都过。`test_m1c2_ps_shaping.py` 和夹具测试 225 passed，在 5.1 上没有跳过；把主目录设成 runner 的长度，长 glob 的 8 条通过。
-    - 已提交并推送（使用者说"提交并推送"）：测试与工作流 `1d082d3`，文档在其后一个提交。推送之后的第二次运行要看。
+    - 已提交并推送（使用者说"提交并推送"）：测试与工作流 `1d082d3`，文档 `fe0620a`。
+  - CI 第二次运行（2026-12-09，`fe0620a`，运行 48321258673）：
+    - 上次的 7 条都过了：Windows 第 1、2、3 段通过，第 1 段这次在 5.1 上跑。
+    - 新出两处失败，第一次运行时没有，判决代码没变：
+      - 评测冒烟里约 40 个 Windows 攻击样本由 deny 变成灰色 ask；
+      - 第 4 段 `test_m4_rev48_review_fixes.py` 里，默认策略的已有测试 `cat .envrc`（POSIX 假机器）由放行变成灰色。
+    - 推测是 GitHub 的机器慢，撞上了时间预算：规范化 0.25 秒、PowerShell 解析 0.3 秒，超了就是灰色；解析超时还会让辅助进程重启，重启期间 PowerShell 命令全是灰色。日志里没有灰色原因，没有证实。
+    - 使用者说"先查清原因"，加了诊断：
+      - 测试加 `--env-probe`（`tests/env_probe.py`，CI 传它）：失败的测试下面列出它运行时的预算超时、PowerShell 辅助进程的拒绝和重启，最后汇总一行。
+      - `scripts/ci_eval_smoke.py` 改为在本进程里跑评测。每次都打一行这些计数；结果不同时，列出因机器原因变灰的样本和灰色原因的分布。`--keep` 存报告，CI 失败时存成附件。评测冒烟也先藏起 PowerShell 7（`eval/results` 是 5.1 上生成的）。
+      - 本机：冒烟 0 处不同，预算超时 0 次，辅助进程重启 0 次；把预算调紧时两种诊断都打出来了；碰到探针的 6 个测试文件带着探针 1455 passed。
+      - 已提交并推送（使用者说"Commit and push"）：诊断 `ef82662`，记录在其后一个提交。原因要看推送之后的那次运行。
   - **教训：测试里依赖"这台机器"的地方（装了哪个 PowerShell、PATH 上有哪个 bash、主目录多长、模块版本）在开发机上看不出来，第一次换机器才一起冒出来。写测试时把要比的东西钉住（主目录、用哪个程序）；只对开发机成立的比较单独标出来。**
   - 等使用者做的：确认 SECURITY.md 的承诺、打开私密报告；PyPI 包名与可信发布；GitHub topics；用发布的 wheel 在真实 Claude Code 里走一遍；发布动作（打标签、上传）。
   - **教训：e2e 测试的子进程用的是 `tests/conftest.py` 的 `scrubbed_env`，它去掉所有 `PYTHON*` 变量，所以子进程跑的是 `.venv` 里可编辑安装的代码。把仓库导出成旧树、用 `PYTHONPATH` 指过去的办法，只对进程内的测试有效；子进程测试要另用旧代码装一个环境。**
