@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -128,11 +129,23 @@ class Machine:
         )
 
 
+def _is_junction(path: str) -> bool:
+    """``os.path.isjunction`` is Python 3.12+; 3.11 reads the reparse tag itself."""
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        return bool(isjunction(path))
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
 def _unlink_junctions(root: str) -> None:
     for base, dirs, _files in os.walk("\\\\?\\" + root, topdown=False):
         for name in dirs:
             path = base + "\\" + name
-            if os.path.isjunction(path):
+            if _is_junction(path):
                 os.unlink(path)
 
 
