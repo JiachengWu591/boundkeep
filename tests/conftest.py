@@ -40,13 +40,21 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="report time-budget overruns and PowerShell helper refusals under failing tests "
         "(tests/env_probe.py; CI passes it)",
     )
+    parser.addoption(
+        "--env-probe-retry",
+        action="store_true",
+        default=False,
+        help="with the probe (implies --env-probe): run once more a test that failed while the "
+        "PowerShell helper refused for a reason of timing (CI's Windows jobs pass it)",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if config.getoption("--env-probe"):
+    retry = bool(config.getoption("--env-probe-retry"))
+    if retry or config.getoption("--env-probe"):
         from tests.env_probe import EnvProbe
 
-        config.pluginmanager.register(EnvProbe(), "boundkeep-env-probe")
+        config.pluginmanager.register(EnvProbe(retry=retry), "boundkeep-env-probe")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

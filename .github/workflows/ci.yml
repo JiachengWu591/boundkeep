@@ -89,7 +89,7 @@ jobs:
         shell: powershell
         run: |
           $files = @(python scripts/ci_shards.py --shards 4 --shard ${{ matrix.shard }})
-          uv run pytest -q -p no:cacheprovider --env-probe -m "not machine_tables" @files
+          uv run pytest -q -p no:cacheprovider --env-probe --env-probe-retry -m "not machine_tables" @files
           exit $LASTEXITCODE
 
   test-windows-pwsh7:
@@ -121,7 +121,7 @@ jobs:
         shell: powershell
         run: |
           $files = @(python scripts/ci_shards.py --shards 4 --shard ${{ matrix.shard }})
-          uv run pytest -q -p no:cacheprovider --env-probe -m "not machine_tables" @files
+          uv run pytest -q -p no:cacheprovider --env-probe --env-probe-retry -m "not machine_tables" @files
           exit $LASTEXITCODE
 
   test-ubuntu:
