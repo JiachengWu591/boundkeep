@@ -493,7 +493,12 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             install.save_manifest(manifest_path, install.drop_record(records, settings_path))
         except (OSError, SettingsError) as exc:
             return _fail(f"cannot update the install manifest: {exc}")
-    console.out("Restart open Claude Code sessions so they stop using the old hook configuration.")
+    # Spec revision 69, R-A2: Claude Code applies the change to open sessions by itself (about a
+    # second, CLI 2.1.335; docs/hook-behavior.md E12), so no restart is needed for that.
+    console.out(
+        "Open Claude Code sessions stop running these hooks within seconds, without a restart: "
+        "they are no longer protected by boundkeep."
+    )
     return EXIT_OK
 
 

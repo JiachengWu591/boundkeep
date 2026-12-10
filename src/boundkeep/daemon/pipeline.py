@@ -56,6 +56,7 @@ from boundkeep.policy.schema import (
     Rule,
     escape_glob_literal,
 )
+from boundkeep.policy.schema import MAX_REASON_CHARS as RULE_REASON_CHARS
 from boundkeep.session.facts import (
     FRESH,
     NO_SESSION_START_SOURCE,
@@ -71,7 +72,10 @@ SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 MODE_ENFORCE = "enforce"
 MODE_AUDIT_ONLY = "audit-only"
 MAX_REASON_PARTS = 4
-PART_CHARS = 100  # one reason part (a rule's reason fits; attacker text is cut harder)
+# One part of a deny or ask reason: a rule's own reason, which the policy schema already holds to
+# RULE_REASON_CHARS. It was 100, and 7 default rules were shown cut ("...change the ga..."): spec
+# revision 69, R-A1. Text the agent controls is cut harder before it gets here (GRAY_PART_CHARS).
+PART_CHARS = RULE_REASON_CHARS
 GRAY_PART_CHARS = 80  # gray reasons, program names: text the agent controls
 MAX_REASON_CHARS = 600  # the whole reason shown to the user
 HARMLESS_ID = "harmless-tool"  # the verdict of a tool that touches nothing (no rule needed)
@@ -528,7 +532,10 @@ def taint_step(
         or not sensitive_action(actions, policy)
     ):
         return verdict
-    sources = ", ".join(session.sources[:3]) or "a source whose name is not known"
+    # A source can be a program name the agent typed (session.sources.network_source): cut it as
+    # gray text is, now that a reason part is as long as a rule's reason (spec revision 69).
+    sources = ", ".join(_clean(s, GRAY_PART_CHARS) for s in session.sources[:3])
+    sources = sources or "a source whose name is not known"
     return Verdict(
         "ask",
         (f"the session recently read untrusted content ({sources}) and this action is sensitive",),

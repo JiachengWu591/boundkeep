@@ -59,6 +59,8 @@ boundkeep serve                    # the daemon; keep this terminal open while y
 boundkeep doctor                   # in another terminal: is the gate installed and reachable?
 ```
 
+A plain `boundkeep init` protects only Claude Code sessions opened in that project folder (or below it). A session opened in any other folder, the parent folder included, runs with no boundkeep hooks at all, and Claude Code does not warn you. To cover every folder, use `boundkeep init --scope user`.
+
 Then use Claude Code as usual in that project and read what boundkeep decided:
 
 ```

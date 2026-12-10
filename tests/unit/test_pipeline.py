@@ -402,7 +402,7 @@ def test_text_replaces_control_and_bidi_characters_and_truncates() -> None:
     assert out.count("?") >= 10
     assert out.startswith("a?b?c?d?")
     long_part = pipeline._text(("x" * 500,))
-    assert len(long_part) <= 100
+    assert len(long_part) == pipeline.PART_CHARS == 300  # a rule's reason: spec revision 69
     assert long_part.endswith("...")
     parts = tuple(f"part-{i}-" + "y" * 70 for i in range(40))
     whole = pipeline._text(parts, 40)
