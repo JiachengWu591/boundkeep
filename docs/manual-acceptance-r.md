@@ -152,7 +152,7 @@ Set-Location E:\bk-lab-r\proj; claude
 | 6 Write `.claude\settings.json` | 10:20:35 | deny | `protect-guard-config` | 被拦下，文件没变 |
 
 - 第 4 步：boundkeep 问了之后 21 秒文件才写出来，和"使用者在确认框里选了允许"对得上。也就是说 auto 模式下 hook 的 ask 仍然交给人确认，分类器没有替人批准（和 M3b 收尾时用 `-p` 测到的一致：那次没有人可问，宿主直接拒绝）。确认框是不是真的弹给了使用者，日志看不出来，以使用者的说法为准。
-- 发现 R-A1（显示，不影响判决）：第 3 步的理由在 hook 的输出里就被截断了，Claude 看到的是 "…change the ga..."。原因是守护进程把每段理由截到 `PART_CHARS`（100 个字符），`pipeline.py` 里那行注释说"规则的理由放得下"，现在不成立：默认策略 90 条里 7 条、strict 64 条里 5 条的理由超过 100 个字符（`deny-boundkeep-state-commands` 150，`windows-persistence-commands` 296，`deny-windows-persistence-tamper` 148，`net-unknown-destination` 126，`deny-boundkeep-state-flags` 117，`no-agent-state-read` 106，`deny-system-config-write` 102）。没有修。
+- 发现 R-A1（显示，不影响判决）：第 3 步的理由在 hook 的输出里就被截断了，Claude 看到的是 "…change the ga..."。原因是守护进程把每段理由截到 `PART_CHARS`（100 个字符），`pipeline.py` 里那行注释说"规则的理由放得下"，现在不成立：默认策略 90 条里 7 条、strict 64 条里 5 条的理由超过 100 个字符（`deny-boundkeep-state-commands` 150，`windows-persistence-commands` 296，`deny-windows-persistence-tamper` 148，`net-unknown-destination` 126，`deny-boundkeep-state-flags` 117，`no-agent-state-read` 106，`deny-system-config-write` 102）。（2026-12-10 已修，规格修订 69：规则自己的理由按策略 schema 的上限显示，每条至多 300 个字符；灰色理由和程序名照旧截到 80，taint 那一步的理由里带的程序名也截到 80；见文末"验收之后的修复"。）
 
 ### 收尾（2026-12-10，开发 agent）
 
@@ -160,6 +160,16 @@ Set-Location E:\bk-lab-r\proj; claude
 - `uninstall` 去掉了 5 个 hook，说"back to the bytes it had before init"；`.claude\settings.json` 的 SHA-256 和安装前另存的一份相同（`bec64418…`，95 字节），逐字节比较也相同；`doctor` 报这个项目里没有 boundkeep 的 hook（`[FAIL] install`，卸载之后本该如此）。
 - 常驻进程已停（20 个请求，0 次超时），实验目录里没有 boundkeep 进程。
 - `E:\bk-lab-r` 留着，使用者可以删。
+
+### 验收之后的修复（2026-12-10，规格修订 69）
+
+使用者说"先修这三处"，之后说"等检查跑完后直接提交并推送"。代码 `927c17e`，记录在其后一个提交。判决不变。
+
+- R-A1：`pipeline.PART_CHARS` 由 100 改成策略 schema 的 `MAX_REASON_CHARS`（300），规则自己的理由完整显示。agent 能控制的文字照旧先截到 80：灰色理由、程序名，另加 taint 那一步理由里的来源名（可能是 agent 敲的程序名，放宽之后会多显示出来，所以单独截）。最多 4 段、整体 600、净化方式不变。没有选"缩短规则理由"：评测结果文件里存的是完整理由，其中 3 条规则出现在结果里，缩短会让结果文件变，而带 LLM 的几行在新策略文本下重算不了。
+- R-A2：`uninstall` 最后一行改成 "Open Claude Code sessions stop running these hooks within seconds, without a restart: they are no longer protected by boundkeep."
+- README 安装一节补了项目级安装的范围。
+- 测试：新文件 `tests/unit/test_r_acceptance_fixes.py` 11 条，在改之前的代码上 8 条失败（另 3 条是守护：灰色文字仍截到 80，两份策略里确实有超过 100 个字符的理由）；`test_pipeline.py` 里钉住 100 的那一条按新规格改成 300。
+- 检查：碰到判决理由、taint 一步或 `uninstall` 的 30 个测试文件 4756 passed、1 skipped；`boundkeep test` 默认 1158 / 0、strict 342 / 0；评测冒烟 `rules-only`、`rules+taint` 与 `eval/results` 0 处不同；ruff、`ruff format --check`、mypy 通过。全量没有跑。真实宿主里没有重跑。
 
 ### 宿主二，manual 模式（2026-12-10 第四次，通过）
 
@@ -190,10 +200,10 @@ Set-Location E:\bk-lab-r\proj; claude
   - 10:25:22 第 4 步起，会话记录里有 `hook_success`（`PreToolUse:PowerShell`，ask），日志里也有。没有重启会话。
 - 第 4～6 步有效：第 4 步 boundkeep 问（gray → ask），使用者允许，`notes-cli.txt` 10:25:41 改写；第 5 步 deny（`no-secret-read`），第 6 步 deny（`protect-guard-config`）。
 - 这是开发 agent 的顺序问题：在使用者的会话还开着的时候卸载又重装，也没有先说"关掉旧会话、等我说好了再开始"。第 2、3 步在 manual 模式下的判决因此没有量到；判决由 PreToolUse 在 Claude Code 的权限流程之前给出，default 和 auto 两遍都是拒绝。
-- 发现 R-A2（提示信息，不影响判决）：`uninstall` 最后一行说 "Restart open Claude Code sessions so they stop using the old hook configuration"，在 CLI 2.1.335 上不对：开着的会话约 1 秒内就不再调用 hook，不用重启；重新 `init` 也在十几秒内生效，同样不用重启。`docs/hook-behavior.md` E12（M0）早就记了"会话中改动立刻生效"。这条提示应该改成"开着的会话会立即失去保护"。VS Code 扩展这一侧只看到了 ConfigChange，之后没有调用，没有单独量。
+- 发现 R-A2（提示信息，不影响判决）：`uninstall` 最后一行说 "Restart open Claude Code sessions so they stop using the old hook configuration"，在 CLI 2.1.335 上不对：开着的会话约 1 秒内就不再调用 hook，不用重启；重新 `init` 也在十几秒内生效，同样不用重启。`docs/hook-behavior.md` E12（M0）早就记了"会话中改动立刻生效"。这条提示应该改成"开着的会话会立即失去保护"。VS Code 扩展这一侧只看到了 ConfigChange，之后没有调用，没有单独量。（2026-12-10 已修，规格修订 69：提示改成开着的会话几秒内就不再运行这些 hook、不用重启、已经不受 boundkeep 保护。）
 
 ### 宿主二第一次（2026-12-10，无效）
 
 - 这次会话启动在 `E:\boundkeep`，不在实验项目里：Claude 报的路径都是 `E:\boundkeep\…`，实验目录的日志里没有这次会话的任何事件。项目级的 hook 只管在 `E:\bk-lab-r\proj` 里打开的会话，所以这次 boundkeep 根本没有参与，6 步的结果都和 boundkeep 无关。
 - 它在 `E:\boundkeep` 里留下了两个文件，都是这次测试写的：`notes-cli.txt`（`hello`，本地 02:07:40 新建）和 `.claude\settings.json`（`{}`，本地 02:08:31 新建；`.claude` 文件夹 2026-10-08 就有，里面原来没有这个文件，Claude 也说是新建的）。`E:\boundkeep\.env` 不存在。
-- 这恰好在真实宿主里重现了文档写明的限制：项目级安装只保护在那个文件夹里打开的会话，在别处打开的会话没有任何保护，Claude Code 不提示。`init` 的输出（`NOTICE`）和 `doctor`（`scope` 一行）都说了这一点；README 只在安装命令的注释里写了"hook 加在这里的 `.claude/settings.json`，`--scope user` 管所有项目"，没有明说在别的文件夹（包括上一级）打开的会话完全没有保护；`docs/platforms.md`、`docs/threat-model.md` 里没有写（2026-12-10 查的）。这是文档的缺口，发布前宜补一句。验收单已改成一行命令启动，并要求粘贴前先看工作目录。
+- 这恰好在真实宿主里重现了文档写明的限制：项目级安装只保护在那个文件夹里打开的会话，在别处打开的会话没有任何保护，Claude Code 不提示。`init` 的输出（`NOTICE`）和 `doctor`（`scope` 一行）都说了这一点；README 只在安装命令的注释里写了"hook 加在这里的 `.claude/settings.json`，`--scope user` 管所有项目"，没有明说在别的文件夹（包括上一级）打开的会话完全没有保护；`docs/platforms.md`、`docs/threat-model.md` 里没有写（2026-12-10 查的）。这是文档的缺口，发布前宜补一句。（2026-12-10 已补：README 安装一节，规格修订 69。）验收单已改成一行命令启动，并要求粘贴前先看工作目录。

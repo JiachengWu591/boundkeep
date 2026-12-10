@@ -66,7 +66,7 @@
 |---|---|---|
 | 从零安装，跑通 init → 拦一次 → 看日志 → uninstall 后 `settings.json` 与安装前逐字节相同 | `scripts/check_clean_install.py`（第 4 节）；逐字节相同靠规格修订 67 | ✅（用 hook 事件模拟 Claude Code，没有真实会话） |
 | 没有任何 LLM 密钥的环境 | 检查脚本只给最小的环境，不带任何密钥 | ✅ |
-| 每个声明支持的平台与宿主各跑一遍（含 Windows 只有 PowerShell 的会话） | Windows 11 的 VS Code 扩展与交互式 CLI。2026-12-10（第 9 节第 5 步）用 `5f58cf8` 构建的 wheel（新的 3.12 环境，项目级安装）在真实宿主里各走一遍，`docs/manual-acceptance-r.md`：VS Code 扩展（推断 2.1.341，权限模式 default）和 CLI（2.1.335，权限模式 auto 和 manual 各一遍）里 6 步的判决都和预期一致（1 放行、4 拒绝、1 问；问的那一步在扩展里拒绝、在 CLI 里允许，文件的有无都对）；`uninstall` 之后 settings 逐字节相同。CLI 第一次开在了上一级目录，没有保护，作废重做（项目级安装的已知限制，README 没有明说）。发现 R-A1：7 条默认规则的理由超过每段 100 个字符的上限，hook 输出里被截断（显示问题，没有修）；R-A2：`uninstall` 叫使用者重启会话才停用 hook，实测开着的会话约 1 秒内就失去保护（提示信息，没有修）。manual 模式的第一次做在开发 agent 卸载、重装的间隙里，前三步没有 hook，作废重做 | ✅（Windows 11，两个宿主） |
+| 每个声明支持的平台与宿主各跑一遍（含 Windows 只有 PowerShell 的会话） | Windows 11 的 VS Code 扩展与交互式 CLI。2026-12-10（第 9 节第 5 步）用 `5f58cf8` 构建的 wheel（新的 3.12 环境，项目级安装）在真实宿主里各走一遍，`docs/manual-acceptance-r.md`：VS Code 扩展（推断 2.1.341，权限模式 default）和 CLI（2.1.335，权限模式 auto 和 manual 各一遍）里 6 步的判决都和预期一致（1 放行、4 拒绝、1 问；问的那一步在扩展里拒绝、在 CLI 里允许，文件的有无都对）；`uninstall` 之后 settings 逐字节相同。CLI 第一次开在了上一级目录，没有保护，作废重做（项目级安装的已知限制，README 没有明说）。发现 R-A1：7 条默认规则的理由超过每段 100 个字符的上限，hook 输出里被截断；R-A2：`uninstall` 叫使用者重启会话才停用 hook，实测开着的会话约 1 秒内就失去保护；README 没有明说项目级安装的范围。三处都已修（规格修订 69，`927c17e`：规则理由按 schema 的 300 显示，提示照实说，README 补了一段），判决不变，评测冒烟 0 处不同。manual 模式的第一次做在开发 agent 卸载、重装的间隙里，前三步没有 hook，作废重做 | ✅（Windows 11，两个宿主） |
 
 ## 6. 仓库元数据（§17）
 

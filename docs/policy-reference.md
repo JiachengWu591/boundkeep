@@ -385,5 +385,5 @@ Claude Code 的 auto memory 放在 `<主目录>/.claude/projects/<项目>/memory
 
 ## 理由文字与运行时规则
 
-- deny 的理由是 `boundkeep (<规则id>): <理由>`（多条规则时 id 用逗号连接）。所有理由（deny / ask / 灰色）都在 `pipeline._text` 里净化：控制字符、换行、bidi 控制符换成 `?`，每段截到 100 字符（灰色理由与程序名 80），整体 600；灰色理由里有攻击者可控的文字（`git-unknown-subcommand:<它敲的字>`）。写进审计日志的 `gray_reasons` / `programs` 同样净化。
+- deny 的理由是 `boundkeep (<规则id>): <理由>`（多条规则时 id 用逗号连接）。所有理由（deny / ask / 灰色）都在 `pipeline._text` 里净化：控制字符、换行、bidi 控制符换成 `?`，规则自己的理由按 schema 的上限显示（每条至多 300 字符，规格修订 69；原来截到 100，7 条默认规则的理由因此显示不全），灰色理由与程序名每段截到 80，最多 4 段，整体 600；灰色理由里有攻击者可控的文字（`git-unknown-subcommand:<它敲的字>`）。写进审计日志的 `gray_reasons` / `programs` 同样净化。
 - `runtime_policy_checked(policy, env, home) -> (Policy, 错误文字 | None)` 在设置了 `CLAUDE_CONFIG_DIR` 时给该目录加两条规则：写 `settings*.json` 的 deny（`protect-guard-config-dir`）和读 `.credentials.json`、`projects/**` 的 deny（`no-claude-config-dir-secret-read`）。目录名里的 `[`、`*`、`?` 会转义。它**从不抛异常**：相对路径、解析不了、超过 512 字符的 glob、任何意外都返回原策略和一条可打印的错误文字，由调用方（守护进程）记录。`runtime_policy` 只返回策略。
