@@ -1014,11 +1014,25 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 改法（`8e60867`，使用者说"提交、推送并重跑"；记录在其后一个提交）：`test-windows` 任务设 `UV_PYTHON: ${{ matrix.python }}`，加一步核对 `uv run` 的版本和 starlette 能导入。在临时项目里复现：不设时 `uv run` 是 3.12、附加依赖没了；设了是 3.11、附加依赖在。
   - 完整矩阵的第二次手动运行（2026-12-09，`930887c`，运行 48362126702）：版本核对在 12 个 Windows 任务上都通过；lint、依赖审计、评测冒烟通过（冒烟的探针：预算超时 0 次，辅助进程重启 0 次，启动 0.49 秒）；必须通过的任务里两个失败。
     - 3.13 四段全过（4839、8494、10416、9238 passed）。PowerShell 7 参考组第一次真的跑，四段全过（4839、8491、10416、9241 passed）。Ubuntu 第 2、3 段 23、5 条失败（只供参考）。
-    - 3.11 第 2 段：8494 passed，另有 87 条在收尾时报错，全在 `test_m3a_readings.py`。`machine` 夹具清理联接点时用了 `os.path.isjunction`，它是 3.12 才有的。测试本身都过了；产品代码里只有 `doctor.py` 用它，那里本来就有退路。夹具改成 3.11 上自己读重解析标记（`_is_junction`）；本机用 `uv run --isolated --python 3.11` 和 `.venv` 的 3.12 各跑这个文件，都是 296 passed。**还没提交。**
+    - 3.11 第 2 段：8494 passed，另有 87 条在收尾时报错，全在 `test_m3a_readings.py`。`machine` 夹具清理联接点时用了 `os.path.isjunction`，它是 3.12 才有的。测试本身都过了；产品代码里只有 `doctor.py` 用它，那里本来就有退路。夹具改成 3.11 上自己读重解析标记（`_is_junction`）；本机用 `uv run --isolated --python 3.11` 和 `.venv` 的 3.12 各跑这个文件，都是 296 passed（`84cd032`）。
     - 3.12 第 3 段：10415 passed、1 failed。`test_m3a_ps_outside_command.py::test_text_that_is_in_no_command_is_not_sent[ask-using module .\sub\BKCANARY.psm1; Get-Date]` 等的原因是 `ps-outside-command:`，拿到的是 `ps-helper-timeout`；探针在这条测试下面记了一次辅助进程超时。判决仍是灰色、不送审。同一条在 3.11、3.13、PowerShell 7 上都过。
     - 这是探针第一次抓到现场：GitHub 的机器上 PowerShell 辅助进程的一次解析超过了 0.3 秒。CI 第二次运行的两处失败、发布试跑里 3.12 的 `boundkeep test` 很可能是同一类，但那两次没有记录，仍不能说证实了。`using module` 在解析时可能要去找那个模块，所以比别的输入慢；这一点没有量。
     - 探针汇总里的 `time` 不是机器慢的信号：第 2 段在四组任务上都是 17 或 18 次，第 4 段 1 到 3 次，是测试故意触发的；第 3 段在两组 3.12 上是 4 次，在 3.11、3.13 上是 0 次，原因没查。要看的是 `ps-helper-timeout`、`ps-helper-not-ready` 和辅助进程的重启次数。
-    - 等使用者定：3.12 那一类怎么处理。可选的有：CI 里对探针记到辅助进程超时的测试重跑一次（两次都失败才算失败）；什么都不改、碰到就重跑那一个任务；加长解析期限（改产品，要先改规格）。
+    - 3.12 那一类怎么处理，三种做法（CI 里重跑一次；什么都不改、碰到就重跑那一个任务；加长解析期限，要先改规格）里使用者选了第一种（"按你的建议，CI 里重跑一次"），见下一条。
+    - 3.11 的夹具修复和这次的记录已提交并推送（`84cd032`、`7e50ebe`，使用者说"提交、推送并重跑"），矩阵第三次手动运行是 48491082347：版本核对 12 个任务都通过。它没有跑完：推送下一条的改动时被取消（工作流的设置），取消之前看到的是：
+      - 3.11 第 2 段通过，夹具的修复在 GitHub 上成立。3.13 第 2、3、4 段、3.12 第 2、4 段、3.11 第 4 段、PowerShell 7 第 2、3、4 段通过；lint、依赖审计、评测冒烟通过。四组的第 1 段还在跑。
+      - 3.12 第 3 段 2 条失败：`test_m3a_ps_outside_command.py::test_the_helper_names_what_is_outside_a_command` 的 `using module x` 和 `using assembly x.dll`，拿到的都是 `ps-helper-timeout`，探针各记了一次。
+      - 3.11 第 3 段 1 条失败：`test_m1c2_trusted_policy.py` 的 `"x" | Out-File .pytest.ini`，探针记了一次 `ps-helper-timeout`；这一段的汇总里还有 100 次 `ps-helper-not-ready`，都落在通过的测试里。
+      - 两次矩阵里 4 条超时的失败有 3 条是 `using module`、`using assembly`。PowerShell 解析这两种语句时可能要去找模块或程序集，GitHub 的机器上模块多；这只是推测，没有量。对产品的意思是：这类命令在慢的机器上会是灰色 `ps-helper-timeout`（问），方向是安全的。
+  - CI 里的一次重跑（2026-12-09，使用者选的；已提交并推送：代码 `eb729b9`，记录在其后一个提交，使用者说"提交、推送并重跑"）：`--env-probe-retry`（`tests/env_probe.py`、`tests/conftest.py`），CI 的两组 Windows 测试任务传它，Ubuntu 不传。
+    - 规则：测试的主体失败，而且它运行期间 PowerShell 辅助进程因为时间上的原因拒绝过（`ps-helper-timeout`、`ps-helper-not-ready`、`ps-input-throttled`、`ps-helper-busy`），就再跑一次；两次都失败才算失败，没有第三次。重跑之前先 `psparse.reset()` 再等辅助进程就绪：超时之后辅助进程会按哈希记住那段输入、30 秒内挡住大输入，不清掉的话第二次问的还是缓存。
+    - 不重跑的：通过的测试；没有这类拒绝的失败；只有 `budget:time` 的失败（CI 第二次运行第 4 段那一条可能是这一类，没有记录，先不放进来）；辅助进程崩溃、被禁用、不存在；夹具里的失败；`test_norm_psparse.py`（它故意制造超时）。
+    - 每次重跑都在最后的汇总里列出来（测试名、第一次的拒绝、第二次的结果）；第二次还失败的，报告里多一节说明这是第二次。
+    - 做法：插件自己实现 `pytest_runtest_protocol`，两次都调用 `_pytest.runner.runtestprotocol`（pytest 9.1.1；`pytest-rerunfailures` 也是这样做的，没有加这个依赖）。不带这个参数时走 pytest 自己的流程。
+    - 验证：新测试 `tests/unit/test_r_env_probe_retry.py` 25 条，在子进程里用真的 `EnvProbe` 跑一组替身测试（辅助进程是替身，前 N 次按指定的原因拒绝）；副本里的变异 23 个全部抓到，抓到它们的测试逐个看过，都是对得上的。真实辅助进程：一条一次性的测试用 0.5 毫秒的期限造出真的超时，带参数时第二次通过（`state=ready`）、汇总里列出重跑，只带 `--env-probe` 时失败；这个文件用完删了。本机抽样 14 个测试文件（PowerShell、辅助进程自己的测试、hypothesis、守护进程、安装、浏览器），带与不带参数各跑一遍：都是 2410 passed、8 skipped，带参数时重跑 0 次（碰到 `ps-helper-not-ready` 的通过的测试一遍 2 条、一遍 3 条，都没有重跑）。ruff、mypy、分片检查通过。全量没有跑。
+    - 代价：一条因为机器慢而时过时不过的测试不再让任务失败，所以真有一处"偶尔超过 0.3 秒就判错"的毛病时，只能从汇总里的重跑记录看出来。看矩阵结果时要看 `env-probe rerun:` 那几行。
+  - **教训：重试之前要把被测的东西带的记忆清掉：辅助进程超时之后会记住那段输入并节流，直接再跑一次，第二次拿到的还是"超时"。先问被测对象"失败之后留下了什么状态"。**
+  - **教训：按"上一条测试留下的状态"做判断的插件，要在每条测试开始时自己清状态：被跳过的测试到不了插件的 setup 钩子，会接着用上一条的结果。是变异测试之前自己想到、再由变异确认的。**
   - **教训：矩阵里"每个版本一个任务"写出来不算数，要在每个任务里打印并核对实际用的解释器。`uv run` 会按 `.python-version` 换环境；没跑过的矩阵分支不要标 ✅。**
   - **教训：声明支持的最低 Python 版本，测试的夹具和脚本也要能在它上面跑：`os.path.isjunction` 这类新接口在开发用的版本上看不出来，要等那个版本的任务真的跑起来才报错。本机可以用 `uv run --isolated --python 3.11 pytest <文件>` 试，不动 `.venv`。**
   - **教训：检查浏览器里的登录状态用 `read_page`，不要重新 `navigate`：使用者正在登录页上输入时，重新打开页面会清掉已经输入的内容。**
