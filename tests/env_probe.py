@@ -21,6 +21,14 @@ else is retried: not the other budgets (actions, disk lookups, paths count work,
 helper that crashed or is missing, not a failure in a fixture, not the helper's own tests. Every
 rerun is listed in the session summary, passed or not, so a test that needs its second run often
 shows.
+
+The probe sees this process only. A test that runs ``boundkeep test`` in a child process hands
+the child's output to ``note_child_output``: ``boundkeep test`` prints the reasons under each
+failed case (``why: ps-helper-not-ready``, ``why: budget:time``), and the ones about the machine
+count for the running test as ``child:<reason>``, under the same rules. The first case was run
+48570451121 (2026-12-10): in the child of an e2e test, 36 of the default policy's 1158 cases
+failed on a runner, and the plugin, blind to the child, did not run it again. The helper of this
+process is not reset for a child's reasons: the child starts its own.
 """
 
 from __future__ import annotations
@@ -55,12 +63,52 @@ RETRY_BUDGETS = frozenset({"time"})
 # The helper's own tests swap the shared instance and make it time out on purpose.
 _NEVER_RETRIED_MODULES = ("test_norm_psparse",)
 
+_WHY = "why: "  # how ``boundkeep test`` prints a reason under a failed case (policycli.cmd_test)
+
+
+def _about_the_machine(reason: str) -> bool:
+    return reason.startswith(_ENV_PREFIXES) or reason.startswith("budget:")
+
+
+def _is_timing(reason: str) -> bool:
+    """A reason as the verdict gives it: the helper's (``ps-helper-timeout``) or ``budget:time``."""
+    if reason in RETRY_REASONS:
+        return True
+    return reason.startswith("budget:") and reason[len("budget:") :] in RETRY_BUDGETS
+
+
+def child_reasons(text: str) -> list[str]:
+    """The reasons about the machine that ``boundkeep test`` printed under its failed cases."""
+    found = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(_WHY):
+            reason = stripped[len(_WHY) :].strip()
+            if _about_the_machine(reason):
+                found.append(reason)
+    return found
+
+
+# The probe conftest built for this session, if any (EnvProbe sets it).
+_active: EnvProbe | None = None
+
+
+def note_child_output(text: str) -> None:
+    """A test ran ``boundkeep test`` in a child process: count what the clock did to the child's
+    failed cases for the running test. Nothing happens without a probe."""
+    probe = _active
+    if probe is None:
+        return
+    probe.child.update(child_reasons(text))
+
 
 class EnvProbe:
     def __init__(self, *, retry: bool = False) -> None:
+        global _active
         self.retry = retry
         self.budget: Counter[str] = Counter()
         self.helper: Counter[str] = Counter()
+        self.child: Counter[str] = Counter()
         self.restarts_before: tuple[int, int] | None = None
         self.tests_with_events = 0
         self.totals: Counter[str] = Counter()
@@ -68,7 +116,9 @@ class EnvProbe:
         self._call_failed = False
         self._call_helper: dict[str, int] = {}
         self._call_budget: dict[str, int] = {}
+        self._call_child: dict[str, int] = {}
         self._install()
+        _active = self
 
     def _install(self) -> None:
         probe = self
@@ -104,6 +154,7 @@ class EnvProbe:
     def pytest_runtest_setup(self, item: pytest.Item) -> None:
         self.budget.clear()
         self.helper.clear()
+        self.child.clear()
         self.restarts_before = self._restarts()
         self._forget_call()
 
@@ -111,6 +162,7 @@ class EnvProbe:
         self._call_failed = False
         self._call_helper = {}
         self._call_budget = {}
+        self._call_child = {}
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_makereport(
@@ -123,9 +175,12 @@ class EnvProbe:
         self._call_failed = report.failed
         self._call_helper = dict(self.helper)
         self._call_budget = dict(self.budget)
+        self._call_child = dict(self.child)
         lines = [f"budget overruns: {dict(self.budget)}"] if self.budget else []
         if self.helper:
             lines.append(f"PowerShell helper refusals: {dict(self.helper)}")
+        if self.child:
+            lines.append(f"in a child boundkeep process, failed cases gave: {dict(self.child)}")
         after, before = self._restarts(), self.restarts_before
         if (
             after is not None
@@ -138,6 +193,7 @@ class EnvProbe:
             self.tests_with_events += 1
             self.totals.update(self.budget)
             self.totals.update(self.helper)
+            self.totals.update({f"child:{why}": n for why, n in self.child.items()})
         if lines and report.failed:
             report.sections.append(("boundkeep env-probe", "\n".join(lines)))
 
@@ -145,7 +201,7 @@ class EnvProbe:
 
     def _timing_causes(self, item: pytest.Item) -> dict[str, int]:
         """What the clock did under the test body that just failed (the helper's refusals of
-        timing, ``budget:time``), or nothing."""
+        timing, ``budget:time``, and the same in a child ``boundkeep test``), or nothing."""
         if not self._call_failed:
             return {}
         module = getattr(item, "module", None)
@@ -155,6 +211,9 @@ class EnvProbe:
         for why, n in self._call_budget.items():
             if why in RETRY_BUDGETS:
                 causes[f"budget:{why}"] = n
+        for why, n in self._call_child.items():
+            if _is_timing(why):
+                causes[f"child:{why}"] = n
         return causes
 
     def settle_helper(self) -> None:
@@ -207,7 +266,8 @@ class EnvProbe:
             return
         terminalreporter.write_line(
             f"env-probe: {len(self.reruns)} tests were run a second time "
-            "after a PowerShell helper refusal of timing or a time-budget overrun"
+            "after a PowerShell helper refusal of timing or a time-budget overrun "
+            "(in this process or in a child boundkeep test)"
         )
         for nodeid, first, outcome in self.reruns:
             terminalreporter.write_line(

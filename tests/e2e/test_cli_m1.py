@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from boundkeep.policy import default_policy_text
+from tests import env_probe
 from tests.conftest import REPO_ROOT
 from tests.e2e.test_cli_flow import (  # noqa: F401 - the fixtures
     Machine,
@@ -21,14 +22,34 @@ from tests.e2e.test_cli_flow import (  # noqa: F401 - the fixtures
 pytestmark = pytest.mark.e2e
 
 
+def policy_tests(machine: Machine, *args: str) -> subprocess.CompletedProcess[str]:
+    """``boundkeep test`` in a child process; the env probe hears what the clock did to it.
+
+    On a slow runner the child's PowerShell helper or time budget can fail cases the code gets
+    right (CI run 48570451121: 36 of the default policy's 1158), and the probe cannot see into
+    the child (tests/env_probe.py, ``note_child_output``).
+    """
+    result = machine.cli("test", *args)
+    env_probe.note_child_output(result.stdout)
+    return result
+
+
+def failed_cases(result: subprocess.CompletedProcess[str]) -> str:
+    """The failed cases with their reasons, the summary line and stderr: the whole output of the
+    shipped policies is over 2000 lines, and pytest cuts a long message short."""
+    lines = result.stdout.splitlines()
+    shown = [line for line in lines if line.lstrip().startswith(("[FAIL]", "why: "))]
+    return "\n".join([*shown, *lines[-1:], result.stderr])
+
+
 def test_boundkeep_test_passes_the_shipped_policies_on_both_platforms(machine: Machine) -> None:
     for policy in ("default.yaml", "strict.yaml"):
-        result = machine.cli("test", "--policy", str(REPO_ROOT / "policies" / policy))
-        assert result.returncode == 0, result.stdout + result.stderr
+        result = policy_tests(machine, "--policy", str(REPO_ROOT / "policies" / policy))
+        assert result.returncode == 0, failed_cases(result)
         assert "== platform: windows" in result.stdout
         assert "== platform: posix" in result.stdout
         assert " 0 failed" in result.stdout
-    only = machine.cli("test", "--platform", "posix")
+    only = policy_tests(machine, "--platform", "posix")
     assert "== platform: windows" not in only.stdout
 
 
@@ -43,7 +64,7 @@ def test_boundkeep_test_fails_and_says_which_case_when_a_policy_test_does_not_ho
     assert broken != text
     policy = tmp_path / "p.yaml"
     policy.write_text(broken, encoding="utf-8")
-    result = machine.cli("test", "--policy", str(policy))
+    result = policy_tests(machine, "--policy", str(policy))
     assert result.returncode == 1
     assert "[FAIL]" in result.stdout
     assert "expected allow, got deny" in result.stdout
@@ -52,7 +73,7 @@ def test_boundkeep_test_fails_and_says_which_case_when_a_policy_test_does_not_ho
 def test_boundkeep_test_reports_an_unusable_policy_file(machine: Machine, tmp_path: Path) -> None:
     policy = tmp_path / "bad.yaml"
     policy.write_text("version: 1\nrules:\n  - id: Bad Id\n", encoding="utf-8")
-    result = machine.cli("test", "--policy", str(policy))
+    result = policy_tests(machine, "--policy", str(policy))
     assert result.returncode == 1
     assert "line" in result.stderr
 
@@ -204,7 +225,8 @@ def test_reset_policy_repairs_an_invalid_policy_and_keeps_a_backup(machine: Mach
     assert "Bad Id" not in text
     backups = list((machine.home / "backups").glob("policy*"))
     assert any(b.read_text(encoding="utf-8") == BROKEN_POLICY for b in backups)
-    assert machine.cli("test").returncode == 0  # the repaired policy loads
+    tested = policy_tests(machine)
+    assert tested.returncode == 0, failed_cases(tested)  # the repaired policy loads
 
 
 def test_reset_policy_dry_run_over_an_invalid_policy_reports_and_changes_nothing(
@@ -242,7 +264,7 @@ def test_a_policy_without_tests_does_not_pass_silently(machine: Machine, tmp_pat
     policy = tmp_path / "no-tests.yaml"
     policy.write_text("version: 1\n", encoding="utf-8")
     for platform in ("all", "windows", "posix"):
-        result = machine.cli("test", "--policy", str(policy), "--platform", platform)
+        result = policy_tests(machine, "--policy", str(policy), "--platform", platform)
         assert result.returncode == 1, (platform, result.stdout)
         assert "no test" in result.stderr
 
@@ -252,14 +274,14 @@ def test_an_explicit_platform_with_no_applicable_tests_fails(
 ) -> None:
     policy = tmp_path / "windows-only.yaml"
     policy.write_text(WINDOWS_ONLY_TESTS, encoding="utf-8")
-    posix = machine.cli("test", "--policy", str(policy), "--platform", "posix")
+    posix = policy_tests(machine, "--policy", str(policy), "--platform", "posix")
     assert posix.returncode == 1, posix.stdout
     assert "posix" in posix.stderr
     assert "no test" in posix.stderr
-    windows = machine.cli("test", "--policy", str(policy), "--platform", "windows")
+    windows = policy_tests(machine, "--policy", str(policy), "--platform", "windows")
     assert windows.returncode == 0, windows.stdout + windows.stderr
     assert "1 test(s) run, 0 failed" in windows.stdout
-    both = machine.cli("test", "--policy", str(policy))  # "all": one platform ran something
+    both = policy_tests(machine, "--policy", str(policy))  # "all": one platform ran something
     assert both.returncode == 0, both.stdout + both.stderr
 
 

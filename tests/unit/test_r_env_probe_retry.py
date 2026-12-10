@@ -1,6 +1,7 @@
 """``--env-probe-retry``: one more run for a test that failed while the PowerShell helper refused
 for a reason of timing (tests/env_probe.py; the full CI matrix of 2026-12-09, run 48362126702), or
-while the normalizer ran out of its time budget (``budget:time``; run 48544162609, 2026-12-10).
+while the normalizer ran out of its time budget (``budget:time``; run 48544162609, 2026-12-10),
+here or in a child ``boundkeep test`` whose output the test handed over (run 48570451121).
 
 The probe wraps module functions for the whole process, so it is never built here. A child pytest
 runs a small directory of stand-in tests with the real ``EnvProbe``; the helper is a stand-in
@@ -222,6 +223,66 @@ def test_the_helpers_own_tests_are_left_alone():
     assert reply is not None
 """
 
+# A test that ran ``boundkeep test`` in a child process hands the child's output to the probe
+# (CI run 48570451121). ``child`` writes what policycli.cmd_test prints for one failed case.
+CHILD_CASES = """
+import pytest
+
+from helpers import CALLS, record
+from tests.env_probe import note_child_output
+
+TIMING = [
+    "ps-helper-timeout", "ps-helper-not-ready", "ps-input-throttled", "ps-helper-busy",
+    "budget:time",
+]
+
+
+def child(*reasons):
+    lines = [
+        "== platform: windows (3 rules, 2 tests)",
+        '  [PASS] #1 Bash {"command": "echo why: budget:time"} -> gray',
+        '  [FAIL] #2 PowerShell {"command": "Get-ChildItem"}: expected allow, got gray',
+    ]
+    lines += [f"         why: {reason}" for reason in reasons]
+    lines.append("2 test(s) run, 1 failed")
+    return "\\n".join(lines) + "\\n"
+
+
+@pytest.mark.parametrize("reason", TIMING)
+def test_child_once(reason):
+    record(f"child_once[{reason}]")
+    CALLS[f"child_once[{reason}]"] += 1
+    if CALLS[f"child_once[{reason}]"] == 1:
+        note_child_output(child("normalize-budget-exceeded", reason))
+        assert False
+
+
+def test_child_twice():
+    record("child_twice")
+    note_child_output(child("ps-helper-not-ready"))
+    assert False
+
+
+@pytest.mark.parametrize(
+    "reason", ["ps-helper-crashed", "budget:actions", "normalize-budget-exceeded", "no-secret-read"]
+)
+def test_child_other(reason):
+    record(f"child_other[{reason}]")
+    note_child_output(child(reason))
+    assert False
+
+
+def test_child_timing_and_passing():
+    record("child_passing")
+    note_child_output(child("ps-helper-timeout"))
+
+
+def test_child_says_nothing_and_fails():
+    record("child_silent")
+    note_child_output("")
+    assert False
+"""
+
 
 @dataclass(frozen=True)
 class Run:
@@ -250,6 +311,7 @@ def _run(directory: Path, *, retry: bool) -> Run:
     (directory / "test_cases.py").write_text(CASES, encoding="utf-8")
     (directory / "test_ordered.py").write_text(ORDERED_CASES, encoding="utf-8")
     (directory / "test_norm_psparse.py").write_text(HELPER_OWN, encoding="utf-8")
+    (directory / "test_child.py").write_text(CHILD_CASES, encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", "--rootdir", "."],
         cwd=directory,
@@ -276,6 +338,8 @@ def plain(tmp_path_factory: pytest.TempPathFactory) -> Run:
 
 TIMING = ["ps-helper-timeout", "ps-helper-not-ready", "ps-input-throttled", "ps-helper-busy"]
 OTHER = ["ps-helper-crashed", "ps-helper-disabled", "ps-helper-unavailable", "ps-helper-error"]
+CHILD_TIMING = [*TIMING, "budget:time"]
+CHILD_OTHER = ["ps-helper-crashed", "budget:actions", "normalize-budget-exceeded", "no-secret-read"]
 
 
 def test_the_stand_in_tests_ran(retried: Run, plain: Run) -> None:
@@ -412,11 +476,12 @@ def test_the_helpers_own_tests_are_never_run_again(retried: Run) -> None:
 def test_the_helper_is_settled_once_before_every_second_run_it_caused(retried: Run) -> None:
     reruns = [line for line in retried.out.splitlines() if line.startswith("env-probe rerun:")]
     # helper: four reasons once, refused_twice, with_fixtures, the ordered one, time_and_helper;
-    # time budget alone: time_budget_once, time_budget_twice
-    assert len(reruns) == 10, reruns
+    # time budget alone: time_budget_once, time_budget_twice; a child: five reasons once,
+    # child_twice (no settle for a child: it starts its own helper)
+    assert len(reruns) == 16, reruns
     assert retried.ran("settle") == 8
-    assert "env-probe: 10 tests were run a second time" in retried.out
-    assert "or a time-budget overrun" in retried.out
+    assert "env-probe: 16 tests were run a second time" in retried.out
+    assert "or a time-budget overrun (in this process or in a child boundkeep test)" in retried.out
     for index, line in enumerate(retried.log):
         if line == "settle":
             assert index > 0
@@ -426,18 +491,64 @@ def test_the_helper_is_settled_once_before_every_second_run_it_caused(retried: R
     assert retried.log[at : at + 3] == ["refused_twice", "settle", "refused_twice"]
 
 
+@pytest.mark.parametrize("reason", CHILD_TIMING)
+def test_a_child_failing_once_for_timing_runs_the_test_again_without_settling_this_helper(
+    retried: Run, reason: str
+) -> None:
+    name = f"child_once[{reason}]"
+    assert retried.ran(name) == 2
+    assert retried.outcome(f"test_child_once[{reason}]") == "PASSED"
+    # only the reason about the clock: normalize-budget-exceeded came with it and is not counted
+    assert (
+        f"env-probe rerun: test_child.py::test_child_once[{reason}]: "
+        f"first run {{'child:{reason}': 1}}, then passed"
+    ) in retried.out
+    at = retried.log.index(name)
+    assert retried.log[at : at + 2] == [name, name]
+
+
+def test_a_child_failing_twice_is_a_failure(retried: Run) -> None:
+    assert retried.ran("child_twice") == 2
+    assert retried.outcome("test_child_twice") == "FAILED"
+    assert (
+        "env-probe rerun: test_child.py::test_child_twice: "
+        "first run {'child:ps-helper-not-ready': 1}, then failed again"
+    ) in retried.out
+
+
+@pytest.mark.parametrize("reason", CHILD_OTHER)
+def test_a_child_reason_not_about_the_clock_is_not_run_again(retried: Run, reason: str) -> None:
+    assert retried.ran(f"child_other[{reason}]") == 1
+    assert retried.outcome(f"test_child_other[{reason}]") == "FAILED"
+
+
+def test_a_child_is_not_run_again_under_a_passing_test_or_when_it_said_nothing(
+    retried: Run,
+) -> None:
+    assert retried.ran("child_passing") == 1
+    assert retried.outcome("test_child_timing_and_passing") == "PASSED"
+    assert retried.ran("child_silent") == 1
+    assert retried.outcome("test_child_says_nothing_and_fails") == "FAILED"
+
+
 def test_without_the_flag_nothing_is_run_again(plain: Run) -> None:
     assert plain.ran("settle") == 0
     for reason in TIMING:
         assert plain.ran(f"refused_once[{reason}]") == 1
         assert plain.outcome(f"test_refused_once[{reason}]") == "FAILED"
+    for reason in CHILD_TIMING:
+        assert plain.ran(f"child_once[{reason}]") == 1
+        assert plain.outcome(f"test_child_once[{reason}]") == "FAILED"
     assert plain.ran("refused_twice") == 1
     assert plain.ran("with_fixtures fresh=[] tmp_empty=True") == 1
     assert "were run a second time" not in plain.out
     assert "env-probe rerun" not in plain.out
-    # the probe's own report is still there
+    # the probe's own report is still there, a child's reasons about the machine included
     assert "boundkeep env-probe" in plain.out
     assert "PowerShell helper refusals: {'ps-helper-timeout': 1}" in plain.out
+    assert "in a child boundkeep process, failed cases gave: {'ps-helper-crashed': 1}" in plain.out
+    assert "in a child boundkeep process, failed cases gave: {'budget:time': 1}" in plain.out
+    assert "'child:ps-helper-not-ready': " in plain.out  # in the session's totals
 
 
 def test_the_retried_reasons_are_the_four_of_timing() -> None:
@@ -445,6 +556,96 @@ def test_the_retried_reasons_are_the_four_of_timing() -> None:
 
     assert set(RETRY_REASONS) == set(TIMING)
     assert set(RETRY_BUDGETS) == {"time"}
+
+
+CHILD_OUTPUT = """\
+== platform: windows (3 rules, 4 tests)
+  [PASS] #1 Bash {"command": "echo why: budget:time"} -> gray
+  [FAIL] #2 PowerShell {"command": "Get-ChildItem"}: expected allow, got gray
+         why: ps-helper-not-ready
+  [FAIL] #3 Bash {"command": "ls"}: expected allow, got gray
+         why: normalize-budget-exceeded
+         why: budget:time
+  [FAIL] #4 Bash {"command": "cat .env"}: expected allow, got deny
+         why: no-secret-read
+3 test(s) run, 3 failed
+"""
+
+
+def test_a_childs_reasons_about_the_machine_are_read_from_under_its_failed_cases() -> None:
+    from tests.env_probe import child_reasons
+
+    assert child_reasons(CHILD_OUTPUT) == ["ps-helper-not-ready", "budget:time"]
+    assert child_reasons("") == []
+
+
+def test_without_a_probe_a_childs_output_goes_nowhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tests.env_probe as env_probe
+
+    monkeypatch.setattr(env_probe, "_active", None)
+    env_probe.note_child_output(CHILD_OUTPUT)  # nothing to count it for, and no error
+
+
+def test_a_childs_reasons_go_to_the_probe_of_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+    from collections import Counter
+
+    import tests.env_probe as env_probe
+
+    holder = types.SimpleNamespace(child=Counter({"budget:time": 1}))
+    monkeypatch.setattr(env_probe, "_active", holder)
+    env_probe.note_child_output(CHILD_OUTPUT)
+    assert holder.child == Counter({"budget:time": 2, "ps-helper-not-ready": 1})
+
+
+ONE_CASE_POLICY = """\
+version: 1
+rules:
+  - id: allow-ls
+    tool: [Bash]
+    match: { program: ls }
+    action: allow
+    reason: listing is fine
+tests:
+  - { tool: Bash, input: { command: "ls" }, expect: allow }
+"""
+
+
+def test_the_reasons_are_read_from_what_boundkeep_test_really_prints(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    import argparse
+
+    from boundkeep import policycli
+    from boundkeep.normalize import event
+    from tests.env_probe import child_reasons
+
+    policy = tmp_path / "one.yaml"
+    policy.write_text(ONE_CASE_POLICY, encoding="utf-8")
+    args = argparse.Namespace(policy=str(policy), platform="posix")
+    assert policycli.cmd_test(args) == 0
+    assert child_reasons(capsys.readouterr().out) == []
+    monkeypatch.setattr(event, "TIME_BUDGET_S", 0.0)  # the normalizer runs out at once: gray
+    assert policycli.cmd_test(args) == 1
+    out = capsys.readouterr().out
+    assert "[FAIL]" in out
+    assert child_reasons(out) == ["budget:time"]
+
+
+def test_every_child_boundkeep_test_hands_its_output_to_the_probe() -> None:
+    """A test that runs ``boundkeep test`` in a child goes through ``policy_tests``
+    (tests/e2e/test_cli_m1.py), or the probe never hears about the child's clock."""
+    calls = re.compile(r'\.cli\(\s*"test"|"boundkeep",\s*"test"')
+    found = {}
+    for path in (REPO_ROOT / "tests").rglob("*.py"):
+        hits = calls.findall(path.read_text(encoding="utf-8"))
+        if hits:
+            found[path.relative_to(REPO_ROOT).as_posix()] = len(hits)
+    assert found == {"tests/e2e/test_cli_m1.py": 1}  # the one in policy_tests
+    module = (REPO_ROOT / "tests" / "e2e" / "test_cli_m1.py").read_text(encoding="utf-8")
+    body = module.split("def policy_tests(", 1)[1].split("\ndef ", 1)[0]
+    assert 'cli("test", *args)' in body  # without the dot: this file must not match itself
+    assert "env_probe.note_child_output(result.stdout)" in body
 
 
 class _Config:
