@@ -1,5 +1,6 @@
 """``--env-probe-retry``: one more run for a test that failed while the PowerShell helper refused
-for a reason of timing (tests/env_probe.py; the full CI matrix of 2026-12-09, run 48362126702).
+for a reason of timing (tests/env_probe.py; the full CI matrix of 2026-12-09, run 48362126702), or
+while the normalizer ran out of its time budget (``budget:time``; run 48544162609, 2026-12-10).
 
 The probe wraps module functions for the whole process, so it is never built here. A child pytest
 runs a small directory of stand-in tests with the real ``EnvProbe``; the helper is a stand-in
@@ -72,9 +73,9 @@ CASES = """
 import pytest
 
 from boundkeep.normalize import event, psparse
-from helpers import record
+from helpers import CALLS, record
 
-TIMING = ["ps-helper-timeout", "ps-helper-not-ready", "ps-input-throttled", "ps-helper-busy"]
+TIMING =["ps-helper-timeout", "ps-helper-not-ready", "ps-input-throttled", "ps-helper-busy"]
 OTHER = ["ps-helper-crashed", "ps-helper-disabled", "ps-helper-unavailable", "ps-helper-error"]
 
 
@@ -110,13 +111,45 @@ def test_refused_for_another_reason(reason):
     assert parsed(f"{reason}:1#other")
 
 
-def test_time_budget_only():
-    record("time_budget_only")
+def over_budget(why):
     try:
-        raise event._BudgetExceeded("time")
+        raise event._BudgetExceeded(why)
     except event._BudgetExceeded:
         pass
+
+
+def test_time_budget_once():
+    record("time_budget_once")
+    CALLS["time_budget_once"] += 1
+    if CALLS["time_budget_once"] == 1:
+        over_budget("time")
+        assert False
+
+
+def test_time_budget_twice():
+    record("time_budget_twice")
+    over_budget("time")
     assert False
+
+
+@pytest.mark.parametrize("why", ["actions", "disk-lookups", "paths"])
+def test_another_budget(why):
+    record(f"another_budget[{why}]")
+    over_budget(why)
+    assert False
+
+
+def test_time_budget_and_a_helper_refusal():
+    record("time_and_helper")
+    CALLS["time_and_helper"] += 1
+    if CALLS["time_and_helper"] == 1:
+        over_budget("time")
+    assert parsed("ps-helper-busy:1#both")
+
+
+def test_time_budget_and_passing():
+    record("time_budget_passing")
+    over_budget("time")
 
 
 @pytest.fixture(scope="module")
@@ -288,9 +321,52 @@ def test_a_refusal_that_is_not_about_timing_is_not_run_again(retried: Run, reaso
     assert retried.outcome(f"test_refused_for_another_reason[{reason}]") == "FAILED"
 
 
-def test_a_time_budget_overrun_alone_is_not_run_again(retried: Run) -> None:
-    assert retried.ran("time_budget_only") == 1
-    assert retried.outcome("test_time_budget_only") == "FAILED"
+def test_a_time_budget_overrun_once_passes_on_the_second_run(retried: Run) -> None:
+    assert retried.ran("time_budget_once") == 2
+    assert retried.outcome("test_time_budget_once") == "PASSED"
+    assert (
+        "env-probe rerun: test_cases.py::test_time_budget_once: "
+        "first run {'budget:time': 1}, then passed"
+    ) in retried.out
+
+
+def test_a_time_budget_overrun_twice_is_a_failure(retried: Run) -> None:
+    assert retried.ran("time_budget_twice") == 2
+    assert retried.outcome("test_time_budget_twice") == "FAILED"
+    assert (
+        "env-probe rerun: test_cases.py::test_time_budget_twice: "
+        "first run {'budget:time': 1}, then failed again"
+    ) in retried.out
+    assert "the first failed too, with {'budget:time': 1}" in retried.out
+
+
+@pytest.mark.parametrize("why", ["actions", "disk-lookups", "paths"])
+def test_a_budget_that_counts_work_is_not_run_again(retried: Run, why: str) -> None:
+    assert retried.ran(f"another_budget[{why}]") == 1
+    assert retried.outcome(f"test_another_budget[{why}]") == "FAILED"
+
+
+def test_a_time_budget_overrun_under_a_passing_test_is_not_run_again(retried: Run) -> None:
+    assert retried.ran("time_budget_passing") == 1
+    assert retried.outcome("test_time_budget_and_passing") == "PASSED"
+
+
+def test_both_causes_are_named_and_the_helper_is_settled(retried: Run) -> None:
+    assert retried.ran("time_and_helper") == 2
+    assert retried.outcome("test_time_budget_and_a_helper_refusal") == "PASSED"
+    assert (
+        "env-probe rerun: test_cases.py::test_time_budget_and_a_helper_refusal: "
+        "first run {'ps-helper-busy': 1, 'budget:time': 1}, then passed"
+    ) in retried.out
+    at = retried.log.index("time_and_helper")
+    assert retried.log[at : at + 3] == ["time_and_helper", "settle", "time_and_helper"]
+
+
+def test_a_time_budget_rerun_does_not_reset_the_helper(retried: Run) -> None:
+    at = retried.log.index("time_budget_once")
+    assert retried.log[at : at + 2] == ["time_budget_once", "time_budget_once"]
+    at = retried.log.index("time_budget_twice")
+    assert retried.log[at : at + 2] == ["time_budget_twice", "time_budget_twice"]
 
 
 def test_the_second_run_gets_fresh_function_fixtures_and_keeps_the_module_ones(
@@ -333,12 +409,14 @@ def test_the_helpers_own_tests_are_never_run_again(retried: Run) -> None:
     assert retried.outcome("test_the_helpers_own_tests_are_left_alone") == "FAILED"
 
 
-def test_the_helper_is_settled_once_before_every_second_run(retried: Run) -> None:
+def test_the_helper_is_settled_once_before_every_second_run_it_caused(retried: Run) -> None:
     reruns = [line for line in retried.out.splitlines() if line.startswith("env-probe rerun:")]
-    # four reasons once, refused_twice, with_fixtures, the ordered one
-    assert len(reruns) == 7, reruns
-    assert retried.ran("settle") == 7
-    assert "env-probe: 7 tests were run a second time" in retried.out
+    # helper: four reasons once, refused_twice, with_fixtures, the ordered one, time_and_helper;
+    # time budget alone: time_budget_once, time_budget_twice
+    assert len(reruns) == 10, reruns
+    assert retried.ran("settle") == 8
+    assert "env-probe: 10 tests were run a second time" in retried.out
+    assert "or a time-budget overrun" in retried.out
     for index, line in enumerate(retried.log):
         if line == "settle":
             assert index > 0
@@ -363,9 +441,10 @@ def test_without_the_flag_nothing_is_run_again(plain: Run) -> None:
 
 
 def test_the_retried_reasons_are_the_four_of_timing() -> None:
-    from tests.env_probe import RETRY_REASONS  # importing it builds no probe
+    from tests.env_probe import RETRY_BUDGETS, RETRY_REASONS  # importing them builds no probe
 
     assert set(RETRY_REASONS) == set(TIMING)
+    assert set(RETRY_BUDGETS) == {"time"}
 
 
 class _Config:

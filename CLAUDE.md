@@ -1058,6 +1058,10 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - R-A2：`uninstall` 最后一行照实说开着的会话几秒内就不再运行 hook、不用重启、已不受保护。
     - README 安装一节写明项目级安装的范围和 `--scope user`。
     - 新测试 `test_r_acceptance_fixes.py` 11 条（改之前 8 条失败）；`test_pipeline.py` 钉 100 的一条改成 300。相关 30 个测试文件 4756 passed；`boundkeep test` 1158 / 0、342 / 0；评测冒烟 0 处不同；ruff、mypy 通过。全量没有跑，真实宿主里没有重跑。
+    - 推送触发的 CI（运行 48544162609，3.12）：lint、依赖审计、评测冒烟和 Windows 第 2、4 段通过；第 3 段 11014 passed、1 failed：`test_m3a_rev38_review_fixes.py::test_a_glob_match_unsure_of_its_reading_is_walked[junction-True-Bash-grep -r made ???]` 要 deny、得到 ask，探针在它下面记了一次 `budget:time`（归一化的 0.25 秒预算在 GitHub 机器上用完，判成灰色）。和这次改动无关（只改显示的理由文字）：本机这个文件 27 passed，这一条单独跑 5 次都过，上一次完整矩阵三个版本也都过。CI 里的重跑只管辅助进程的超时，`budget:time` 是当时有意不放进来的，所以没有重跑。这是第一次有记录的 `budget:time` 失败。开发 agent 等这次运行结束后单独重跑了这个任务（`gh run rerun --job`）：11015 passed、0 failed，整个运行变成通过，`02f4ef8` 有了一次通过的 CI。CI 重跑要不要也覆盖 `budget:time`，使用者选了覆盖（"也覆盖这一类"）。
+  - CI 的重跑也覆盖 `budget:time`（2026-12-10；`tests/env_probe.py`）：测试主体失败、运行期间归一化用完了时间预算（`_BudgetExceeded("time")`，`RETRY_BUDGETS`）也重跑一次，汇总里记成 `budget:time`；只有这一种原因时不重置辅助进程（没有要清的状态）。别的预算（actions、disk-lookups、paths）数的是工作量，任何机器上都一样，照旧不重跑。工作流不用改，参数还是 `--env-probe-retry`。
+    - 测试：`test_r_env_probe_retry.py` 由 25 条变成 32 条（一次超时后通过、两次超时算失败、三种计数预算不重跑、通过的测试不重跑、两种原因一起时都列出并重置辅助进程、只有超时时不重置）。变异 17 个抓到 15 个，2 个等价（`_forget_call` 清 `_call_budget`、第二次运行前再清一次：这些状态总和"主体失败"在同一处写入，每条测试的 setup 也会清）。
+    - 真实路径：一次性测试把 `event.TIME_BUDGET_S` 设成 0 造出真的 `budget:time`，带参数时重跑通过并列进汇总，只带 `--env-probe` 时失败；用完删了。顺带看到：`cat .env` 在超时之后仍判拒绝（能确定的拒绝保留），所以造失败时要用一条不靠拒绝的断言。本机抽样 14 个测试文件，带与不带参数都是 2417 passed、8 skipped，带参数时重跑 0 次；ruff、格式检查通过。还没提交，也没在 GitHub 上跑过。
   - **教训：显示上限和存储上限不一致时，用户看到的是截断的那一个：schema 允许规则理由 300 个字符，hook 输出只给 100，评测结果里存的却是完整的，测试和评测都看不出来，要在真实宿主里看模型转述的原话才发现。**
   - **教训：使用者有 Claude Code 会话开着时，不要卸载、重装或停常驻进程；要做就先请使用者关掉会话，做完明确说"可以开始"。Claude Code 会在开着的会话里立即应用 hook 的增删，中间那几秒会话完全没有保护。**
     - 两个发现，都没有修：R-A1，7 条默认规则（strict 5 条）的理由超过 `PART_CHARS`（100），hook 输出里被截断（"…change the ga..."），`pipeline.py` 那行"规则的理由放得下"的注释不成立了；文档缺口，README 只在安装命令的注释里带了一句项目级安装，没有明说在别的文件夹（含上一级）打开的会话完全没有保护（`docs/platforms.md`、`docs/threat-model.md` 也没写）。
