@@ -66,7 +66,7 @@
 |---|---|---|
 | 从零安装，跑通 init → 拦一次 → 看日志 → uninstall 后 `settings.json` 与安装前逐字节相同 | `scripts/check_clean_install.py`（第 4 节）；逐字节相同靠规格修订 67 | ✅（用 hook 事件模拟 Claude Code，没有真实会话） |
 | 没有任何 LLM 密钥的环境 | 检查脚本只给最小的环境，不带任何密钥 | ✅ |
-| 每个声明支持的平台与宿主各跑一遍（含 Windows 只有 PowerShell 的会话） | Windows 11 的 VS Code 扩展与交互式 CLI | ⛔ 用发布的 wheel 在真实 Claude Code 里走一遍：使用者做 |
+| 每个声明支持的平台与宿主各跑一遍（含 Windows 只有 PowerShell 的会话） | Windows 11 的 VS Code 扩展与交互式 CLI。2026-12-10（第 9 节第 5 步）用 `5f58cf8` 构建的 wheel（新的 3.12 环境，项目级安装）在真实宿主里各走一遍，`docs/manual-acceptance-r.md`：VS Code 扩展（推断 2.1.341，权限模式 default）和 CLI（2.1.335，权限模式 auto 和 manual 各一遍）里 6 步的判决都和预期一致（1 放行、4 拒绝、1 问；问的那一步在扩展里拒绝、在 CLI 里允许，文件的有无都对）；`uninstall` 之后 settings 逐字节相同。CLI 第一次开在了上一级目录，没有保护，作废重做（项目级安装的已知限制，README 没有明说）。发现 R-A1：7 条默认规则的理由超过每段 100 个字符的上限，hook 输出里被截断（显示问题，没有修）；R-A2：`uninstall` 叫使用者重启会话才停用 hook，实测开着的会话约 1 秒内就失去保护（提示信息，没有修）。manual 模式的第一次做在开发 agent 卸载、重装的间隙里，前三步没有 hook，作废重做 | ✅（Windows 11，两个宿主） |
 
 ## 6. 仓库元数据（§17）
 
@@ -109,7 +109,7 @@
 
 发布之前（都由使用者做）：
 
-2026-12-09 使用者说"你来进行上述操作"，开发 agent 做了其中四件：建好了 `pypi` 环境（第 2 步）、打开了私密漏洞报告、填了简介和 topics、手动启动了完整的 CI 矩阵（第 4 步，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)；它查出矩阵自己的一个错，改后重跑是[运行 48362126702](https://github.com/JiachengWu591/boundkeep/actions/runs/48362126702)，那次还有两处没过，改了之后第四次运行（2026-12-10，[运行 48497050838](https://github.com/JiachengWu591/boundkeep/actions/runs/48497050838)）整个通过，经过在第 4 节"Python 版本矩阵"一行）。第 1 步随后也做了（使用者自己登录）。没有做的：第 5 步（真实的 Claude Code 会话是使用者的）、第 6、7 步（要等第 5 步；上传 PyPI 不能撤回）。
+2026-12-09 使用者说"你来进行上述操作"，开发 agent 做了其中四件：建好了 `pypi` 环境（第 2 步）、打开了私密漏洞报告、填了简介和 topics、手动启动了完整的 CI 矩阵（第 4 步，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)；它查出矩阵自己的一个错，改后重跑是[运行 48362126702](https://github.com/JiachengWu591/boundkeep/actions/runs/48362126702)，那次还有两处没过，改了之后第四次运行（2026-12-10，[运行 48497050838](https://github.com/JiachengWu591/boundkeep/actions/runs/48497050838)）整个通过，经过在第 4 节"Python 版本矩阵"一行）。第 1 步随后也做了（使用者自己登录）。没有做的：第 5 步（真实的 Claude Code 会话是使用者的）、第 6、7 步（要等第 5 步；上传 PyPI 不能撤回）。第 5 步 2026-12-10 做完了（第 5 节，`docs/manual-acceptance-r.md`：开发 agent 准备环境、核对日志、卸载，使用者在两个宿主里操作）；剩第 6、7 步。
 
 1. **PyPI 登记可信发布者。** 登录 pypi.org，在账户的 Publishing 页添加一个待定的发布者（pending publisher，GitHub）：项目名 `boundkeep`，所有者和仓库名照 GitHub 上的写，工作流文件名 `release.yml`，环境名 `pypi`。（已登记，2026-12-09：使用者登录，开发 agent 在内置浏览器里填表、经使用者看过后提交；页面的 Pending publishers 里列出了 `boundkeep`、GitHub、`release.yml`、`pypi`。）**登记不占住项目名**：PyPI 的页面写明，项目建出来之前，别人仍可以先建同名项目，包括用他们自己的待定发布者。所以登记之后不要拖太久再发布。这里原来写的"项目名这时才被占住"是错的。规格 §16 第 15 条记的可用性是 2026-10-04 查的。
 2. **GitHub 建环境。** 仓库的 Settings → Environments 新建 `pypi`，把自己设为必需的审批人。这样上传之前工作流会停下来等一次批准。（已建好：审批人是仓库所有者，允许自己批准；只有 `v*` 的标签能部署到这个环境。）
