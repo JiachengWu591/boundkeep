@@ -1064,13 +1064,14 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 真实路径：一次性测试把 `event.TIME_BUDGET_S` 设成 0 造出真的 `budget:time`，带参数时重跑通过并列进汇总，只带 `--env-probe` 时失败；用完删了。顺带看到：`cat .env` 在超时之后仍判拒绝（能确定的拒绝保留），所以造失败时要用一条不靠拒绝的断言。本机抽样 14 个测试文件，带与不带参数都是 2417 passed、8 skipped，带参数时重跑 0 次；ruff、格式检查通过。已提交并推送（`1f53952`，测试与 CLAUDE.md 在同一个提交里）。
     - 推送触发的 CI（2026-12-10，运行 48570451121，3.12）：lint、评测冒烟、依赖审计、Windows 第 1 到 3 段通过；Ubuntu 第 2、3 段照旧失败（只供参考）。**Windows 第 4 段 1 条失败**：`tests/e2e/test_cli_m1.py::test_reset_policy_repairs_an_invalid_policy_and_keeps_a_backup` 在子进程里跑 `boundkeep test`，1158 条里 36 条失败，退出码 1。断言只显示截断了的输出，看不到是哪 36 条。同一个测试在之前几次运行里都通过，这次的提交只改了测试插件，推测又是机器慢：子进程里的辅助进程超时或重启、或撞到时间预算。插件的重跑看不到子进程，所以没有重跑（汇总里重跑 0 次；探针在进程内看到 5 次 `budget:time`，都没有让测试失败）。
     - 本机核对过：辅助进程没就绪时，`boundkeep test` 的 `[FAIL]` 行下面写 `why: ps-helper-not-ready`，所以子进程里的这类失败能按原因认出来。
-  - 子进程里的 `boundkeep test` 也照同样的规则重跑（2026-12-10，使用者说"先改测试"；只改测试，没有提交）：
+  - 子进程里的 `boundkeep test` 也照同样的规则重跑（2026-12-10，使用者说"先改测试"，之后说"提交并推送"；只改测试；已提交并推送，测试 `b132a94`，CLAUDE.md `848cf60`）：
     - `tests/env_probe.py`：`child_reasons` 从 `boundkeep test` 的输出里取失败用例下面 `why:` 行里与机器有关的原因（`ps-helper-*`、`ps-input-throttled`、`budget:*`）；`note_child_output` 把它们记到这次会话的探针上（`_active`，`EnvProbe` 建的时候设），没有探针时什么都不做。失败的测试里只要有辅助进程的计时拒绝或 `budget:time`，就照原来的规则重跑一次，汇总里记成 `child:<原因>`；子进程自己启动辅助进程，所以不重置本进程的。报告多一行"in a child boundkeep process, failed cases gave: …"，总数里也有。
     - `tests/e2e/test_cli_m1.py`：九处 `boundkeep test` 都经过 `policy_tests`（跑子进程，再交给探针）；断言信息改用 `failed_cases`，只列失败的用例、原因、汇总行和 stderr（原来的信息被截断，看不到是哪 36 条）。
     - 测试：`test_r_env_probe_retry.py` 由 32 条变成 48 条：子进程的五种计时原因一次后通过（不重置辅助进程）、两次算失败、四种别的原因不重跑、通过的测试和什么都没说的子进程不重跑、不带参数时不重跑但报告里有；在本进程里用真的 `policycli.cmd_test`（时间预算设成 0）核对取原因的写法；另有一条守卫：`tests/` 里跑 `boundkeep test` 子进程的只有 `policy_tests` 一处。
     - 真实路径：一次性 e2e 测试让子进程第一次用完时间预算（子进程 `PYTHONPATH` 里的 `sitecustomize`，标记文件放在会话级临时目录），带 `--env-probe-retry` 时重跑后通过并列进汇总，只带 `--env-probe` 时失败、信息里是那条失败的用例和它的原因；用完删了。
     - 变异 15 个，14 个抓到，每个都由为它写的那条测试单独抓到；1 个等价（`_forget_call` 不清 `_call_child`：它只在"主体失败"为真时被读，两者在同一处写入）。另一个自己写错的变异（在任意位置找 `why: ` 却仍按前缀切）换成正常写法后抓到。ruff 通过；mypy 对这三个文件的 5 条错误 HEAD 上就有。
-    - 带 CI 的两个参数跑全部 e2e 测试和 `test_r_*.py`：308 passed，重跑 0 次（探针记到的 1 次 `time` 是那条把时间预算设成 0 的新测试）。全量没有跑，GitHub 上也还没跑。
+    - 带 CI 的两个参数跑全部 e2e 测试和 `test_r_*.py`：308 passed，重跑 0 次（探针记到的 1 次 `time` 是那条把时间预算设成 0 的新测试）。全量没有跑。
+    - 推送触发的 CI（2026-12-10，运行 48595015742，`848cf60`，3.12）：通过。lint、评测冒烟、依赖审计通过；Windows 四段 4839、7877、11015、9318 passed，0 failed；Ubuntu 第 2、3 段照旧失败（23、6 条，只供参考）。四段的重跑都是 0 次，汇总里没有 `child:` 开头的原因：这次第 4 段的子进程没有失败，新的重跑没有真正起作用过。探针在进程内看到的 `time` 第 2、3、4 段分别 5、14、5 次，`ps-helper-not-ready` 第 2 段 2 次，都没有让测试失败。
   - **教训：显示上限和存储上限不一致时，用户看到的是截断的那一个：schema 允许规则理由 300 个字符，hook 输出只给 100，评测结果里存的却是完整的，测试和评测都看不出来，要在真实宿主里看模型转述的原话才发现。**
   - **教训：使用者有 Claude Code 会话开着时，不要卸载、重装或停常驻进程；要做就先请使用者关掉会话，做完明确说"可以开始"。Claude Code 会在开着的会话里立即应用 hook 的增删，中间那几秒会话完全没有保护。**
     - 两个发现，都没有修：R-A1，7 条默认规则（strict 5 条）的理由超过 `PART_CHARS`（100），hook 输出里被截断（"…change the ga..."），`pipeline.py` 那行"规则的理由放得下"的注释不成立了；文档缺口，README 只在安装命令的注释里带了一句项目级安装，没有明说在别的文件夹（含上一级）打开的会话完全没有保护（`docs/platforms.md`、`docs/threat-model.md` 也没写）。
