@@ -796,7 +796,7 @@ class PsHelper:
             delay = max(at - self._clock(), 0.0)
             timer: threading.Timer | None = None
             if delay > 0:
-                timer = threading.Timer(delay + 0.01, self._maybe_start)
+                timer = threading.Timer(delay + 0.01, self._on_wake)
                 timer.daemon = True
             old, self._wake = self._wake, timer
         if old is not None:
@@ -805,6 +805,17 @@ class PsHelper:
             self._maybe_start()
         else:
             timer.start()
+
+    def _on_wake(self) -> None:
+        """The wake-up timer fired: start now, or wait again if the clock still says it is early.
+
+        A timer can fire while the clock still reads a little before the time it was set for:
+        ``time.monotonic`` on Windows before Python 3.13 moves in steps of 15.6 ms, more than the
+        timer's 10 ms of slack. Without waiting again nobody would start the helper until the next
+        request came (CI run 48757396280; about 1 idle crash in 300 on Python 3.12 here).
+        """
+        if self._maybe_start():
+            self._schedule_start()
 
     def _on_child_exit(self, child: _Child) -> None:
         """Reader-thread callback: the serving child's stdout ended and nobody killed it on purpose.
@@ -828,23 +839,31 @@ class PsHelper:
             or self._clock() - child.started >= self._recycle_after_s
         )
 
-    def _maybe_start(self) -> None:
-        """Start a (replacement) child in the background when one is wanted and allowed now."""
+    def _maybe_start(self) -> bool:
+        """Start a (replacement) child in the background when one is wanted and allowed now.
+
+        Returns True when one is wanted but its time has not come yet (the back-off, the breaker's
+        cool-down or the unavailable state's retry), so that the wake-up timer waits again.
+        """
         with self._lock:
             self._refresh_locked(self._clock())
-            if self._closed or self._disabled or self._unavailable is not None:
-                return
+            if self._closed:
+                return False
+            if self._disabled or self._unavailable is not None:
+                return True
             child = self._child
             if child is not None and not child.alive():
                 # It died while idle: that is a crash, counted like one.
                 self._child = child = None
                 self._fail_locked()
-            if self._starting or self._disabled:
-                return
+            if self._starting:
+                return False
+            if self._disabled:
+                return True
             if child is not None and not self._needs_recycle(child):
-                return
+                return False
             if self._clock() < self._next_start:
-                return
+                return True
             self._starting = True
             gen = self._gen
         try:
@@ -853,6 +872,7 @@ class PsHelper:
             ).start()
         except Exception:  # noqa: BLE001 - cannot start a thread: count it like a failed start
             self._start_failed(gen, None)
+        return False
 
     def _start_worker(self, gen: int) -> None:
         began = time.perf_counter()
