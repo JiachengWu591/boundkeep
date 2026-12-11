@@ -940,7 +940,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 已经装好的策略文件不会自己加上 `web`：用 `boundkeep init --reset-policy` 或自己加。
   - **教训：Bash 的 heredoc 里写 Python 时，`'\\x00'` 被减半成 `'\x00'`，文件里写进了真的 NUL 字节（`grep` 报"Binary file matches"才发现）。含反斜杠的脚本用 Write 工具写；双引号里的反引号也会被执行。**
   - **教训：`textContent` 挡得住 HTML，挡不住显示欺骗：方向控制字符和从右到左的字母都能让屏幕上的顺序和执行的顺序不同。检查"显示的是不是执行的"，要按每个字符在屏幕上的位置量，不能只比文字。**
-- **发布准备（R）进行中，规格修订 67、68；0.1.0 已于 2026-12-11 发布（本条末尾）**（2026-12-08 到 12-09，已提交并推送：代码 `5bb16d1`，文档在其后一个提交，未打标签；使用者说"先做 R"，之后说"提交并推送"；清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`）：
+- **发布准备（R），已完成：0.1.0 已于 2026-12-11 发布；规格修订 67、68、69（发布与收尾见本条末尾）**（2026-12-08 到 12-09，已提交并推送：代码 `5bb16d1`，文档在其后一个提交，未打标签；使用者说"先做 R"，之后说"提交并推送"；清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`）：
   - 使用者定的：第一个版本 `0.1.0`；只读 Web 查看器随版本发布（`boundkeep[web]`）；漏洞报告走 GitHub 私密报告；卸载按原样写回；H-3 剩下的部分、M-7、收口时推迟的中危列为已知残余（`docs/threat-model.md` §5）；M-2 加大小上限。
   - 修订 67：`init` 在安装记录里记下原 settings 文件的备份名与 SHA-256（`InstallRecord.original`），`uninstall` 在去掉条目后内容与备份相同时把原字节写回（`install.original_of`、`original_bytes`）。是从零安装的检查查到的：原来卸载后内容相同、排版变了。
   - 修订 68（M1 的 X1 审查 M-2，重新量过仍能复现：Windows、PowerShell 工具上 120 KiB 起夹着 `.env` 的命令判拒绝要超过 2 秒）：`Bash`、`PowerShell` 的命令超过 32 KiB 直接拒绝（`pipeline.review`，`rule:command-too-large`）。
@@ -1103,6 +1103,19 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
       - `docs/reports/R-findings.md` 的未结项；
       - 规格里"发布第一版后，在原项目 README 顶部加一行"那一条（另一个仓库）。
   - **教训：核对"装得上"时先看 pip 用的是哪个索引：本机配了镜像，刚发布的版本镜像里还没有，报的是"找不到版本"，看起来像发布失败。**
+  - **R 收尾**（2026-12-11，使用者说"R 收尾"；记录 `docs/reports/R-closeout.md`，还没有提交）：
+    - §14 R 一行改成"已完成，0.1.0 已发布"，规格开头的进度加了一条；收尾记录逐项列出 §14 验收的证据、R 的时间线、残余与计划。
+    - 收尾时核对了两件事：
+      - README 的 Results 一节和 `eval/report.md` 逐项一致；
+      - README 里讲相邻项目的两句仍成立：cc-audit（ryo-ebata）仍是装前静态扫描；PyPI 上的 cc-audit 0.2.0（selimllc）仍是运行时审计层。`docs/related-work.md` 的对照表没有重做。
+    - 清单的变动：
+      - "名称可用性"和"GitHub Release 附评测报告"改成 ✅；
+      - 截图标为不做；
+      - `SECURITY.md` 的 7 天、30 天保持原样，是使用者的承诺；
+      - injection-blast-radius 的那一行仍是 ⛔，另一个仓库，由使用者定。
+    - 测试：发布的提交上 CI 的完整矩阵就是这次的全量，本机没有再跑。
+    - 还没定：要不要另打 `r-done`（`v0.1.0` 已经标出发布）；提交与推送。
+    - 之后是 M6（Web 控制台的写操作）。开工前要先定 O-6（门里堵不堵），MW-5 会碰到。可选的 0.1.1 有两项：`[project.urls]`，以及短名路径下每个调用都问。
   - **教训：显示上限和存储上限不一致时，用户看到的是截断的那一个：schema 允许规则理由 300 个字符，hook 输出只给 100，评测结果里存的却是完整的，测试和评测都看不出来，要在真实宿主里看模型转述的原话才发现。**
   - **教训：使用者有 Claude Code 会话开着时，不要卸载、重装或停常驻进程；要做就先请使用者关掉会话，做完明确说"可以开始"。Claude Code 会在开着的会话里立即应用 hook 的增删，中间那几秒会话完全没有保护。**
     - 两个发现，都没有修：R-A1，7 条默认规则（strict 5 条）的理由超过 `PART_CHARS`（100），hook 输出里被截断（"…change the ga..."），`pipeline.py` 那行"规则的理由放得下"的注释不成立了；文档缺口，README 只在安装命令的注释里带了一句项目级安装，没有明说在别的文件夹（含上一级）打开的会话完全没有保护（`docs/platforms.md`、`docs/threat-model.md` 也没写）。

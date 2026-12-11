@@ -2,6 +2,8 @@
 
 依据：`IMPLEMENTATION_PROMPTS.md` 的 R 一节、`PROJECT_SPEC.md` §14（R 一行）、§15、§17。这份清单在发布之前逐项勾选，每一项附证据（提交、报告、CI 运行的链接）。
 
+> 结果：0.1.0 已于 2026-12-11 发布（第 9 节第 7 项）。R 的收尾记录在 `docs/reports/R-closeout.md`。
+
 起点：2026-12-08，`main` 在 `71e9737`（标签 `m5-done`）。状态记号：✅ 已有、⚠️ 有但还差一步、❌ 没有、⛔ 只能由使用者做。
 
 **使用者的决定**（2026-12-08）：
@@ -19,11 +21,11 @@
 | 开头的状态说明 | 0.1.0、alpha、实测的平台 | ✅ |
 | 演示 | `scripts/demo.py` 的真实输出（真实的守护进程与 hook，默认策略，什么都不执行） | ✅ |
 | 安装与"不用 LLM"的快速开始；Claude Code 订阅与运行时 LLM 后端是两回事 | Install and quick start 一节；2026-12-11 加了发布的链接和镜像没同步时的装法（`44a4a4b`） | ✅（发布之后从 PyPI 装过：`--version` 0.1.0、`boundkeep test` 1158/0；`init` 到 `uninstall` 那一遍是发布工作流对同一个 wheel 做的，第 9 节第 7 项） |
-| 结果：数字都从 `eval/report.md` 摘取 | 2026-12-05 的数字，与 `eval/report.md` 一致 | ✅（发布前再核一次） |
+| 结果：数字都从 `eval/report.md` 摘取 | 2026-12-05 的数字，与 `eval/report.md` 一致 | ✅（2026-12-11 R 收尾时再核：比率、样本数、送审比例、延迟都和 `eval/report.md` 一致） |
 | 平台支持表逐行对应 `docs/platforms.md` | Platforms 一节；`docs/platforms.md` 补了 M0 之后的实测记录 | ✅ |
 | 路线图单独成节、标明"计划" | Roadmap 一节 | ✅ |
-| 与相邻项目的关系：事实陈述、不贬低、不声称没有同类 | Related projects 一节；`docs/related-work.md` 是 2026-10-06 的调研 | ⚠️ 发布前按 PyPI 与 GitHub 的最新状态重新核对（要查外部网站） |
-| Web 查看器的截图 | 去掉了 TODO，没有放截图 | ⚠️ 可选：用 `scripts/web_demo_log.py` 的演示日志截一张 |
+| 与相邻项目的关系：事实陈述、不贬低、不声称没有同类 | Related projects 一节；`docs/related-work.md` 是 2026-10-06 的调研 | ✅ 2026-12-11 核对了 README 的两句：cc-audit（ryo-ebata）的 GitHub 简介仍是装前静态扫描；PyPI 上的 cc-audit 0.2.0（selimllc）仍是运行时的审计层，"别的运行时 hook 也有"仍成立。`docs/related-work.md` 的对照表没有重做，README 写明它按调研日期（`R-closeout.md` 第 4 节） |
+| Web 查看器的截图 | 去掉了 TODO，没有放截图 | — 可选项，0.1.0 没有做（R 收尾时决定不做） |
 
 ## 2. 文档
 
@@ -35,7 +37,7 @@
 | `docs/llm-backends.md`、`docs/eval-methodology.md`、`docs/hook-behavior.md` | 有 | ✅ |
 | `docs/platforms.md` | 补了 M0 之后的实测记录 | ✅ |
 | `CHANGELOG.md` | 新写，0.1.0，日期 2026-12-11 | ✅ |
-| `SECURITY.md` | 新写：私密报告、7 天回复、30 天初步结论、范围 | ⚠️ 私密漏洞报告已打开（2026-12-09，使用者让开发 agent 做的，接口读回 `enabled: true`）；"7 天、30 天"的承诺是使用者的，文件已经公开，要改就改这两个数 |
+| `SECURITY.md` | 新写：私密报告、7 天回复、30 天初步结论、范围 | ⚠️ 私密漏洞报告已打开（2026-12-09，使用者让开发 agent 做的，接口读回 `enabled: true`）；"7 天、30 天"的承诺是使用者的，文件已经公开，要改就改这两个数。R 收尾时没有改 |
 | `CONTRIBUTING.md`、issue 与 PR 模板 | 新写（`.github/ISSUE_TEMPLATE/`、`pull_request_template.md`） | ✅ |
 
 ## 3. 演示
@@ -58,7 +60,7 @@
 | pip 与 pipx 安装验证 | `scripts/check_clean_install.py`：3.11、3.12、3.13 各一个新环境，`init` → `boundkeep test` 1158/0 → hook 拒绝读 `.env` → 日志 → `uninstall` 后使用者的 settings 逐字节相同、`init` 新建的被删掉 → `[web]`；pipx 在 3.11 上 | ✅（Windows；Linux、macOS 没有） |
 | 语义化版本与兼容的 Claude Code 版本范围 | 0.1.0；CHANGELOG 写了实测的 Claude Code 版本 | ✅ |
 | PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd`。第一次试跑（2026-12-09，[运行 48355196044](https://github.com/JiachengWu591/boundkeep/actions/runs/48355196044)）：`build` 通过，三个 `install-check` 失败：GitHub 机器的 `TEMP` 是 8.3 短名的写法，装在它下面的 boundkeep 保护不了自己的包目录，策略算不可用，每个调用都问。检查脚本改成先把临时目录换成长名（`b331b9f`；本机用短名的 `TEMP` 复现了失败，改后通过）。装在短名写法的路径下每个调用都问，这是产品的问题，没有修，等使用者定。第二次试跑（[运行 48357388510](https://github.com/JiachengWu591/boundkeep/actions/runs/48357388510)）：`build` 通过，3.11（含 pipx）和 3.13 的安装检查通过；3.12 的 `boundkeep test` 有 42 条失败，只重跑这一个任务就通过了（时过时不过，推测是 PowerShell 辅助进程在这台机器上起得慢，没有证实；脚本改成失败时列出失败的测试，`ed77ac3`） | ✅ 2026-12-11 发布了：[发布运行 48814598267](https://github.com/JiachengWu591/boundkeep/actions/runs/48814598267)六个任务都通过（第 9 节第 7 项）。之前：⚠️ `build` 和 `install-check` 在 GitHub 上跑通过，但 `install-check` 时过时不过；两个发布任务没跑过；PyPI 上的待定发布者和 GitHub 的 `pypi` 环境都已设好（2026-12-09，第 9 节） |
-| GitHub Release 附评测报告 | 同一个工作流的最后一步：说明取 CHANGELOG 里这一版的一节，附 sdist、wheel 和 `eval/report.md` | ⚠️ 同上；⛔ 推送标签是发布动作 |
+| GitHub Release 附评测报告 | 同一个工作流的最后一步：说明取 CHANGELOG 里这一版的一节，附 sdist、wheel 和 `eval/report.md` | ✅ 2026-12-11：[boundkeep 0.1.0](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.1.0)，附 wheel、sdist 和评测报告（第 9 节第 7 项）。之前：⚠️ 同上；⛔ 推送标签是发布动作 |
 
 ## 5. 发布前自检（全新环境）
 
@@ -75,8 +77,8 @@
 | `pyproject.toml` 的 description、keywords | 已按 §17 | ✅ |
 | classifiers | `3 - Alpha`、Python 3.11 到 3.13、Windows | ✅ |
 | GitHub About 简介、topics | §17 的阶段二简介与 topics（含 `windows`、`powershell`、`mcp`、`openai-compatible`、`deepseek`）的条件都已满足。2026-12-09 设好（使用者让开发 agent 做的）：简介是 §17 阶段二的那一句；topics 20 个，§17 的 19 个加上仓库里原有的 `ai-safety`（不在 §17 里，没有动；20 个是 GitHub 的上限） | ✅ |
-| PyPI 与 GitHub 上的名称可用性 | 没有核对 | ⛔（核对会把项目名发到外部服务，由使用者做或明确让我做） |
-| injection-blast-radius 的 README 顶部加一行"已落地于 boundkeep"（§15） | 发布之后 | ⛔ |
+| PyPI 与 GitHub 上的名称可用性 | 0.1.0 已以 `boundkeep` 的名字发布到 PyPI，仓库是 `JiachengWu591/boundkeep`，不再需要核对 | ✅（2026-12-11） |
+| injection-blast-radius 的 README 顶部加一行"已落地于 boundkeep"（§15） | 发布之后；另一个仓库，R 收尾时没有做 | ⛔（使用者定） |
 
 ## 7. 范围与安全审查
 

@@ -753,6 +753,7 @@
 >     - R-A1：hook 回给 Claude Code 的理由里，规则自己的理由按策略 schema 允许的长度显示（每条至多 300 个字符），不再截到 100。原来默认策略 90 条里 7 条的理由超过 100 个字符，使用者和模型看到的是截断的（"…change the ga..."），而评测结果里存的是完整理由。灰色理由和程序名含 agent 能控制的文字，照旧每段截到 80；最多 4 段，整体照旧 600；净化（控制字符、bidi 换成 `?`）不变。判决不变。
 >     - R-A2：`uninstall` 的最后一行原来叫使用者重启会话才会停用 hook；实测（CLI 2.1.335）开着的会话约 1 秒内就不再调用，重新 `init` 也在十几秒内生效，和 `docs/hook-behavior.md` E12 一致。改成照实说：开着的会话会立即失去保护。
 >     - README 写明项目级安装只保护在那个文件夹（及其下层）里打开的会话，在别处（包括上一级）打开的会话完全没有保护，Claude Code 不提示；要全保护用 `--scope user`。
+> - **R 完成，0.1.0 已发布**（2026-12-11）：发布的提交 `2f26b4e` 上 CI 的完整矩阵通过；使用者打了 `v0.1.0` 并批准 `pypi` 环境，发布工作流上传了 PyPI、建了 GitHub Release。收尾记录 `docs/reports/R-closeout.md`（§14 验收逐项的证据、残余与计划）。
 > - **还没开始**：M6（Web 控制台的写操作）。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
@@ -2137,7 +2138,7 @@ boundkeep/
 | M4 | 策略校验 + 自然语言策略编译（含离线模式），设计见 §8.1（修订 44） | 输入一句话，得到规则 + 测试用例 + 回放影响的 diff，确认后写入并通过 `test`；离线模式不需要任何后端 | **已实现**（修订 44，`docs/reports/M4.md`）；离线手工验收已做，发现的问题由修订 45 处理（`docs/reports/M4-acceptance-fixes.md`）；修订 45 的复审由修订 46、47 处理（`docs/reports/M4-rev45-review-fixes.md`）；修订 46、47 的复审由修订 48 处理（`docs/reports/M4-rev46-47-review-fixes.md`）；修订 48 的复审由修订 49 处理（`docs/reports/M4-rev48-review-fixes.md`）；之后的复审与修复到修订 55 为止（开头"当前进度"），2026-12-04 收口；在线部分 2026-12-04 做了（`docs/reports/M4-online.md`）：流程通了，检查守住了安全的方向，这个模型的提议多数不能直接用；M4o-1、M4o-2 由修订 56、M4o-7、M4o-8 由修订 57、M4o-3 由修订 58 做了，M4o-5、M4o-6、M4o-9 待定 |
 | M5 (v0.5) | 只读 Web 日志查看器 | 实时事件流 + 会话时间线；安全约束见 §11 | **实现与手工验收完成，X1 高危 0**（2026-12-07，修订 65：Starlette + uvicorn 作可选依赖，审计记录加 `target`、`would_be_by`；记录 `docs/reports/M5.md`；X1 审查 `docs/reviews/M5-review.md` 的中危、低危由修订 66 修了，记录 `docs/reports/M5-x1-fixes.md`；未打标签） |
 | M6 (v1) | Web 控制台：策略编辑器、待确认队列 | 网页审批的超时必须小于 hook 的 `timeout`，超时回落终端确认 | 未开始 |
-| R | 发布准备 | README 数字全部来自实测；CI（矩阵含 windows-latest：单元、一致性、夹具式 e2e；真实 Claude Code 的 e2e 手工执行）、打包、安全审查高危清零；从零环境可复现；仓库元数据与实际能力一致；平台支持表只写有实测记录的平台 | **进行中**（2026-12-08 开工，第一个版本 0.1.0；规格修订 67、68；清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`） |
+| R | 发布准备 | README 数字全部来自实测；CI（矩阵含 windows-latest：单元、一致性、夹具式 e2e；真实 Claude Code 的 e2e 手工执行）、打包、安全审查高危清零；从零环境可复现；仓库元数据与实际能力一致；平台支持表只写有实测记录的平台 | **已完成，0.1.0 已发布**（2026-12-11 发布到 PyPI 与 GitHub Release，标签 `v0.1.0`；2026-12-08 开工；规格修订 67、68、69；收尾记录 `docs/reports/R-closeout.md`，清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`） |
 
 顺序即优先级：先证明"规则 + 会话状态"的价值（M0a 到 M3a），再决定 LLM 层（M3b）和界面（M5、M6）。M3b 与 M4 的 LLM 部分在没有密钥时可以整体推迟，不影响其余里程碑。
 
