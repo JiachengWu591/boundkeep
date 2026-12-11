@@ -2,7 +2,7 @@
 
 **A runtime guardrail for coding agents (Claude Code first).** It sits between the agent and your machine and decides, for every tool call, whether to allow it, ask you, or block it. It works without any LLM; an LLM auditor is an optional add-on.
 
-> Status: 0.1.0, alpha. Measured on Windows 11 with the Claude Code VS Code extension and CLI (see [Platforms](#platforms)). The policy format and defaults may still change between minor versions; `CHANGELOG.md` says when they do.
+> Status: 0.1.0, alpha, released 2026-12-11 ([PyPI](https://pypi.org/project/boundkeep/0.1.0/), [GitHub release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.1.0)). Measured on Windows 11 with the Claude Code VS Code extension and CLI (see [Platforms](#platforms)). The policy format and defaults may still change between minor versions; `CHANGELOG.md` says when they do.
 
 ## Why
 
@@ -58,6 +58,8 @@ boundkeep mode audit-only          # record what it would do, block nothing yet
 boundkeep serve                    # the daemon; keep this terminal open while you use Claude Code
 boundkeep doctor                   # in another terminal: is the gate installed and reachable?
 ```
+
+0.1.0 was uploaded to PyPI on 2026-12-11 by the release workflow (`.github/workflows/release.yml`, trusted publishing, no stored token). Before the upload it installed the wheel on Windows with Python 3.11, 3.12 and 3.13 and ran the first steps above in a throwaway profile: `init`, the shipped policy's tests, a hook event reading `.env` (denied), `uninstall`. The same wheel and sdist (byte for byte) are attached to the [GitHub release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.1.0), with `eval/report.md`. If your pip uses a mirror that has not caught up yet, add `--index-url https://pypi.org/simple`.
 
 A plain `boundkeep init` protects only Claude Code sessions opened in that project folder (or below it). A session opened in any other folder, the parent folder included, runs with no boundkeep hooks at all, and Claude Code does not warn you. To cover every folder, use `boundkeep init --scope user`.
 
