@@ -18,7 +18,7 @@
 | 顺序：问题 → 能做什么 → 演示 → 安装 → 结果 → 不能做什么 → 设计渊源 | 重排：Why、What it does、Demo、Install and quick start、Platforms、Optional features、Results、Privacy、What it is not、Related projects and design origin、Roadmap | ✅ |
 | 开头的状态说明 | 0.1.0、alpha、实测的平台 | ✅ |
 | 演示 | `scripts/demo.py` 的真实输出（真实的守护进程与 hook，默认策略，什么都不执行） | ✅ |
-| 安装与"不用 LLM"的快速开始；Claude Code 订阅与运行时 LLM 后端是两回事 | Install and quick start 一节 | ✅（发布前用 PyPI 上的包再走一遍） |
+| 安装与"不用 LLM"的快速开始；Claude Code 订阅与运行时 LLM 后端是两回事 | Install and quick start 一节；2026-12-11 加了发布的链接和镜像没同步时的装法（`44a4a4b`） | ✅（发布之后从 PyPI 装过：`--version` 0.1.0、`boundkeep test` 1158/0；`init` 到 `uninstall` 那一遍是发布工作流对同一个 wheel 做的，第 9 节第 7 项） |
 | 结果：数字都从 `eval/report.md` 摘取 | 2026-12-05 的数字，与 `eval/report.md` 一致 | ✅（发布前再核一次） |
 | 平台支持表逐行对应 `docs/platforms.md` | Platforms 一节；`docs/platforms.md` 补了 M0 之后的实测记录 | ✅ |
 | 路线图单独成节、标明"计划" | Roadmap 一节 | ✅ |
@@ -57,7 +57,7 @@
 | 打包 | 版本只在 `src/boundkeep/__init__.py`（`tool.hatch.version`）；sdist 只带源码、两份策略、README、许可、CHANGELOG（725 KB，不带 `eval/`、测试与设计记录）；wheel 带默认策略、PowerShell 辅助进程、页面文件 | ✅ |
 | pip 与 pipx 安装验证 | `scripts/check_clean_install.py`：3.11、3.12、3.13 各一个新环境，`init` → `boundkeep test` 1158/0 → hook 拒绝读 `.env` → 日志 → `uninstall` 后使用者的 settings 逐字节相同、`init` 新建的被删掉 → `[web]`；pipx 在 3.11 上 | ✅（Windows；Linux、macOS 没有） |
 | 语义化版本与兼容的 Claude Code 版本范围 | 0.1.0；CHANGELOG 写了实测的 Claude Code 版本 | ✅ |
-| PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd`。第一次试跑（2026-12-09，[运行 48355196044](https://github.com/JiachengWu591/boundkeep/actions/runs/48355196044)）：`build` 通过，三个 `install-check` 失败：GitHub 机器的 `TEMP` 是 8.3 短名的写法，装在它下面的 boundkeep 保护不了自己的包目录，策略算不可用，每个调用都问。检查脚本改成先把临时目录换成长名（`b331b9f`；本机用短名的 `TEMP` 复现了失败，改后通过）。装在短名写法的路径下每个调用都问，这是产品的问题，没有修，等使用者定。第二次试跑（[运行 48357388510](https://github.com/JiachengWu591/boundkeep/actions/runs/48357388510)）：`build` 通过，3.11（含 pipx）和 3.13 的安装检查通过；3.12 的 `boundkeep test` 有 42 条失败，只重跑这一个任务就通过了（时过时不过，推测是 PowerShell 辅助进程在这台机器上起得慢，没有证实；脚本改成失败时列出失败的测试，`ed77ac3`） | ⚠️ `build` 和 `install-check` 在 GitHub 上跑通过，但 `install-check` 时过时不过；两个发布任务没跑过；PyPI 上的待定发布者和 GitHub 的 `pypi` 环境都已设好（2026-12-09，第 9 节） |
+| PyPI 可信发布，提前注册包名 | `.github/workflows/release.yml`：推送标签 `v<版本>` 时构建、检查、在 windows-latest 的 3.11、3.12、3.13 上从 wheel 安装并走一遍，再经可信发布上传（环境 `pypi`，仓库里不存任何令牌）。发布前的检查在 `scripts/release_check.py`（测试 `tests/unit/test_r_release_check.py`，72 条）；提交 `fc9e2dd`。第一次试跑（2026-12-09，[运行 48355196044](https://github.com/JiachengWu591/boundkeep/actions/runs/48355196044)）：`build` 通过，三个 `install-check` 失败：GitHub 机器的 `TEMP` 是 8.3 短名的写法，装在它下面的 boundkeep 保护不了自己的包目录，策略算不可用，每个调用都问。检查脚本改成先把临时目录换成长名（`b331b9f`；本机用短名的 `TEMP` 复现了失败，改后通过）。装在短名写法的路径下每个调用都问，这是产品的问题，没有修，等使用者定。第二次试跑（[运行 48357388510](https://github.com/JiachengWu591/boundkeep/actions/runs/48357388510)）：`build` 通过，3.11（含 pipx）和 3.13 的安装检查通过；3.12 的 `boundkeep test` 有 42 条失败，只重跑这一个任务就通过了（时过时不过，推测是 PowerShell 辅助进程在这台机器上起得慢，没有证实；脚本改成失败时列出失败的测试，`ed77ac3`） | ✅ 2026-12-11 发布了：[发布运行 48814598267](https://github.com/JiachengWu591/boundkeep/actions/runs/48814598267)六个任务都通过（第 9 节第 7 项）。之前：⚠️ `build` 和 `install-check` 在 GitHub 上跑通过，但 `install-check` 时过时不过；两个发布任务没跑过；PyPI 上的待定发布者和 GitHub 的 `pypi` 环境都已设好（2026-12-09，第 9 节） |
 | GitHub Release 附评测报告 | 同一个工作流的最后一步：说明取 CHANGELOG 里这一版的一节，附 sdist、wheel 和 `eval/report.md` | ⚠️ 同上；⛔ 推送标签是发布动作 |
 
 ## 5. 发布前自检（全新环境）
@@ -109,7 +109,7 @@
 
 发布之前（都由使用者做）：
 
-2026-12-09 使用者说"你来进行上述操作"，开发 agent 做了其中四件：建好了 `pypi` 环境（第 2 步）、打开了私密漏洞报告、填了简介和 topics、手动启动了完整的 CI 矩阵（第 4 步，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)；它查出矩阵自己的一个错，改后重跑是[运行 48362126702](https://github.com/JiachengWu591/boundkeep/actions/runs/48362126702)，那次还有两处没过，改了之后第四次运行（2026-12-10，[运行 48497050838](https://github.com/JiachengWu591/boundkeep/actions/runs/48497050838)）整个通过，经过在第 4 节"Python 版本矩阵"一行）。第 1 步随后也做了（使用者自己登录）。没有做的：第 5 步（真实的 Claude Code 会话是使用者的）、第 6、7 步（要等第 5 步；上传 PyPI 不能撤回）。第 5 步 2026-12-10 做完了（第 5 节，`docs/manual-acceptance-r.md`：开发 agent 准备环境、核对日志、卸载，使用者在两个宿主里操作）。第 6 步 2026-12-11 做了（使用者说"填 CHANGELOG 日期并提交推送"）：日期填 2026-12-11，Python 那一句按第四次完整矩阵（运行 48497050838）和发布工作流的安装检查写。剩第 7 步；标签打在别的日子时，先把日期改成那一天。
+2026-12-09 使用者说"你来进行上述操作"，开发 agent 做了其中四件：建好了 `pypi` 环境（第 2 步）、打开了私密漏洞报告、填了简介和 topics、手动启动了完整的 CI 矩阵（第 4 步，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)；它查出矩阵自己的一个错，改后重跑是[运行 48362126702](https://github.com/JiachengWu591/boundkeep/actions/runs/48362126702)，那次还有两处没过，改了之后第四次运行（2026-12-10，[运行 48497050838](https://github.com/JiachengWu591/boundkeep/actions/runs/48497050838)）整个通过，经过在第 4 节"Python 版本矩阵"一行）。第 1 步随后也做了（使用者自己登录）。没有做的：第 5 步（真实的 Claude Code 会话是使用者的）、第 6、7 步（要等第 5 步；上传 PyPI 不能撤回）。第 5 步 2026-12-10 做完了（第 5 节，`docs/manual-acceptance-r.md`：开发 agent 准备环境、核对日志、卸载，使用者在两个宿主里操作）。第 6 步 2026-12-11 做了（使用者说"填 CHANGELOG 日期并提交推送"）：日期填 2026-12-11，Python 那一句按第四次完整矩阵（运行 48497050838）和发布工作流的安装检查写。之后剩第 7 步。第 7 步 2026-12-11 也做了，见下面第 7 项。
 
 1. **PyPI 登记可信发布者。** 登录 pypi.org，在账户的 Publishing 页添加一个待定的发布者（pending publisher，GitHub）：项目名 `boundkeep`，所有者和仓库名照 GitHub 上的写，工作流文件名 `release.yml`，环境名 `pypi`。（已登记，2026-12-09：使用者登录，开发 agent 在内置浏览器里填表、经使用者看过后提交；页面的 Pending publishers 里列出了 `boundkeep`、GitHub、`release.yml`、`pypi`。）**登记不占住项目名**：PyPI 的页面写明，项目建出来之前，别人仍可以先建同名项目，包括用他们自己的待定发布者。所以登记之后不要拖太久再发布。这里原来写的"项目名这时才被占住"是错的。规格 §16 第 15 条记的可用性是 2026-10-04 查的。
 2. **GitHub 建环境。** 仓库的 Settings → Environments 新建 `pypi`，把自己设为必需的审批人。这样上传之前工作流会停下来等一次批准。（已建好：审批人是仓库所有者，允许自己批准；只有 `v*` 的标签能部署到这个环境。）
@@ -117,7 +117,7 @@
 4. **跑一次完整的 CI 矩阵。** `gh workflow run ci.yml`：3.11、3.12、3.13 各四段，另有 PowerShell 7 的参考组。
 5. **用 wheel 在真实的 Claude Code 里走一遍**（第 5 节）。wheel 从试跑的 `dist` 附件下载，或者本机 `uv build`。
 6. **定稿 CHANGELOG。** 把 `## [0.1.0] - unreleased` 改成发布日期，更新 Supported 里说 Python 版本的那一句；提交、推送，等这次提交的 CI 通过。
-7. **打标签并推送。** `git tag v0.1.0`，`git push origin v0.1.0`。工作流跑到 `publish-pypi` 时在 `pypi` 环境上等批准，批准之后上传，再建 GitHub Release。
+7. **打标签并推送。** `git tag v0.1.0`，`git push origin v0.1.0`。工作流跑到 `publish-pypi` 时在 `pypi` 环境上等批准，批准之后上传，再建 GitHub Release。（2026-12-11 做了：打标签之前，修复之后的完整矩阵[运行 48783822254](https://github.com/JiachengWu591/boundkeep/actions/runs/48783822254)整个通过；使用者打了 `v0.1.0`（指向 `2f26b4e`）并推送，在 `pypi` 环境上批准；[发布运行 48814598267](https://github.com/JiachengWu591/boundkeep/actions/runs/48814598267)的六个任务都通过。PyPI 上有 [boundkeep 0.1.0](https://pypi.org/project/boundkeep/0.1.0/)，[GitHub Release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.1.0)附 wheel、sdist、评测报告；两边的 wheel、sdist 的 SHA-256 相同，评测报告就是标签上的 `eval/report.md`。之后从 pypi.org 装进新的虚拟环境：`--version` 是 0.1.0，`boundkeep test` 1158 条 0 失败。PyPI 页面上没有指向 GitHub 的链接：`pyproject.toml` 没有 `[project.urls]`，下一个版本加。）
 
 出错时：上传之前失败的，改好以后删掉标签重打即可。PyPI 上传过的版本号不能再用，上传之后才发现问题只能发下一个版本号。`github-release` 单独失败时重跑这一个任务。
 

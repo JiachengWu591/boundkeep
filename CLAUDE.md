@@ -940,7 +940,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 已经装好的策略文件不会自己加上 `web`：用 `boundkeep init --reset-policy` 或自己加。
   - **教训：Bash 的 heredoc 里写 Python 时，`'\\x00'` 被减半成 `'\x00'`，文件里写进了真的 NUL 字节（`grep` 报"Binary file matches"才发现）。含反斜杠的脚本用 Write 工具写；双引号里的反引号也会被执行。**
   - **教训：`textContent` 挡得住 HTML，挡不住显示欺骗：方向控制字符和从右到左的字母都能让屏幕上的顺序和执行的顺序不同。检查"显示的是不是执行的"，要按每个字符在屏幕上的位置量，不能只比文字。**
-- **发布准备（R）进行中，规格修订 67、68**（2026-12-08 到 12-09，已提交并推送：代码 `5bb16d1`，文档在其后一个提交，未打标签；使用者说"先做 R"，之后说"提交并推送"；清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`）：
+- **发布准备（R）进行中，规格修订 67、68；0.1.0 已于 2026-12-11 发布（本条末尾）**（2026-12-08 到 12-09，已提交并推送：代码 `5bb16d1`，文档在其后一个提交，未打标签；使用者说"先做 R"，之后说"提交并推送"；清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`）：
   - 使用者定的：第一个版本 `0.1.0`；只读 Web 查看器随版本发布（`boundkeep[web]`）；漏洞报告走 GitHub 私密报告；卸载按原样写回；H-3 剩下的部分、M-7、收口时推迟的中危列为已知残余（`docs/threat-model.md` §5）；M-2 加大小上限。
   - 修订 67：`init` 在安装记录里记下原 settings 文件的备份名与 SHA-256（`InstallRecord.original`），`uninstall` 在去掉条目后内容与备份相同时把原字节写回（`install.original_of`、`original_bytes`）。是从零安装的检查查到的：原来卸载后内容相同、排版变了。
   - 修订 68（M1 的 X1 审查 M-2，重新量过仍能复现：Windows、PowerShell 工具上 120 KiB 起夹着 `.env` 的命令判拒绝要超过 2 秒）：`Bash`、`PowerShell` 的命令超过 32 KiB 直接拒绝（`pipeline.review`，`rule:command-too-large`）。
@@ -1079,6 +1079,30 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 测试：新文件 `tests/unit/test_r_psparse_early_wake.py` 5 条，用整秒走一步的时钟、在它刚走一步时动手，让定时器一定早到：空闲崩溃之后的退避、熔断冷却、不可用的重试各一条，定时器发现子进程已死并打开熔断时等冷却一条，没有要启动的时不排定时器一条。在 HEAD 的代码上 5 条都失败（前 4 条是等不到重启，最后一条没有 `_on_wake`）。
     - 变异 8 个抓到 5 个；存活的 3 个是等价的：关闭时、子进程活着时、正在启动时改成"时间没到"，`_schedule_start` 要么因关闭直接返回，要么算出的延迟是 0、直接调 `_maybe_start` 而不排定时器（子进程活着或正在启动时 `_next_start` 一定已经过去）。
     - 本机 3.12 上同样的场景 1000 次 0 次没重启（修之前 1000 次 1 次、300 次 1 次）。碰到辅助进程的 22 个测试文件 9300 passed、33 skipped；ruff、格式、mypy（`src`）通过，新文件的 mypy 只报它导入的 `test_norm_psparse.py` 原有的 7 条。
+    - 已提交并推送：代码与测试 `bd6396b`，CLAUDE.md `2f26b4e`。
+  - 修复之后的完整矩阵（2026-12-11，`2f26b4e`，运行 48783822254）：通过。
+    - lint、评测冒烟、依赖审计、PowerShell 7 参考组都通过。
+    - Windows 3.11、3.12、3.13 的十二段都通过：第 1 到 3 段三个版本都是 4839、8542、10414 passed，第 4 段 9256、9259、9256。重跑 0 次，没有 `child:` 原因。
+    - Ubuntu 第 2、3 段照旧失败（只供参考）。
+    - 新测试文件在 `test-durations.json` 里没有用时，分段跟着移了：上次失败的 m1b 测试和 `test_r_psparse_early_wake.py` 都在第 3 段，三个版本都通过。
+  - 发布清单第 7 步，**0.1.0 发布了**（2026-12-11）：
+    - 使用者打了 `v0.1.0` 并推送（轻量标签，指向 `2f26b4e`）。
+    - 发布运行 48814598267：build 和三个 install-check 通过；`publish-pypi` 停在 `pypi` 环境上等批准。开发 agent 在内置浏览器里打开了运行页，但浏览器没登录 GitHub，批准是使用者自己做的。批准后 15:42 UTC 上传 PyPI，`github-release` 建了 Release（Latest，附 wheel、sdist、评测报告）。
+    - 核对：
+      - PyPI 0.1.0 的 wheel（767120 字节，SHA-256 `bf2cef84…`）和 sdist（727941 字节，`6439121e…`）与 Release 的附件相同；
+      - Release 的评测报告就是标签上的 `eval/report.md`；
+      - 新的虚拟环境从 pypi.org 装 0.1.0：`--version` 是 0.1.0；一次性用户目录里 `boundkeep test`（默认策略）1158 条 0 失败。
+    - 本机 pip 配的是清华镜像，当时还没同步 0.1.0（"from versions: none"），要加 `--index-url https://pypi.org/simple`。
+    - `pyproject.toml` 没有 `[project.urls]`，PyPI 页面上没有指向 GitHub 的链接；已发布的版本改不了，下一个版本加。
+    - README（`44a4a4b`，使用者说"把结果放进 README 里面并提交"）：
+      - 状态行写发布日期，以及 PyPI 和 Release 的链接；
+      - 安装一节说明发布工作流上传之前检查了什么，以及镜像没同步时怎么装（不点名镜像）。
+    - 发布清单第 9 节第 7 项、第 4 节"PyPI 可信发布"一行、第 1 节安装一行，都记了这次发布。
+    - 没做：
+      - 规格 §14 R 一行的状态；
+      - `docs/reports/R-findings.md` 的未结项；
+      - 规格里"发布第一版后，在原项目 README 顶部加一行"那一条（另一个仓库）。
+  - **教训：核对"装得上"时先看 pip 用的是哪个索引：本机配了镜像，刚发布的版本镜像里还没有，报的是"找不到版本"，看起来像发布失败。**
   - **教训：显示上限和存储上限不一致时，用户看到的是截断的那一个：schema 允许规则理由 300 个字符，hook 输出只给 100，评测结果里存的却是完整的，测试和评测都看不出来，要在真实宿主里看模型转述的原话才发现。**
   - **教训：使用者有 Claude Code 会话开着时，不要卸载、重装或停常驻进程；要做就先请使用者关掉会话，做完明确说"可以开始"。Claude Code 会在开着的会话里立即应用 hook 的增删，中间那几秒会话完全没有保护。**
     - 两个发现，都没有修：R-A1，7 条默认规则（strict 5 条）的理由超过 `PART_CHARS`（100），hook 输出里被截断（"…change the ga..."），`pipeline.py` 那行"规则的理由放得下"的注释不成立了；文档缺口，README 只在安装命令的注释里带了一句项目级安装，没有明说在别的文件夹（含上一级）打开的会话完全没有保护（`docs/platforms.md`、`docs/threat-model.md` 也没写）。
