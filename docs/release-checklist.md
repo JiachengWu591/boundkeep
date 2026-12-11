@@ -34,7 +34,7 @@
 | `docs/privacy.md` | 状态行改准；加了第 1c 节"怎样关掉 LLM 审计"；DeepSeek 的条款链接在第 1b 节 | ✅ |
 | `docs/llm-backends.md`、`docs/eval-methodology.md`、`docs/hook-behavior.md` | 有 | ✅ |
 | `docs/platforms.md` | 补了 M0 之后的实测记录 | ✅ |
-| `CHANGELOG.md` | 新写，0.1.0 unreleased | ✅（发布时填日期） |
+| `CHANGELOG.md` | 新写，0.1.0，日期 2026-12-11 | ✅ |
 | `SECURITY.md` | 新写：私密报告、7 天回复、30 天初步结论、范围 | ⚠️ 私密漏洞报告已打开（2026-12-09，使用者让开发 agent 做的，接口读回 `enabled: true`）；"7 天、30 天"的承诺是使用者的，文件已经公开，要改就改这两个数 |
 | `CONTRIBUTING.md`、issue 与 PR 模板 | 新写（`.github/ISSUE_TEMPLATE/`、`pull_request_template.md`） | ✅ |
 
@@ -109,7 +109,7 @@
 
 发布之前（都由使用者做）：
 
-2026-12-09 使用者说"你来进行上述操作"，开发 agent 做了其中四件：建好了 `pypi` 环境（第 2 步）、打开了私密漏洞报告、填了简介和 topics、手动启动了完整的 CI 矩阵（第 4 步，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)；它查出矩阵自己的一个错，改后重跑是[运行 48362126702](https://github.com/JiachengWu591/boundkeep/actions/runs/48362126702)，那次还有两处没过，改了之后第四次运行（2026-12-10，[运行 48497050838](https://github.com/JiachengWu591/boundkeep/actions/runs/48497050838)）整个通过，经过在第 4 节"Python 版本矩阵"一行）。第 1 步随后也做了（使用者自己登录）。没有做的：第 5 步（真实的 Claude Code 会话是使用者的）、第 6、7 步（要等第 5 步；上传 PyPI 不能撤回）。第 5 步 2026-12-10 做完了（第 5 节，`docs/manual-acceptance-r.md`：开发 agent 准备环境、核对日志、卸载，使用者在两个宿主里操作）；剩第 6、7 步。
+2026-12-09 使用者说"你来进行上述操作"，开发 agent 做了其中四件：建好了 `pypi` 环境（第 2 步）、打开了私密漏洞报告、填了简介和 topics、手动启动了完整的 CI 矩阵（第 4 步，[运行 48359905124](https://github.com/JiachengWu591/boundkeep/actions/runs/48359905124)；它查出矩阵自己的一个错，改后重跑是[运行 48362126702](https://github.com/JiachengWu591/boundkeep/actions/runs/48362126702)，那次还有两处没过，改了之后第四次运行（2026-12-10，[运行 48497050838](https://github.com/JiachengWu591/boundkeep/actions/runs/48497050838)）整个通过，经过在第 4 节"Python 版本矩阵"一行）。第 1 步随后也做了（使用者自己登录）。没有做的：第 5 步（真实的 Claude Code 会话是使用者的）、第 6、7 步（要等第 5 步；上传 PyPI 不能撤回）。第 5 步 2026-12-10 做完了（第 5 节，`docs/manual-acceptance-r.md`：开发 agent 准备环境、核对日志、卸载，使用者在两个宿主里操作）。第 6 步 2026-12-11 做了（使用者说"填 CHANGELOG 日期并提交推送"）：日期填 2026-12-11，Python 那一句按第四次完整矩阵（运行 48497050838）和发布工作流的安装检查写。剩第 7 步；标签打在别的日子时，先把日期改成那一天。
 
 1. **PyPI 登记可信发布者。** 登录 pypi.org，在账户的 Publishing 页添加一个待定的发布者（pending publisher，GitHub）：项目名 `boundkeep`，所有者和仓库名照 GitHub 上的写，工作流文件名 `release.yml`，环境名 `pypi`。（已登记，2026-12-09：使用者登录，开发 agent 在内置浏览器里填表、经使用者看过后提交；页面的 Pending publishers 里列出了 `boundkeep`、GitHub、`release.yml`、`pypi`。）**登记不占住项目名**：PyPI 的页面写明，项目建出来之前，别人仍可以先建同名项目，包括用他们自己的待定发布者。所以登记之后不要拖太久再发布。这里原来写的"项目名这时才被占住"是错的。规格 §16 第 15 条记的可用性是 2026-10-04 查的。
 2. **GitHub 建环境。** 仓库的 Settings → Environments 新建 `pypi`，把自己设为必需的审批人。这样上传之前工作流会停下来等一次批准。（已建好：审批人是仓库所有者，允许自己批准；只有 `v*` 的标签能部署到这个环境。）

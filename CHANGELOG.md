@@ -2,14 +2,14 @@
 
 All notable changes to boundkeep are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the policy format or the defaults; the entry says so when it does.
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-11
 
 The first release. boundkeep checks every Claude Code tool call before it runs and answers allow, ask or deny. It works without any LLM.
 
 ### Supported
 
 - Windows 11 (native) with the Claude Code VS Code extension and the interactive CLI, PowerShell as the shell tool: manual acceptance of milestones M0, M1 and M1b in October 2026 (from Claude Code 2.1.292), automated smoke runs through the CLI engine up to 2.1.335 (`docs/platforms.md`, `docs/hook-behavior.md`). Other platforms, hosts and shells are design goals, not claims.
-- Python 3.11 or later is required. The test suite has been run on 3.12; the other versions are checked before the release (this line is updated then).
+- Python 3.11 or later is required. The full test suite has passed in CI on Windows with Python 3.11, 3.12 and 3.13, and the release workflow installs the wheel on all three before it uploads; later versions have not been tested.
 - One LLM backend has passed the contract tests and a real run: DeepSeek `deepseek-flash` with thinking disabled, through the OpenAI-compatible API (`docs/llm-backends.md`).
 
 ### Added
