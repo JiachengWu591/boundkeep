@@ -17,6 +17,7 @@ import pytest
 from boundkeep import protocol
 from boundkeep.ipc import client as ipc_client
 from tests.e2e.test_cli_flow import Machine, RunningDaemon
+from tests.helpers.console import TOO_DEEP
 
 pytestmark = pytest.mark.e2e
 
@@ -149,7 +150,7 @@ def test_a_call_the_hook_cannot_read_locks_too(
     page.call("item", ref=item["ref"])
     head = {"hook_event_name": event, "session_id": "evil", "cwd": str(machine.project),
             "tool_name": "mcp__claude-in-chrome__computer"}  # fmt: skip
-    deep = "[" * 5000 + "]" * 5000
+    deep = "[" * TOO_DEEP + "]" * TOO_DEEP
     raw = json.dumps(head)[:-1] + ', "tool_input": {"x": ' + deep + "}}"
     said = machine.hook(event, raw.encode())
     assert (b'"ask"' in said.stdout) is (event == "PreToolUse")

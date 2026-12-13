@@ -541,7 +541,7 @@ def test_the_longest_question_fits_one_answer(tmp_path: Path) -> None:
 def test_the_key_is_written_by_the_daemon_that_owns_the_pipe(tmp_path: Path) -> None:
     """Over the real pipe or socket, with upkeep: start, use, stop."""
     home = tmp_path / "home"
-    home.mkdir()
+    home.mkdir(mode=0o700)  # on POSIX the daemon refuses a directory others can read
     write_default_policy(paths.policy_file(str(home)))
     endpoint = new_endpoint(str(home))
     key_path = Path(paths.console_key_file(str(home)))

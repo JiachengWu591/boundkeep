@@ -31,14 +31,13 @@ from boundkeep.policy import loader as policy_loader
 from boundkeep.policy.schema import escape_glob_literal, unescape_glob_literal
 from boundkeep.web import command as web_command
 from boundkeep.web import control as web_control
-from tests.helpers.console import Rig
+from tests.helpers.console import TOO_DEEP, Rig
 from tests.unit.test_m6_daemon_console import PORT, Gate, bash, call
 from tests.unit.test_m6_web_console import World, mcp
 from tests.unit.test_m6_web_console import call as shell
 
 CLICK = "mcp__playwright__click"
 UNKNOWN = "mcp__helper__press"
-DEEP = 5000  # Python's JSON stops at about 3000 levels
 ON_WINDOWS = os.name == "nt"
 
 
@@ -63,7 +62,7 @@ def event(sub: str = "pre", tool_input: str = "{}", **more: Any) -> bytes:
     return (text[:-1] + ', "tool_input": ' + tool_input + "}").encode()
 
 
-def nested(depth: int = DEEP) -> str:
+def nested(depth: int = TOO_DEEP) -> str:
     return '{"x": ' + "[" * depth + "]" * depth + "}"
 
 
@@ -103,6 +102,12 @@ def reason(outcome: hook_main.Outcome) -> str:
     assert answer["permissionDecision"] == "ask"
     text: str = answer["permissionDecisionReason"]
     return text
+
+
+def test_no_python_here_reads_the_nested_arguments() -> None:
+    """What the tests below rest on; the limit of ``json`` depends on the platform."""
+    with pytest.raises(RecursionError):
+        json.loads(nested())
 
 
 UNREADABLE = {
@@ -166,7 +171,7 @@ def test_a_hook_without_its_argument_counts_as_the_gate(channel: Channel, data: 
 
 def test_the_agents_own_text_does_not_name_the_tool(channel: Channel) -> None:
     """The input comes after what the host writes; the first mention counts."""
-    said = '{"tool_name": "Read", "session_id": "other", "x": ' + "[" * DEEP + "]" * DEEP + "}"
+    said = '{"tool_name": "Read", "session_id": "other", ' + nested()[1:]
     run("pre", event(tool_input=said))
     (request,) = channel.requests
     assert (request.payload["tool_name"], request.payload["session_id"]) == (CLICK, "sess-9")
@@ -322,8 +327,8 @@ def test_it_is_unfinished_until_the_users_yes(world: World) -> None:
     [
         b"{",
         b'{"v":1,"id":"r1","event":"pre","payload":{"tool_name":"x","tool_input":'
-        + b"[" * DEEP
-        + b"]" * DEEP
+        + b"[" * TOO_DEEP
+        + b"]" * TOO_DEEP
         + b"}}",
         b'{"v":99,"id":"r1","event":"pre","payload":{}}',
     ],

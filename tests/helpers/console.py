@@ -26,6 +26,10 @@ from boundkeep.web.link import DaemonLink
 from boundkeep.web.logindex import LogIndex
 from boundkeep.web.security import Gate, Guard
 
+# Arguments nested this deep cannot be read by Python's JSON on any platform: CPython 3.12 and 3.13
+# stop at about 3000 levels on Windows and 10000 on Linux, 3.11 at about 1000.
+TOO_DEEP = 100_000
+
 
 class Rig:
     """The daemon, the console and what the user, the page and the hooks do to them."""
