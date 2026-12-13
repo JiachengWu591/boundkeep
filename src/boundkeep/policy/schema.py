@@ -198,6 +198,28 @@ MAX_WORD_CHARS: Final = 256
 MAX_REASON_CHARS: Final = 300
 MAX_RULE_ID_CHARS: Final = 64
 RESERVED_RULE_IDS: Final = frozenset({"m0-canary"})  # the built-in rule, see policy/matcher.py
+# The rules the resident process adds to every policy (``daemon.pipeline``). A policy file may
+# still use one of these names (refusing to load it would make every call ask), but the built-in
+# rule is added next to it, never replaced by it; ``policy`` refuses a proposal that takes one
+# and ``doctor`` asks to rename it (spec §7, revision 70).
+BUILTIN_RULE_IDS: Final = frozenset(
+    {
+        "protect-guard-code",
+        "protect-guard-dirs",
+        "protect-guard-config-dir",
+        "no-claude-config-dir-secret-read",
+        "deny-link-protect-guard-code",
+        "deny-link-copy-protect-guard-code",
+        "deny-link-protect-guard-config-dir",
+        "deny-link-copy-protect-guard-config-dir",
+        "no-console-key-read",
+        "no-console-port",
+        # not rules, but verdicts that carry a rule's name in the log
+        "command-too-large",
+        "harmless-tool",
+        "taint-step",
+    }
+)
 _RULE_ID_RE = re.compile(r"[a-z0-9-]+")
 _HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
@@ -513,6 +535,11 @@ def _escape_glob_literal(text: str) -> str:
 
 
 escape_glob_literal = _escape_glob_literal  # public: runtime rules (daemon.pipeline) need it
+
+
+def unescape_glob_literal(glob: str) -> str:
+    """The text that ``escape_glob_literal`` made ``glob`` of."""
+    return re.sub(r"\[([*?\[])\]|\?", lambda found: found[1] or "\\", glob)
 
 
 def expand_home(pattern: str, context: object) -> str:
@@ -858,7 +885,7 @@ MAX_MCP_READ_ONLY: Final = 64
 _MCP_DECLARED_RE: Final = re.compile(r"mcp__([A-Za-z0-9_.-]+?)__([A-Za-z0-9_.-]+\*?|\*)")
 
 
-def _check_mcp_read_only(values: tuple[str, ...]) -> tuple[str, ...]:
+def _check_mcp_tools(values: tuple[str, ...]) -> tuple[str, ...]:
     if len(values) > MAX_MCP_READ_ONLY:
         raise ValueError(f"at most {MAX_MCP_READ_ONLY} entries are allowed")
     for index, entry in enumerate(values):
@@ -866,14 +893,15 @@ def _check_mcp_read_only(values: tuple[str, ...]) -> tuple[str, ...]:
             raise _at_error(
                 f"{_shorten(str(entry))} is not an MCP tool: write 'mcp__server__tool' or "
                 "'mcp__server__prefix*' (the server in full: a wildcard server would declare "
-                "every server's tools read-only)",
+                "the tools of every server)",
                 index,
             )
     return values
 
 
 def mcp_declared_read_only(tool: str, declared: tuple[str, ...]) -> bool:
-    """Is ``tool`` one of the ``mcp_read_only`` entries (exact, or a ``prefix*`` entry)?"""
+    """Is ``tool`` one of the entries of ``mcp_read_only`` (or of ``web_console.no_lock_tools``):
+    the name itself, or a ``prefix*`` entry?"""
     if not tool.startswith(_MCP_PREFIX):
         return False
     return any(tool.startswith(e[:-1]) if e.endswith("*") else tool == e for e in declared)
@@ -1204,6 +1232,29 @@ class Rule(BaseModel):
         return self
 
 
+class WebConsole(BaseModel):
+    """What locks ``boundkeep web --control`` beyond the built-in words, and what does not (spec
+    §11, revisions 70 and 71)."""
+
+    model_config = _STRICT
+
+    # Tools (a name, or ``prefix*``) that can act in the user's browser or on the desktop although
+    # nothing in their names says so: a call of one locks the console.
+    lock_tools: Annotated[
+        tuple[Annotated[str, AfterValidator(check_taint_source)], ...],
+        BeforeValidator(_list_to_tuple),
+        Field(max_length=MAX_LIST_ITEMS),
+    ] = ()
+    # MCP tools the user says cannot act in a browser or on the desktop: any other MCP tool the
+    # daemon does not know locks the console until a new code is typed (revision 71). Written
+    # like ``mcp_read_only``, whose tools do not lock it either.
+    no_lock_tools: Annotated[
+        tuple[str, ...],
+        BeforeValidator(_list_to_tuple),
+        AfterValidator(_check_mcp_tools),
+    ] = ()
+
+
 class PolicyTest(BaseModel):
     """A regression case: the hook's ``tool_input`` for ``tool`` and the expected verdict."""
 
@@ -1249,8 +1300,9 @@ class Policy(BaseModel):
     mcp_read_only: Annotated[
         tuple[str, ...],
         BeforeValidator(_list_to_tuple),
-        AfterValidator(_check_mcp_read_only),
+        AfterValidator(_check_mcp_tools),
     ] = ()
+    web_console: WebConsole = Field(default_factory=WebConsole)
     rules: Annotated[tuple[Rule, ...], BeforeValidator(_list_to_tuple)] = ()
     tests: Annotated[tuple[PolicyTest, ...], BeforeValidator(_list_to_tuple)] = ()
 

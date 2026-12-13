@@ -1,7 +1,9 @@
 """The viewer's routes: the page, its static files, the read-only JSON API and the live stream.
 
 Spec §11 "Web 日志查看器" (revision 65). Everything here runs behind
-:class:`boundkeep.web.security.Guard`; nothing writes, nothing reaches outside the machine.
+:class:`boundkeep.web.security.Guard`; nothing writes, nothing reaches outside the machine. With
+``control`` (``boundkeep web --control``, revision 70) the routes of
+:mod:`boundkeep.web.controlapi` are there too; without it they do not exist.
 
 API (all ``GET``; filters: ``since``, ``until`` as ISO times, ``session``, ``tool``, ``event``,
 ``decision``, ``layer``, ``rule``, ``q`` for text):
@@ -21,7 +23,7 @@ import datetime
 import json
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import anyio
 from starlette.applications import Starlette
@@ -32,6 +34,10 @@ from starlette.staticfiles import StaticFiles
 
 from boundkeep.web.logindex import LAYERS, MAX_PAGE, LogIndex, Query
 from boundkeep.web.security import Gate, Guard
+
+if TYPE_CHECKING:
+    from boundkeep.web.control import Control
+    from boundkeep.web.editor import PolicyEditor
 
 __all__ = ["STATIC", "create_app"]
 
@@ -133,6 +139,8 @@ def create_app(
     poll_s: float = STREAM_POLL_S,
     keepalive_s: float = STREAM_KEEPALIVE_S,
     stream_limit_s: float | None = None,
+    control: Control | None = None,
+    editor: PolicyEditor | None = None,
 ) -> Guard:
     """The viewer as an ASGI application, wrapped in its guard. ``stream_limit_s`` ends a live
     stream after that long (tests; None keeps it open until the browser goes)."""
@@ -222,8 +230,15 @@ def create_app(
     async def page(_request: Request) -> Response:
         return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
 
+    extra: list[Route] = []
+    if control is not None:
+        from boundkeep.web.controlapi import control_routes
+
+        assert editor is not None
+        extra = control_routes(control, editor)
     app = Starlette(
         routes=[
+            *extra,
             Route("/", page),
             Route("/api/events", api(events)),
             Route("/api/events/{seq}", api(event)),
@@ -234,4 +249,4 @@ def create_app(
             Mount("/static", app=StaticFiles(directory=STATIC), name="static"),
         ],
     )
-    return Guard(app, port=port, gate=gate, extra_host=extra_host)
+    return Guard(app, port=port, gate=gate, extra_host=extra_host, control=control)

@@ -29,6 +29,15 @@ tool call simply runs (measured in M0a, docs/hook-behavior.md E6/E18/E22):
   budget, bad response, oversize or unparsable event, internal error) produces ``ask`` with the
   reason. For events that carry no decision (PostToolUse, UserPromptSubmit) the degraded result is
   a no-op. For ConfigChange it is a block (exit 2).
+* A tool call the daemon never hears of cannot lock boundkeep's web console, and may be the click
+  that answers a question there. So when a PreToolUse or PermissionRequest event cannot be read
+  (JSON nested too deeply, not JSON) or handed over (too large, the daemon busy, silent or gone
+  in the middle), a few words about it are sent instead, best effort (revision 71); if that fails
+  too, the reason of the ``ask`` says so. Not for Claude Code's own tools, which cannot click.
+* For PermissionRequest (``approval``, revision 70) it is the other way round: Claude Code's own
+  dialog is on the screen and stays there whatever this process does, so every failure prints
+  nothing and exits 0. It prints ``allow`` or ``deny`` only when the daemon hands it the user's
+  answer for the id this very process drew when it started.
 * The client never speaks for the user on its own: a daemon ``allow`` is printed as an explicit
   PreToolUse allow ONLY when the hook command carries ``--emit-allow`` (``init`` writes it when
   the policy sets ``defaults.emit_allow``). Without the pin it is "no decision". The daemon is
@@ -46,6 +55,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -60,11 +70,32 @@ if TYPE_CHECKING:
 
 # Per-event total budget in seconds, counted from process start. Must stay below the ``timeout``
 # values boundkeep init writes (install.HookTimeouts: pre 15, prompt 10, post 10, config 10).
-BUDGET_S = {"pre": 10.0, "prompt": 5.0, "post": 5.0, "config": 5.0, "session": 5.0}
+BUDGET_S = {
+    "pre": 10.0,
+    "prompt": 5.0,
+    "post": 5.0,
+    "config": 5.0,
+    "session": 5.0,
+    # Not a wait anyone stands in: Claude Code shows its own dialog at the same time and stops this
+    # hook when the user answers there (measured, docs/hook-behavior.md 2026-12-12)
+    "approval": 590.0,
+}
 DEFAULT_BUDGET_S = 10.0
 EXIT_RESERVE_S = 0.3  # kept free for rendering and exiting after the IPC deadline
 # ``timeout`` of our own settings entries must leave room for the budget above (config check).
-MIN_ENTRY_TIMEOUT_S = {"pre": 11.0, "prompt": 6.0, "post": 6.0, "config": 6.0, "session": 6.0}
+MIN_ENTRY_TIMEOUT_S = {
+    "pre": 12.0,  # the budget, and ``UNREAD_BUDGET_S`` after it when that is used up
+    "prompt": 6.0,
+    "post": 6.0,
+    "config": 6.0,
+    "session": 6.0,
+    "approval": 595.0,
+}
+
+APPROVAL_POLL_S = 0.5
+# The daemon forgets a hook that has not asked for 3 s (daemon.webconsole.HOOK_SILENT_S).
+APPROVAL_CALL_S = 2.0
+APPROVAL_GIVE_UP_S = 2.5
 
 MAX_STDIN_BYTES = 64 * 1024 * 1024
 SMALL_EVENT_BYTES = 256 * 1024  # below this nothing is elided and no size is computed
@@ -73,7 +104,18 @@ ELIDE_KEYS = ("content", "new_string", "old_string", "new_source")
 MAX_ENTRY_TIMEOUT_S = 3600.0
 MAX_SETTINGS_BYTES = 4 * 1024 * 1024
 CONFIG_NOTIFY_BUDGET_S = 1.0
+UNREAD_BUDGET_S = 0.5  # on top of the budget when that is used up; see MIN_ENTRY_TIMEOUT_S
+# Where the host puts the session and the tool: before the input, which is the agent's.
+_HEAD_BYTES = 64 * 1024
+_SAID = re.compile(rb'"(session_id|tool_name)"\s*:\s*"([^"\\]{1,200})"')
+NOT_TOLD = (
+    ". If boundkeep's web console is open, it may not have been locked: lock it yourself before "
+    "you approve a tool that can use your browser or desktop"
+)
 MAX_PROJECT_DIR_CHARS = 4096
+
+# The event this process is working on, for ``main`` when the worker does not come back.
+_parsed: list[dict[str, Any]] = []
 
 _FALLBACK_ASK = (
     b'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask",'
@@ -96,6 +138,11 @@ class _BadInput(Exception):
     """The event (or a file that must be evaluated) is unusable; the message is safe to print."""
 
 
+class _NotSent(Exception):
+    """The event did not get to the daemon as far as this process knows: it cannot be put into a
+    request (too large, nested too deeply), or the exchange failed."""
+
+
 # --------------------------------------------------------------------------------------------
 # Rendering
 # --------------------------------------------------------------------------------------------
@@ -113,6 +160,15 @@ def render_pre_decision(decision: str, reason: str) -> bytes:
     return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
 
 
+def render_permission(decision: str) -> bytes:
+    """The PermissionRequest hook output for the user's answer on the web page."""
+    body: dict[str, object] = {"behavior": decision}
+    if decision == "deny":
+        body["message"] = "the user refused this on boundkeep's approval page"
+    out = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": body}}
+    return json.dumps(out, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+
+
 def _ascii_line(text: str) -> bytes:
     return text[: protocol.MAX_REASON_CHARS].encode("ascii", "backslashreplace") + b"\n"
 
@@ -127,6 +183,79 @@ def degraded(kind: str | None, reason: str) -> Outcome:
             stderr=_ascii_line("boundkeep: settings change blocked: " + reason), exit_code=2
         )
     return Outcome()
+
+
+def _said(data: bytes, event: dict[str, Any] | None) -> dict[str, str]:
+    """The session and the tool of an event, as far as they can be found: for showing only."""
+    out: dict[str, str] = {}
+    if event is not None:
+        for name in ("session_id", "tool_name", "tool_use_id", "cwd"):
+            value = event.get(name)
+            if isinstance(value, str):
+                out[name] = value[:200]
+        return out
+    for found in _SAID.finditer(data[:_HEAD_BYTES]):
+        out.setdefault(found[1].decode("ascii"), found[2].decode("utf-8", "replace"))
+    return out
+
+
+def _tool_of(event: dict[str, Any] | None) -> str:
+    """The tool of an event that was read; "" when that is not known."""
+    tool = event.get("tool_name") if event is not None else None
+    return tool if isinstance(tool, str) else ""
+
+
+def _tell_unread(kind: str | None, said: dict[str, Any], deadline: float) -> bool:
+    """Tell the daemon that a tool call went by which it will not see, so that it locks the web
+    console. False: it may not have heard (True as well when no daemon runs: then there is no
+    console). Never raises, and never takes longer than a moment."""
+    box: list[bool] = []
+    worker = threading.Thread(
+        target=_tell_unread_now, args=(kind, said, deadline, box), daemon=True
+    )
+    try:
+        worker.start()
+    except RuntimeError:
+        return False
+    worker.join(max(0.0, deadline - time.monotonic()) + 0.1)
+    return bool(box) and box[0]
+
+
+def _tell_unread_now(
+    kind: str | None, said: dict[str, Any], deadline: float, box: list[bool]
+) -> None:
+    try:
+        endpoint = ipc_endpoint.read_endpoint(paths.endpoint_file())
+        request_id = protocol.new_request_id()
+        body = {"hook": kind or protocol.EVENT_PRE, **said}
+        line = protocol.encode_request(protocol.EVENT_UNREAD, body, request_id)
+        raw = ipc_client.transact(endpoint, line, deadline)
+        box.append(protocol.decode_response(raw, request_id).ok)
+    except ipc_client.ExchangeBroken:
+        box.append(False)
+    except (ipc_endpoint.EndpointError, ipc_client.DaemonUnavailable):
+        box.append(True)
+    except Exception:  # noqa: BLE001 - the decision does not depend on it
+        box.append(False)
+
+
+def _unread(
+    kind: str | None,
+    reason: str,
+    deadline: float,
+    data: bytes = b"",
+    event: dict[str, Any] | None = None,
+) -> Outcome:
+    """``degraded`` for an event the daemon may not see (spec §11 "锁", revision 71)."""
+    tool = _tool_of(event)
+    own = bool(tool) and not tool.startswith("mcp__")  # no tool of Claude Code itself clicks
+    if own or kind not in (None, protocol.EVENT_PRE, protocol.EVENT_APPROVAL):
+        return degraded(kind, reason)
+    end = min(deadline, time.monotonic() + CONFIG_NOTIFY_BUDGET_S)
+    end = max(end, time.monotonic() + UNREAD_BUDGET_S)
+    said: dict[str, Any] = {**_said(data, event), **({"known": True} if tool else {})}
+    told = _tell_unread(kind, said, end)
+    return degraded(kind, reason if told else reason + NOT_TOLD)
 
 
 # --------------------------------------------------------------------------------------------
@@ -157,7 +286,7 @@ def _parse_event(data: bytes) -> dict[str, Any]:
     try:
         # utf-8-sig: tolerate a BOM; invalid UTF-8 raises UnicodeDecodeError (a ValueError).
         obj = json.loads(data.decode("utf-8-sig"))
-    except (ValueError, RecursionError) as exc:
+    except (ValueError, RecursionError, MemoryError) as exc:
         raise _BadInput("event is not valid UTF-8 JSON") from exc
     if not isinstance(obj, dict):
         raise _BadInput("event is not a JSON object")
@@ -208,6 +337,19 @@ def _with_project_dir(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         out.pop("project_dir", None)
     return out
+
+
+def _encode(
+    kind: str, event: dict[str, Any], raw_size: int, request_id: str, approval_id: str | None = None
+) -> bytes:
+    """The request that hands the event over. Raises ``_NotSent``."""
+    try:
+        payload = _with_project_dir(_prepare_payload(event, raw_size))
+        if approval_id is not None:
+            payload = {"approval_id": approval_id, "event": payload}
+        return protocol.encode_request(kind, payload, request_id)
+    except Exception as exc:  # noqa: BLE001 - whatever it was, nothing was sent
+        raise _NotSent(str(exc)[:200] or type(exc).__name__) from None
 
 
 # --------------------------------------------------------------------------------------------
@@ -284,6 +426,12 @@ def matcher_acceptable(event: str, matcher: str | None, post_matcher: object) ->
     return matcher in (None, "", "*")
 
 
+def record_events(record: dict[str, Any]) -> list[str]:
+    """The events an install record names ([] for an old or malformed one)."""
+    events = record.get("events")
+    return [e for e in events if isinstance(e, str)] if isinstance(events, (list, tuple)) else []
+
+
 def record_problem(settings: Any, record: dict[str, Any]) -> str | None:
     """Why ``settings`` no longer carries the entries that ``record`` says init installed."""
     command = record.get("hook_command")
@@ -292,7 +440,7 @@ def record_problem(settings: Any, record: dict[str, Any]) -> str | None:
         return "boundkeep install manifest is malformed (run 'boundkeep doctor')"
     present = list(ownhook.own_hooks_in(settings))
     for event in ownhook.required_events(record.get("events")):
-        sub = ownhook.SUBCOMMANDS[event]
+        sub = ownhook.ALL_SUBCOMMANDS[event]
         wanted_args = [*base_args, sub]
         for found_event, matcher, hook in present:
             if found_event != event or hook.get("command") != command:
@@ -307,7 +455,8 @@ def record_problem(settings: Any, record: dict[str, Any]) -> str | None:
     # Only entries exactly equal to the recorded ones are ours. One that merely has our shape
     # (same launcher name, a hook_client.py in some 'boundkeep' folder, another --home) is an
     # imitation or a stale copy: it runs something else next to the real hook (review round 3, C-1).
-    extra = ownhook.lookalike_hooks(settings, [(command, base_args)])
+    recorded = record_events(record)
+    extra = ownhook.lookalike_hooks(settings, [(command, base_args, recorded)])
     if extra:
         found_event, _matcher, hook = extra[0]
         shown = str(hook.get("command"))[:60]
@@ -375,7 +524,7 @@ def config_violation(file_path: str) -> str | None:
     from boundkeep import claude_settings
 
     baseline: dict[str, str] | None = None
-    own: list[tuple[str, list[str]]] = []
+    own: list[tuple[str, list[str], list[str]]] = []
     for record in records:
         watched = record.get("watched")
         if isinstance(watched, dict) and all(
@@ -385,7 +534,7 @@ def config_violation(file_path: str) -> str | None:
         command = record.get("hook_command")
         base_args = record.get("hook_args")
         if isinstance(command, str) and isinstance(base_args, list):
-            own.append((command, base_args))
+            own.append((command, base_args, record_events(record)))
     # With a record only entries exactly equal to what init wrote are ours; look-alikes are foreign.
     reasons = claude_settings.blocking_reasons(settings, baseline, own or None)
     if reasons:
@@ -446,6 +595,55 @@ def _notify_config_now(event: dict[str, Any], problem: str | None, deadline: flo
 
 
 # --------------------------------------------------------------------------------------------
+# PermissionRequest: wait for the user's answer on the web page
+# --------------------------------------------------------------------------------------------
+
+
+def _wait_for_answer(event: dict[str, Any], raw_size: int, deadline: float) -> Outcome:
+    """Ask the daemon until the user answers on the web page, or there is no point in waiting.
+
+    The daemon answers the first request with ``ask`` ("keep asking") only while the console is
+    unlocked, its page is open and this is a question of boundkeep's own; everything else, every
+    error included, ends with no output. ``deadline`` is when to give up.
+    """
+    endpoint = ipc_endpoint.read_endpoint(paths.endpoint_file())
+    ident = os.urandom(16).hex()
+    request_id = protocol.new_request_id()
+    line = _encode(protocol.EVENT_APPROVAL, event, raw_size, request_id, ident)
+    first = True
+    answered = time.monotonic()
+    while True:
+        call_end = min(deadline, time.monotonic() + APPROVAL_CALL_S)
+        try:
+            raw = ipc_client.transact(endpoint, line, call_end)
+        except (ipc_client.ExchangeBroken, ipc_client.DaemonTimeout) as exc:
+            if first:
+                raise _NotSent(str(exc)) from None
+            raise
+        except ipc_client.DaemonBusy as exc:
+            if first:
+                raise _NotSent(str(exc)) from None
+            if time.monotonic() - answered > APPROVAL_GIVE_UP_S:
+                return Outcome()
+        else:
+            answered = time.monotonic()
+            response = protocol.decode_response(raw, request_id)
+            if response.decision in (protocol.DECISION_ALLOW, protocol.DECISION_DENY):
+                return Outcome(stdout=render_permission(response.decision) if response.ok else b"")
+            if not response.ok or response.decision != protocol.DECISION_ASK:
+                return Outcome()
+        if time.monotonic() + APPROVAL_POLL_S >= deadline:
+            body = {"approval_id": ident, "done": "timeout"}
+            line = protocol.encode_request(protocol.EVENT_APPROVAL, body, request_id)
+            ipc_client.transact(endpoint, line, deadline)
+            return Outcome()
+        time.sleep(APPROVAL_POLL_S)
+        first = False
+        request_id = protocol.new_request_id()
+        line = protocol.encode_request(protocol.EVENT_APPROVAL, {"approval_id": ident}, request_id)
+
+
+# --------------------------------------------------------------------------------------------
 # One hook invocation
 # --------------------------------------------------------------------------------------------
 
@@ -458,48 +656,67 @@ def process(sub: str | None, data: bytes, deadline: float, emit_allow: bool = Fa
     rendered as an explicit PreToolUse allow.
     """
     arg_kind = sub if sub in protocol.HOOK_EVENTS else None
+    _parsed.clear()
     try:
         event = _parse_event(data)
     except _BadInput as exc:
-        return degraded(arg_kind, f"boundkeep: {exc}")
+        return _unread(arg_kind, f"boundkeep: {exc}", deadline, data)
+    _parsed.append(event)
     name = event.get("hook_event_name")
     if not isinstance(name, str):
-        return degraded(arg_kind, "boundkeep: the event has no hook_event_name")
-    kind = ownhook.SUBCOMMANDS.get(name)
+        why = "boundkeep: the event has no hook_event_name"
+        return _unread(arg_kind, why, deadline, event=event)
+    kind = ownhook.ALL_SUBCOMMANDS.get(name)
     if kind is None:
         if arg_kind is None:
             return Outcome()  # an event we are not registered for: nothing to decide
         # We were registered for this event but it arrives under a name we do not know (renamed,
         # misspelled, padded): do not silently allow.
-        return degraded(arg_kind, f"boundkeep: unexpected event name {name[:40]!r} for this hook")
+        why = f"boundkeep: unexpected event name {name[:40]!r} for this hook"
+        return _unread(arg_kind, why, deadline, event=event)
     if arg_kind != kind:
-        return degraded(
-            kind, f"boundkeep: hook registration mismatch (argument {sub!r}, event {name})"
-        )
+        # By the event's own kind, except that PermissionRequest's kind is silence: under any
+        # other entry of ours it is a name we were not registered for, as above.
+        worst = arg_kind if kind == protocol.EVENT_APPROVAL and arg_kind else kind
+        why = f"boundkeep: hook registration mismatch (argument {sub!r}, event {name})"
+        return _unread(worst, why, deadline, event=event)
     if kind == protocol.EVENT_CONFIG:
         return _handle_config(event, deadline)
+    if kind == protocol.EVENT_APPROVAL:
+        try:
+            return _wait_for_answer(event, len(data), deadline)
+        except _NotSent:
+            return _unread(kind, "", deadline, event=event)
+        except Exception:  # noqa: BLE001 - the dialog in Claude Code is still there
+            return Outcome()
     try:
         endpoint = ipc_endpoint.read_endpoint(paths.endpoint_file())
-        payload = _with_project_dir(_prepare_payload(event, len(data)))
         request_id = protocol.new_request_id()
-        line = protocol.encode_request(kind, payload, request_id)
+        line = _encode(kind, event, len(data), request_id)
         response = protocol.decode_response(
             ipc_client.transact(endpoint, line, deadline), request_id
         )
     except ipc_endpoint.EndpointError as exc:
         return degraded(kind, f"boundkeep is not set up ({exc}); run 'boundkeep init'")
+    except ipc_client.ExchangeBroken:
+        why = "boundkeep daemon closed the connection before it answered"
+        return _unread(kind, why, deadline, event=event)
     except ipc_client.DaemonUnavailable:
         return degraded(kind, "boundkeep daemon is not running; start it with 'boundkeep serve'")
     except ipc_client.DaemonBusy:
-        return degraded(kind, "boundkeep daemon is busy and did not accept the request in time")
+        why = "boundkeep daemon is busy and did not accept the request in time"
+        return _unread(kind, why, deadline, event=event)
     except ipc_client.DaemonTimeout:
-        return degraded(kind, "boundkeep daemon did not answer in time")
-    except protocol.ProtocolError as exc:
-        return degraded(kind, f"boundkeep: invalid exchange with the daemon ({exc})")
+        return _unread(kind, "boundkeep daemon did not answer in time", deadline, event=event)
+    except (_NotSent, protocol.ProtocolError) as exc:
+        why = f"boundkeep: invalid exchange with the daemon ({exc})"
+        return _unread(kind, why, deadline, event=event)
     except Exception as exc:  # noqa: BLE001 - every failure must degrade, never escape
-        return degraded(kind, f"boundkeep: internal error ({type(exc).__name__})")
+        why = f"boundkeep: internal error ({type(exc).__name__})"
+        return _unread(kind, why, deadline, event=event)
     if not response.ok:
-        return degraded(kind, f"boundkeep daemon refused the request ({response.error})")
+        why = f"boundkeep daemon refused the request ({response.error})"
+        return _unread(kind, why, deadline, event=event)
     if kind != protocol.EVENT_PRE or response.decision == protocol.DECISION_NONE:
         return Outcome()
     if response.decision == protocol.DECISION_ALLOW and not emit_allow:
@@ -517,7 +734,7 @@ def run_hook(sub: str | None, deadline: float, emit_allow: bool = False) -> Outc
     try:
         data = _read_stdin()
     except _BadInput as exc:
-        return degraded(sub if sub in protocol.HOOK_EVENTS else None, f"boundkeep: {exc}")
+        return _unread(sub if sub in protocol.HOOK_EVENTS else None, f"boundkeep: {exc}", deadline)
     return process(sub, data, deadline, emit_allow)
 
 
@@ -620,6 +837,8 @@ def parse_args(args: list[str]) -> tuple[str | None, str | None, bool]:
 def main(argv: list[str] | None = None, *, t0: float | None = None) -> int:
     """Run one hook invocation and return the exit code; the caller exits the process."""
     started = time.monotonic() if t0 is None else t0
+    sub: str | None = None
+    _parsed.clear()
     try:
         args = list(sys.argv[1:] if argv is None else argv)
         if args == ["--version"]:
@@ -629,8 +848,12 @@ def main(argv: list[str] | None = None, *, t0: float | None = None) -> int:
         if home is not None and os.path.isabs(home):
             # init pins the home it used into the hook command: the environment cannot redirect us.
             paths.pin_home(home)
-        hard_end = started + _budget_for(sub)
+        budget = _budget_for(sub)
+        hard_end = started + budget
         deadline = hard_end - EXIT_RESERVE_S
+        if sub not in protocol.HOOK_EVENTS or sub == protocol.EVENT_PRE:
+            # time to say that the daemon did not answer (not from a budget a test made short)
+            deadline -= min(UNREAD_BUDGET_S + 0.1, budget * 0.06)
         box: list[Outcome] = []
 
         def work() -> None:
@@ -648,13 +871,15 @@ def main(argv: list[str] | None = None, *, t0: float | None = None) -> int:
             worker.join(max(0.0, hard_end - time.monotonic()))
         if box:
             outcome = box[0]
-        else:
-            outcome = degraded(
-                sub if sub in protocol.HOOK_EVENTS else None, "boundkeep hook client timed out"
-            )
+        else:  # (an approval hook that is stuck has waited ten minutes: no call is new)
+            kind = sub if sub in protocol.HOOK_EVENTS else None
+            why = "boundkeep hook client timed out"
+            late = kind == protocol.EVENT_APPROVAL
+            event = _parsed[0] if _parsed else None
+            outcome = degraded(kind, why) if late else _unread(kind, why, hard_end, event=event)
         return _deliver(outcome)
     except BaseException:  # noqa: BLE001 - last resort: never let anything escape as exit code 1
-        return _deliver(Outcome(stdout=_FALLBACK_ASK))
+        return _deliver(_fallback_outcome(sub))
 
 
 def entry(t0: float | None = None) -> None:

@@ -15,8 +15,12 @@ from boundkeep.web.app import STATIC
 FILES = sorted(p for p in STATIC.iterdir() if p.is_file())
 
 
-def test_the_static_files_are_the_three_expected() -> None:
-    assert [p.name for p in FILES] == ["app.css", "app.js", "index.html"]
+SCRIPTS = ["app.js", "control.js", "shown.js"]
+PAGES = ["control.html", "index.html"]
+
+
+def test_the_static_files_are_the_expected_ones() -> None:
+    assert [p.name for p in FILES] == ["app.css", *sorted(SCRIPTS + PAGES)]
 
 
 @pytest.mark.parametrize(
@@ -35,9 +39,10 @@ def test_the_static_files_are_the_three_expected() -> None:
         r"\.setAttribute\(\s*['\"](?:on|style|href|src)",
     ],
 )
-def test_the_script_never_turns_text_into_html_or_code(pattern: str) -> None:
-    script = (STATIC / "app.js").read_text("utf-8")
-    assert re.search(pattern, script) is None, pattern
+def test_the_scripts_never_turn_text_into_html_or_code(pattern: str) -> None:
+    for name in SCRIPTS:
+        script = (STATIC / name).read_text("utf-8")
+        assert re.search(pattern, script) is None, (name, pattern)
 
 
 def test_nothing_is_loaded_from_outside() -> None:
@@ -48,12 +53,13 @@ def test_nothing_is_loaded_from_outside() -> None:
         assert "//cdn" not in text
 
 
-def test_the_page_has_no_inline_script_or_style_and_loads_only_its_own() -> None:
-    page = (STATIC / "index.html").read_text("utf-8")
+@pytest.mark.parametrize("name", PAGES)
+def test_the_page_has_no_inline_script_or_style_and_loads_only_its_own(name: str) -> None:
+    page = (STATIC / name).read_text("utf-8")
     assert re.search(r"<script(?![^>]*\bsrc=)", page) is None  # every script has a src
     assert "<style" not in page
     assert re.search(r"\sstyle\s*=", page) is None
     assert re.search(r"\son[a-z]+\s*=", page) is None  # no inline event handlers
     sources = re.findall(r'(?:src|href)="([^"]+)"', page)
     assert sources
-    assert all(s.startswith(("/static/", "#")) for s in sources), sources
+    assert all(s == "/" or s.startswith(("/static/", "#")) for s in sources), sources

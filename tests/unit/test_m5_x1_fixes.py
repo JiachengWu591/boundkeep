@@ -22,7 +22,7 @@ import pytest
 
 from boundkeep import policycli
 from boundkeep.daemon import server
-from boundkeep.logstore import AuditLog, clip_field, reclip_field
+from boundkeep.logstore import AuditLog, shortened
 from boundkeep.policy import parse_policy_text
 from boundkeep.redact import redact_text
 
@@ -54,7 +54,7 @@ def test_a_huge_target_value_is_redacted_only_up_to_the_bound(
     out = server._target({"tool_name": "Grep", "tool_input": {"pattern": huge, "path": huge}})
     assert out is not None
     assert len(seen) == 2
-    # the bound, plus the pad and the trailer clip_field adds
+    # the bound, plus the pad after the cut
     assert max(seen) <= server.TARGET_REDACT_CHARS + 64
     assert server.TARGET_REDACT_CHARS == 8192
     assert out["pattern"].startswith("a" * server.TARGET_CHARS)
@@ -102,19 +102,16 @@ def test_a_token_cut_by_the_bound_is_still_recognised() -> None:
     assert fragment[3:] not in out["pattern"]
 
 
-def test_reclip_field_counts_both_cuts() -> None:
-    first = clip_field("b" * 10_000, 8192)
-    again = reclip_field(first, 512)
-    assert again.startswith("b" * 512)
-    assert again.endswith(f"\x00{10_000 - 512}\x00")
-    # a body that fits keeps the first trailer as it is
-    small = clip_field("[REDACTED] " * 3 + "c" * 9000, 8192)
-    shrunk = reclip_field(small.replace("c" * 8159, "", 1), 512)
-    assert shrunk.endswith(f"\x00{len('[REDACTED] ' * 3 + 'c' * 9000) - 8192}\x00")
-    assert reclip_field("short", 512) == "short"
-    assert reclip_field("x" * 600, 512).endswith("\x0088\x00")
-    with pytest.raises(ValueError, match="at least 1"):
-        reclip_field("x", 0)
+def test_shortened_counts_both_cuts() -> None:
+    def short(text: str) -> str:
+        return shortened(text, lambda t: t.replace("c" * 8000, "[REDACTED]"), redact_chars=8192,
+                         keep_chars=512)  # fmt: skip
+
+    assert short("b" * 10_000) == "b" * 512 + f"...[truncated {10_000 - 512} chars]"
+    # what is left after the redactor fits: only the first cut counts
+    assert short("c" * 8000 + "d" * 1000) == f"[REDACTED]{'d' * 192}...[truncated 808 chars]"
+    assert short("short") == "short"
+    assert short("x" * 600) == "x" * 512 + "...[truncated 88 chars]"
 
 
 # --------------------------------------------------------------------------------- MW-7, policy

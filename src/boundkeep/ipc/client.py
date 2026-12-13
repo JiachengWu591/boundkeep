@@ -3,7 +3,9 @@
 Error classes tell the caller what to do (the hook client degrades every one of them to ``ask``):
 
 * ``DaemonUnavailable``: nobody is listening (pipe or socket missing, connection refused, access
-  denied, connection closed early). Immediate; retrying will not help.
+  denied). Immediate; retrying will not help.
+* ``ExchangeBroken`` (a ``DaemonUnavailable``): somebody was, and the connection ended before the
+  answer. The daemon may be alive and may not have seen the request (spec revision 71).
 * ``DaemonBusy``: on Windows every pipe instance was busy for the whole budget. M0a measured this
   as ``OSError(errno=22, winerror=None)`` from ``open()``; it is retried with back-off.
 * ``DaemonTimeout``: connected but no complete response before the deadline.
@@ -25,6 +27,10 @@ class IpcError(Exception):
 
 
 class DaemonUnavailable(IpcError):
+    pass
+
+
+class ExchangeBroken(DaemonUnavailable):
     pass
 
 
@@ -106,13 +112,13 @@ def _transact_pipe(address: str, request_line: bytes, deadline: float) -> bytes:
             while view:
                 written = handle.write(view)
                 if not written:
-                    raise DaemonUnavailable("pipe closed while sending the request")
+                    raise ExchangeBroken("pipe closed while sending the request")
                 view = view[written:]
             buf = bytearray()
             while True:
                 chunk = handle.read(65536)
                 if not chunk:
-                    raise DaemonUnavailable("connection closed before a complete response")
+                    raise ExchangeBroken("connection closed before a complete response")
                 buf += chunk
                 newline = buf.find(b"\n")
                 if newline >= 0:
@@ -120,9 +126,7 @@ def _transact_pipe(address: str, request_line: bytes, deadline: float) -> bytes:
                 if len(buf) > MAX_RESPONSE_BYTES + 1:
                     raise ProtocolError("response too large")
         except OSError as exc:
-            raise DaemonUnavailable(
-                f"pipe i/o failed: {exc.strerror or type(exc).__name__}"
-            ) from exc
+            raise ExchangeBroken(f"pipe i/o failed: {exc.strerror or type(exc).__name__}") from exc
 
 
 def _transact_unix(address: str, request_line: bytes, deadline: float) -> bytes:
@@ -147,7 +151,7 @@ def _transact_unix(address: str, request_line: bytes, deadline: float) -> bytes:
                 sock.settimeout(remaining())
                 chunk = sock.recv(65536)
                 if not chunk:
-                    raise DaemonUnavailable("connection closed before a complete response")
+                    raise ExchangeBroken("connection closed before a complete response")
                 buf += chunk
                 newline = buf.find(b"\n")
                 if newline >= 0:
@@ -161,6 +165,6 @@ def _transact_unix(address: str, request_line: bytes, deadline: float) -> bytes:
         except TimeoutError as exc:
             raise DaemonTimeout("no response before the deadline") from exc
         except OSError as exc:
-            raise DaemonUnavailable(
+            raise ExchangeBroken(
                 f"socket i/o failed: {exc.strerror or type(exc).__name__}"
             ) from exc

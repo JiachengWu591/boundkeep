@@ -2,18 +2,31 @@
 
 Binds 127.0.0.1 on a free port unless told otherwise, prints a one-time login link once, and
 serves until interrupted. Binding any other address needs ``--unsafe-bind`` and prints a warning.
+
+``--control`` (revision 70) adds the approval page and the policy editor. It changes the gate, so it
+starts only for a person at a terminal, outside Claude Code, on 127.0.0.1, with the daemon running;
+and that terminal stays part of it: the codes the page shows are typed here.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ipaddress
+import os
 import socket
 import sys
+import threading
+import time
 import webbrowser
-from typing import Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
-from boundkeep import console, paths
+from boundkeep import console, install, paths, trust
+from boundkeep.settings_io import SettingsError
+
+if TYPE_CHECKING:
+    from boundkeep.web.control import Control
 
 __all__ = ["add_parser", "cmd_web"]
 
@@ -40,6 +53,12 @@ def add_parser(sub: Any) -> None:
         help="listen on ADDRESS instead of 127.0.0.1 (others on that network can reach it)",
     )
     p.add_argument(
+        "--control",
+        action="store_true",
+        help="also answer Claude Code's questions and add policy rules on the page (a command for "
+        "you, in your own terminal: the page's codes are typed there)",
+    )
+    p.add_argument(
         "--log", help="the audit log to show (default: the one in boundkeep's home directory)"
     )
     p.set_defaults(func=cmd_web)
@@ -55,6 +74,156 @@ def _socket(host: str, port: int) -> socket.socket:
     sock.listen(64)
     sock.setblocking(False)
     return sock
+
+
+# --------------------------------------------------------------------------------------------
+# --control
+# --------------------------------------------------------------------------------------------
+
+
+def control_refused(args: argparse.Namespace) -> str | None:
+    """Why the console must not start here, or None (the two checks of ``trust add`` first)."""
+    marker = trust.agent_environment()
+    if marker is not None:
+        return (
+            f"refused inside a process Claude Code started ({marker} is set): it answers questions "
+            "and changes the policy, so it is a command for you, in your own terminal"
+        )
+    if not trust._stdin_is_tty():
+        return "needs an interactive terminal: the codes that the page shows are typed into it"
+    if args.unsafe_bind is not None:
+        return (
+            "not together with --unsafe-bind: the console is only for this machine (there is no "
+            "HTTPS, and others on that network could try to answer for you)"
+        )
+    if args.port:
+        return (
+            "not together with --port: a console that was locked is started again on another port, "
+            "so that nothing an agent left in the old page can reach the new one"
+        )
+    return None
+
+
+def _yes(question: str) -> bool:
+    try:
+        return input(f"{question} Type 'yes' to go on: ").strip().lower() == "yes"
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def install_notes() -> tuple[str | None, str | None]:
+    """(what needs a yes: sessions without the hooks cannot lock the console, a hint when no
+    install has the approval hook)."""
+    try:
+        records = install.load_manifest(paths.manifest_file())
+    except (SettingsError, OSError):
+        records = []
+    risk = None
+    if not any(record.scope == "user" for record in records):
+        risk = (
+            "boundkeep's hooks are not installed for every folder (only 'boundkeep init --scope "
+            "user' does that). A session in a folder without them, Claude's browser extension on "
+            "its own, or another agent cannot lock this console, and could press its buttons if "
+            "it drives your browser. Do not let one do that while this runs."
+        )
+    hint = None
+    if not any(install.has_web_approval(record) for record in records):
+        hint = (
+            "note: no install has the approval hook, so no questions will reach the page; run "
+            "'boundkeep init --web-approval' (with the scope you use) to get them here"
+        )
+    return risk, hint
+
+
+def start_control(port: int, stop: threading.Event) -> Control | None:
+    """The console, known to the daemon and kept alive by a thread until ``stop``; None when the
+    daemon is not there or the user did not say yes (already printed)."""
+    from boundkeep.web.confirm import Refused
+    from boundkeep.web.control import (
+        BEAT_S,
+        Control,
+        describe_browser,
+        describe_calls,
+        running_for,
+    )
+    from boundkeep.web.link import DaemonLink, LinkError
+
+    control = Control(DaemonLink(), console.out)
+    try:
+        state = control.link.open(port)
+    except LinkError as exc:
+        console.err(f"boundkeep web --control: {exc}")
+        return None
+
+    def beat() -> None:
+        while not stop.wait(BEAT_S):
+            control.beat()
+
+    # from here on: the daemon drops a console it has not heard from for ten seconds
+    threading.Thread(target=beat, daemon=True).start()
+    risk, hint = install_notes()
+    agreed = risk is None
+    if risk is not None:
+        console.out(risk)
+        agreed = _yes("Start the console anyway?")
+    if agreed and state["running_upto"]:
+        for line in describe_calls(state):
+            console.out(line)
+        agreed = _yes("Are they closed or over?")
+        control.dismissed = state["running_upto"]
+    used = describe_browser(state)
+    control.browser_driven = bool(used)
+    if agreed and used:
+        for line in used:
+            console.out(line)
+        agreed = _yes("Will you use such a browser?")
+    if agreed:
+        console.out(running_for(state))
+        try:
+            now = control._ask("state")
+            # one that ran while the questions were asked can have typed the answers
+            typed = now["terminal_running"] or state["terminal_running"]
+            if now["terminal_seq"] != state["terminal_seq"] or typed:
+                raise Refused(
+                    "an agent used a terminal tool, or an MCP tool boundkeep does not know, "
+                    "meanwhile; start again"
+                )
+        except Refused as exc:
+            console.err(f"boundkeep web --control: {exc}")
+            agreed = False
+    if not agreed:
+        console.err("boundkeep web --control: not started")
+        with contextlib.suppress(LinkError):
+            control.link.call("close")
+        return None
+    if hint is not None:
+        console.out(hint)
+    return control
+
+
+def read_terminal(typed: Callable[[str], None], stop: threading.Event) -> None:
+    """Hand each line of the terminal to ``typed`` until ``stop``.
+
+    Read with ``os.read``, not ``input``: a thread blocked in the buffered reader holds its lock,
+    and the interpreter aborts over that when the server stops. An empty read is the end of the
+    input, or on Windows a Ctrl+C that interrupted the read."""
+    rest = b""
+    empty = 0
+    while not stop.is_set() and empty < 20:
+        try:
+            chunk = os.read(0, 4096)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            empty += 1
+            time.sleep(0.1)
+            continue
+        empty = 0
+        rest += chunk
+        *lines, rest = rest.split(b"\n")
+        rest = rest[-4096:]
+        for line in lines:
+            typed(line.decode("utf-8", "replace"))
 
 
 def cmd_web(args: argparse.Namespace) -> int:
@@ -81,6 +250,11 @@ def cmd_web(args: argparse.Namespace) -> int:
             "Anyone who can reach that address can try to connect; the login link is still "
             "required, but your audit log is worth protecting. Stop it with Ctrl+C."
         )
+    if args.control:
+        problem = control_refused(args)
+        if problem is not None:
+            console.err(f"boundkeep web --control: {problem}")
+            return EXIT_USAGE
     if not 0 <= args.port <= 65535:
         console.err("boundkeep: --port must be between 0 and 65535")
         return EXIT_USAGE
@@ -90,15 +264,31 @@ def cmd_web(args: argparse.Namespace) -> int:
         console.err(f"boundkeep: cannot listen on {host}:{args.port}: {exc}")
         return EXIT_USAGE
     port = int(sock.getsockname()[1])
+    control, editor = None, None
+    stop = threading.Event()
+    if args.control:
+        control = start_control(port, stop)
+        if control is None:
+            stop.set()
+            sock.close()
+            return EXIT_USAGE
+        from boundkeep.web.editor import PolicyEditor
+
+        editor = PolicyEditor(paths.policy_file(), lambda step: console.out(f"... {step}"))
     index = LogIndex(args.log or paths.audit_log_file())
     index.refresh()
     gate = Gate()
-    app = create_app(index, port=port, gate=gate, extra_host=extra)
+    app = create_app(index, port=port, gate=gate, extra_host=extra, control=control, editor=editor)
     link = f"http://{host_name(host)}:{port}/login?token={gate.token}"
-    console.out("boundkeep web: read-only log viewer for " + index.path)
+    if control is None:
+        console.out("boundkeep web: read-only log viewer for " + index.path)
+    else:
+        console.out("boundkeep web: console (approvals, policy) and log viewer for " + index.path)
     console.out("open this link once (it works one time): " + link)
     console.out("stop with Ctrl+C")
-    if args.open:
+    if args.open and control is not None and control.browser_driven:
+        console.out("--open left out: the default browser may be the one an agent has driven")
+    elif args.open:
         webbrowser.open(link)
     config = uvicorn.Config(
         app,
@@ -110,8 +300,16 @@ def cmd_web(args: argparse.Namespace) -> int:
         lifespan="off",
     )
     server = uvicorn.Server(config)
+    if control is not None:
+        threading.Thread(
+            target=read_terminal, args=(control.confirmations.typed, stop), daemon=True
+        ).start()
     try:
         server.run(sockets=[sock])
     finally:
+        stop.set()
         sock.close()
+        if control is not None:
+            with contextlib.suppress(Exception):  # the daemon notices the silence anyway
+                control.link.call("close")
     return EXIT_OK

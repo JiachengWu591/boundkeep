@@ -43,6 +43,7 @@ from boundkeep.policy import (
     load_policy,
     parse_policy_text,
     post_matcher_for,
+    raw_policy,
     set_mode,
     write_default_policy,
 )
@@ -113,7 +114,8 @@ def cmd_init(args: argparse.Namespace) -> int:
             policy = load_policy(policy_path)
         else:
             policy = parse_policy_text(default_policy_text())
-        post_matcher = post_matcher_for(policy)  # '*' with an LLM backend (revision 8, P-R3)
+        # '*' with an LLM backend (revision 8, P-R3) or web approval (revision 70)
+        post_matcher = post_matcher_for(policy, web_approval=args.web_approval)
     except PolicyError as exc:
         return _fail(
             f"policy: {exc}\n  fix {policy_path} by hand, or run 'boundkeep init --reset-policy' "
@@ -125,13 +127,15 @@ def cmd_init(args: argparse.Namespace) -> int:
         command.command, install.with_emit_allow(command.base_args, policy.defaults.emit_allow)
     )
     try:
-        groups = install.build_hook_groups(command, post_matcher=post_matcher)
+        groups = install.build_hook_groups(
+            command, post_matcher=post_matcher, web_approval=args.web_approval
+        )
         merged, report = install.merge_hooks(doc.data, groups)
     except (SettingsError, ValueError) as exc:
         return _fail(str(exc))
     # Only entries exactly equal to the ones written here are boundkeep's; anything else that
     # merely looks like ours is foreign (review round 3, C-1).
-    own = [(command.command, list(command.base_args))]
+    own = [(command.command, list(command.base_args), list(groups))]
     concerns = claude_settings.assess_settings(merged, own=own, at_init=True)
     refused = [c for c in concerns if c.refuse]
     if refused:
@@ -151,7 +155,9 @@ def cmd_init(args: argparse.Namespace) -> int:
             command.command, hookcmd.with_home(command.base_args, scratch)
         )
         results = install.run_self_check(
-            scratch_command, env={**os.environ, paths.HOME_ENV: scratch}
+            scratch_command,
+            env={**os.environ, paths.HOME_ENV: scratch},
+            web_approval=args.web_approval,
         )
     failed = [r for r in results if not r.ok]
     if failed:
@@ -185,7 +191,15 @@ def cmd_init(args: argparse.Namespace) -> int:
         console.out(
             f"hook entries : add {', '.join(report.added) or '-'}; "
             f"replace {', '.join(report.replaced) or '-'}"
+            + (f"; remove {', '.join(report.removed)}" if report.removed else "")
         )
+    if args.web_approval:
+        console.out(
+            "web approval : on. While 'boundkeep web --control' runs, is unlocked and its page is "
+            "open, you can answer Claude Code's dialogs there as well (docs/web.md)"
+        )
+    elif report.removed:
+        console.out("web approval : off now; 'boundkeep init --web-approval' turns it on again")
     if doc.had_bom:
         console.out("note         : the settings file had a UTF-8 BOM; it is rewritten without one")
     if args.dry_run:
@@ -412,8 +426,9 @@ def _reset_policy(policy_path: str, home: str) -> None:
     """
     problem = _policy_problem(policy_path)
     mode = _current_mode(policy_path)
+    replacing = raw_policy(policy_path)
     backup = settings_io.backup_file(policy_path, paths.backups_dir(home))
-    write_default_policy(policy_path, overwrite=True)
+    write_default_policy(policy_path, overwrite=True, replacing=replacing)
     if mode != "enforce":
         set_mode(policy_path, mode)
     why = f"; the old file did not load: {problem}" if problem else ""
@@ -733,6 +748,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--reset-policy",
         action="store_true",
         help="replace policy.yaml with the shipped default rules (keeps a backup and the mode)",
+    )
+    p.add_argument(
+        "--web-approval",
+        action="store_true",
+        help="also install the PermissionRequest hook, so that questions can be answered on the "
+        "page of 'boundkeep web --control' (default: off; init without it removes the hook)",
     )
     p.set_defaults(func=cmd_init)
 

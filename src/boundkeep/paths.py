@@ -12,6 +12,8 @@ Layout under the home directory (all private to the current user, see ``fsperm``
     <home>/serve.lock, serve.pid  single-instance lock and pid of the running daemon
     <home>/backups/          copies of settings files taken before ``init`` modifies them
     <home>/session.sqlite    session state (taint marks, task intent), with -wal / -shm (M3a)
+    <home>/console.key       the key of the web console's channel to the daemon, new at every
+                             start of the daemon (M6)
 
 ``BOUNDKEEP_HOME`` overrides the home directory; tests always set it to a temporary directory so
 they never touch the real one.
@@ -22,6 +24,7 @@ from __future__ import annotations
 import os
 
 HOME_ENV = "BOUNDKEEP_HOME"
+CONSOLE_KEY_NAME = "console.key"
 
 _home_pinned: str | None = None
 
@@ -96,3 +99,7 @@ def backups_dir(home: str | None = None) -> str:
 
 def session_db_file(home: str | None = None) -> str:
     return _under("session.sqlite", home)
+
+
+def console_key_file(home: str | None = None) -> str:
+    return _under(CONSOLE_KEY_NAME, home)

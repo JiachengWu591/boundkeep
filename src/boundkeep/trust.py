@@ -24,7 +24,7 @@ import yaml
 from boundkeep import console, fsperm, paths
 from boundkeep.normalize import paths as norm_paths
 from boundkeep.policy import PolicyError, load_policy, parse_policy_text
-from boundkeep.policy.loader import _atomic_write, _decode, _read_policy_bytes
+from boundkeep.policy.loader import _decode, _read_policy_bytes, replace_policy
 from boundkeep.policy.schema import home_guard_tree_reason
 
 KEY = "trusted_projects"
@@ -349,7 +349,11 @@ def _commit(policy_path: str, bom: str, old_text: str, new_text: str, expected: 
         parse_policy_text(new_text, home=home_for_policy())
     except PolicyError as exc:
         raise exc.with_path(policy_path) from None
-    _atomic_write(policy_path, (bom + new_text).encode("utf-8"))
+    replace_policy(
+        policy_path,
+        (bom + new_text).encode("utf-8"),
+        expected=(bom + old_text).encode("utf-8"),
+    )
     try:
         fsperm.ensure_private_file(policy_path)
     except OSError as exc:

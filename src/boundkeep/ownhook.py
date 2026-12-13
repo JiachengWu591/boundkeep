@@ -27,7 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
     from typing import Any
 
-    OwnIdentity = tuple[str, Sequence[str]]  # (hook command, hook args without the subcommand)
+    # (hook command, hook args without the subcommand[, the events the install record names])
+    OwnIdentity = tuple[str, Sequence[str]] | tuple[str, Sequence[str], Sequence[str]]
 
 # Claude Code hook event -> hook client subcommand (also the last argument of the exec form).
 SUBCOMMANDS = {
@@ -37,6 +38,13 @@ SUBCOMMANDS = {
     "ConfigChange": "config",
     "SessionStart": "session",  # PROJECT_SPEC.md revision 8, P-R9
 }
+# Events only some installs have (spec §7, revision 70): ``init --web-approval`` writes the hook
+# through which the web page answers Claude Code's dialog. Never required, never expected: an entry
+# for one is ours only where an install record names the event; anywhere else it is foreign.
+OPTIONAL_SUBCOMMANDS = {
+    "PermissionRequest": "approval",
+}
+ALL_SUBCOMMANDS = {**SUBCOMMANDS, **OPTIONAL_SUBCOMMANDS}
 # The events every install has had since M1. An install record from before revision 8 names no
 # events (it had these); SessionStart is required only where the record says init wrote it, so an
 # older install is not called altered (which would block every settings change) before it is
@@ -49,14 +57,14 @@ def required_events(recorded: object) -> tuple[str, ...]:
     base events always, and the recorded ones we know (a missing or malformed value adds none)."""
     extra: list[str] = []
     if isinstance(recorded, (list, tuple)):
-        extra = [e for e in recorded if isinstance(e, str) and e in SUBCOMMANDS]
-    return tuple(e for e in SUBCOMMANDS if e in BASE_EVENTS or e in extra)
+        extra = [e for e in recorded if isinstance(e, str) and e in ALL_SUBCOMMANDS]
+    return tuple(e for e in ALL_SUBCOMMANDS if e in BASE_EVENTS or e in extra)
 
 
 HOOK_SCRIPT_NAME = "hook_client.py"
 INVALID_MATCHER = "<not a string>"  # reported for a "matcher" that is not a string
 LAUNCHER_NAMES = frozenset({"boundkeep-hook", "boundkeep-hook.exe"})
-_SUBCOMMAND_VALUES = frozenset(SUBCOMMANDS.values())
+_SUBCOMMAND_VALUES = frozenset(ALL_SUBCOMMANDS.values())
 
 
 def _parts(path: str) -> list[str]:
@@ -90,18 +98,22 @@ def is_exact_own(event: object, hook: object, identities: Sequence[OwnIdentity])
     only when its command and its arguments are equal (string for string) to a record's command and
     ``[*hook_args, subcommand-of-this-event]``. The shape (``is_own_hook``) is not enough: anyone
     who can write the file can build an entry that looks like ours and points elsewhere (review
-    round 3, C-1).
+    round 3, C-1). An entry of an optional event counts only when the identity has a third
+    element, the record's events, and names that event (revision 70).
     """
-    sub = SUBCOMMANDS.get(event) if isinstance(event, str) else None
+    sub = ALL_SUBCOMMANDS.get(event) if isinstance(event, str) else None
     if sub is None or not isinstance(hook, dict) or hook.get("type") != "command":
         return False
     command = hook.get("command")
     args = hook.get("args")
     if not isinstance(command, str) or not isinstance(args, list):
         return False
+    optional = event in OPTIONAL_SUBCOMMANDS
     return any(
-        command == own_command and args == [*base_args, sub]
-        for own_command, base_args in identities
+        command == identity[0]
+        and args == [*identity[1], sub]
+        and (not optional or (len(identity) > 2 and event in identity[2]))
+        for identity in identities
     )
 
 

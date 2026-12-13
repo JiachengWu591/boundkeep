@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from typing import IO, Any, Final, Literal
 
 from boundkeep import ownhook, paths
-from boundkeep.ownhook import SUBCOMMANDS, is_own_hook
+from boundkeep.ownhook import ALL_SUBCOMMANDS, OPTIONAL_SUBCOMMANDS, SUBCOMMANDS, is_own_hook
 from boundkeep.settings_io import SettingsError, load_settings, write_atomic
 
 # ---------------------------------------------------------------------------------------------
@@ -98,6 +98,7 @@ class HookTimeouts:
     post: int = 10
     config: int = 10
     session: int = 10
+    approval: int = 600  # Claude Code's own default; the dialog stays usable meanwhile
 
 
 _DEFAULT_TIMEOUTS: Final = HookTimeouts()  # one shared frozen default (ruff B008)
@@ -109,10 +110,11 @@ _DEFAULT_TIMEOUTS: Final = HookTimeouts()  # one shared frozen default (ruff B00
 # hook client stays import-light, so this module does not import it).
 MIN_TIMEOUTS_S: Final = {
     "UserPromptSubmit": 6,
-    "PreToolUse": 11,
+    "PreToolUse": 12,
     "PostToolUse": 6,
     "ConfigChange": 6,
     "SessionStart": 6,
+    "PermissionRequest": 595,
 }
 
 _BATCH_SUFFIXES: Final = (".cmd", ".bat")
@@ -165,7 +167,11 @@ def _check_post_matcher(matcher: str) -> None:
 
 
 def build_hook_groups(
-    cmd: HookCommand, *, post_matcher: str, timeouts: HookTimeouts = _DEFAULT_TIMEOUTS
+    cmd: HookCommand,
+    *,
+    post_matcher: str,
+    timeouts: HookTimeouts = _DEFAULT_TIMEOUTS,
+    web_approval: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Event name -> the ONE matcher group boundkeep installs for it.
 
@@ -175,7 +181,8 @@ def build_hook_groups(
     reach the daemon, which treats them as gray; PostToolUse uses ``post_matcher``
     (``policy.loader.post_matcher_for``: ``*`` with an LLM backend, else the policy's
     ``taint.sources``). An empty matcher means "all tools" to Claude Code, so it is refused rather
-    than passed through.
+    than passed through. ``web_approval`` adds PermissionRequest, without a matcher (spec §7,
+    revision 70).
 
     Raises ``ValueError`` for a relative command, a ``.cmd`` / ``.bat`` command, an empty or
     malformed ``post_matcher``, or a timeout that is not an integer of at least the hook client's
@@ -192,9 +199,10 @@ def build_hook_groups(
         "PostToolUse": timeouts.post,
         "ConfigChange": timeouts.config,
         "SessionStart": timeouts.session,
+        "PermissionRequest": timeouts.approval,
     }
     groups: dict[str, dict[str, Any]] = {}
-    for event, sub in SUBCOMMANDS.items():
+    for event, sub in (ALL_SUBCOMMANDS if web_approval else SUBCOMMANDS).items():
         timeout = seconds[event]
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
             raise ValueError(f"timeout for {event} must be a positive integer, got {timeout!r}")
@@ -238,6 +246,7 @@ class MergeReport:
     added: tuple[str, ...]
     replaced: tuple[str, ...]
     unchanged: bool
+    removed: tuple[str, ...] = ()  # optional events whose entry of ours went (revision 70)
 
 
 def _same(a: object, b: object) -> bool:
@@ -339,8 +348,10 @@ def merge_hooks(
     For each event: our existing entries (``is_own_hook``) are replaced in place (first position
     kept, further copies of ours dropped; a group that also holds foreign entries keeps them and
     only our entry changes); if there are none a new group is appended at the end of the event's
-    list. ``hooks`` and the event list are created only when needed. A wrongly typed ``hooks`` or
-    event value, or a document nested too deeply to copy, raises ``SettingsError``.
+    list. An entry of ours for an OPTIONAL event that ``groups`` does not have is removed (``init``
+    without ``--web-approval``). ``hooks`` and the event list are created only when needed. A
+    wrongly typed ``hooks`` or event value, or a document nested too deeply to copy, raises
+    ``SettingsError``.
     """
     try:
         return _merge_hooks(settings, groups)
@@ -382,10 +393,25 @@ def _merge_hooks(
         if not _same(merged, current):
             replaced.append(event)
         hooks_value[event] = merged
+    removed: list[str] = []
+    for event in OPTIONAL_SUBCOMMANDS:
+        if event in groups or event not in hooks_value:
+            continue
+        stripped, count = _remove_hooks({"hooks": {event: hooks_value[event]}})
+        if count:
+            removed.append(event)
+            left = stripped.get("hooks", {})
+            if event in left:
+                hooks_value[event] = left[event]
+            else:
+                del hooks_value[event]
     if not has_hooks and hooks_value:
         result["hooks"] = hooks_value
     report = MergeReport(
-        added=tuple(added), replaced=tuple(replaced), unchanged=not added and not replaced
+        added=tuple(added),
+        replaced=tuple(replaced),
+        unchanged=not added and not replaced and not removed,
+        removed=tuple(removed),
     )
     return result, report
 
@@ -671,6 +697,16 @@ def load_manifest(path: str) -> list[InstallRecord]:
     if not isinstance(installs, list):
         raise SettingsError(f'{path}: "installs" must be a list')
     return [_record_from_json(item, path) for item in installs]
+
+
+def has_web_approval(record: InstallRecord | None) -> bool:
+    """``init --web-approval`` made this install (revision 70)."""
+    return record is not None and "PermissionRequest" in (record.events or ())
+
+
+def own_identity(record: InstallRecord) -> tuple[str, list[str], list[str]]:
+    """What ``ownhook.is_exact_own`` compares an entry with."""
+    return record.hook_command, list(record.hook_args), list(record.events or ())
 
 
 def session_start_expected(path: str) -> bool:
@@ -1110,6 +1146,14 @@ _SAMPLE_EVENTS: Final[dict[str, bytes]] = {
         }
     ),
     "session": _sample({"hook_event_name": "SessionStart", "source": "startup"}),
+    "approval": _sample(
+        {
+            "permission_mode": "default",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "PowerShell",
+            "tool_input": {"command": 'Write-Output "\u4f60\u597d \u2713"'},
+        }
+    ),
 }
 _PRE_DECISIONS: Final = frozenset({"allow", "deny", "ask", "defer"})
 _EXCERPT_CHARS: Final = 300
@@ -1339,7 +1383,11 @@ def _launch(
 
 
 def run_self_check(
-    cmd: HookCommand, *, env: Mapping[str, str] | None = None, timeout_s: float = 15.0
+    cmd: HookCommand,
+    *,
+    env: Mapping[str, str] | None = None,
+    timeout_s: float = 15.0,
+    web_approval: bool = False,
 ) -> list[SelfCheckResult]:
     """Launch the hook command for every subcommand and env variant and judge what comes back.
 
@@ -1357,7 +1405,7 @@ def run_self_check(
         "no-python-env": {k: v for k, v in base.items() if not k.upper().startswith("PYTHON")},
     }
     results: list[SelfCheckResult] = []
-    for sub in SUBCOMMANDS.values():
+    for sub in (ALL_SUBCOMMANDS if web_approval else SUBCOMMANDS).values():
         event = _SAMPLE_EVENTS[sub]
         for variant, variant_env in variants.items():
             started = time.monotonic()

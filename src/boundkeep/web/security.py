@@ -16,6 +16,16 @@ and its headers are on every response, errors included. In order, for each HTTP 
    viewer out, and two viewers in one browser pushed each other out.
 5. Without that cookie: 401, and no data (``/`` gets a short page that says how to log in).
 
+With ``--control`` (spec §11 "Web 控制台的写操作", revision 70) the same gate is narrower and
+has one door more. Only ``127.0.0.1:<port>`` is this server (another user of the machine can
+listen on the same port of ``[::1]``, where ``localhost`` may lead). The login redirects to
+``/control#<page token>``: a browser sends the fragment to no server. Everything under
+``/api/control/`` needs that token in ``X-Boundkeep-Page``. ``POST`` is accepted for the paths in
+``WRITE_PATHS`` only, and then, in order: ``Origin`` must be there and be ours,
+``Sec-Fetch-Site`` must be ``same-origin`` when sent, the cookie, the page token,
+``Content-Type: application/json``, at most ``MAX_BODY`` bytes, and the write token in
+``X-Boundkeep-Write`` (except for asking for the code that earns it, and for locking).
+
 Standard library only (the ASGI interface is plain dicts and callables).
 """
 
@@ -26,10 +36,20 @@ import ipaddress
 import secrets
 import threading
 from collections.abc import Awaitable, Callable, MutableMapping
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import parse_qs
 
-__all__ = ["COOKIE_PREFIX", "CSP", "Gate", "Guard", "allowed_hosts", "host_name"]
+__all__ = [
+    "COOKIE_PREFIX",
+    "CSP",
+    "MAX_BODY",
+    "WRITE_PATHS",
+    "Gate",
+    "Guard",
+    "Tokens",
+    "allowed_hosts",
+    "host_name",
+]
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -66,6 +86,36 @@ _LOGIN_PAGE = (
 )
 
 
+MAX_BODY = 256 * 1024
+CONTROL_PREFIX = "/api/control/"
+UNLOCK_PATH = "/api/control/unlock"
+LOCK_PATH = "/api/control/lock"
+# asking for the code that earns the write token, and giving the power away: the page token does
+NO_WRITE_TOKEN = frozenset({UNLOCK_PATH, LOCK_PATH})
+WRITE_PATHS = frozenset(
+    {
+        UNLOCK_PATH,
+        LOCK_PATH,
+        "/api/control/decide",
+        "/api/control/policy/check",
+        "/api/control/policy/undo",
+        "/api/control/policy/write",
+        "/api/control/policy/preview",
+        "/api/control/policy/send",
+    }
+)
+
+
+class Tokens(Protocol):
+    """What the gate asks of ``web.control.Control``."""
+
+    page_token: str
+
+    def page_ok(self, offered: str | None) -> bool: ...
+
+    def write_ok(self, offered: str | None) -> bool: ...
+
+
 def host_name(address: str) -> str:
     """``address`` as a browser writes it in ``Host`` and in a URL: an IPv6 address compressed,
     lower case, in square brackets; anything else lower case."""
@@ -76,24 +126,26 @@ def host_name(address: str) -> str:
     return f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
 
 
-def _names(extra: str | None) -> list[str]:
+def _names(extra: str | None, control: bool = False) -> list[str]:
+    if control:
+        return ["127.0.0.1"]
     names = ["127.0.0.1", "localhost"]
     if extra:
         names.append(host_name(extra))
     return names
 
 
-def allowed_hosts(port: int, extra: str | None = None) -> frozenset[str]:
+def allowed_hosts(port: int, extra: str | None = None, *, control: bool = False) -> frozenset[str]:
     """The ``Host`` values this server answers to (lower case)."""
-    names = _names(extra)
+    names = _names(extra, control)
     hosts = {f"{name}:{port}" for name in names}
     if port == 80:
         hosts |= set(names)
     return frozenset(hosts)
 
 
-def _origins(port: int, extra: str | None) -> frozenset[str]:
-    names = _names(extra)
+def _origins(port: int, extra: str | None, control: bool = False) -> frozenset[str]:
+    names = _names(extra, control)
     origins = {f"http://{name}:{port}" for name in names}
     if port == 80:
         origins |= {f"http://{name}" for name in names}
@@ -172,11 +224,22 @@ def _cookies(headers: dict[bytes, list[bytes]], name: str) -> list[str]:
 class Guard:
     """The ASGI middleware around the viewer's app (see the module docstring)."""
 
-    def __init__(self, app: ASGIApp, *, port: int, gate: Gate, extra_host: str | None = None):
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        port: int,
+        gate: Gate,
+        extra_host: str | None = None,
+        control: Tokens | None = None,
+    ):
+        if control is not None and extra_host is not None:
+            raise ValueError("--control is only for 127.0.0.1")
         self.app = app
         self.gate = gate
-        self.hosts = allowed_hosts(port, extra_host)
-        self.origins = _origins(port, extra_host)
+        self.control = control
+        self.hosts = allowed_hosts(port, extra_host, control=control is not None)
+        self.origins = _origins(port, extra_host, control is not None)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -189,18 +252,22 @@ class Guard:
         if host is None or host.lower() not in self.hosts:
             await _plain(send, 403, b"forbidden host")
             return
-        if scope.get("method") not in ("GET", "HEAD"):
+        path = scope.get("path") or "/"
+        writes = scope.get("method") == "POST" and self.control is not None and path in WRITE_PATHS
+        if not writes and scope.get("method") not in ("GET", "HEAD"):
             await _plain(send, 405, b"read-only", extra=((b"allow", b"GET, HEAD"),))
             return
         origin = _one(headers, b"origin")
-        if origin is not None and origin.lower() not in self.origins:
+        if (origin is None and writes) or (
+            origin is not None and origin.lower() not in self.origins
+        ):
             await _plain(send, 403, b"cross-origin request refused")
             return
         site = _one(headers, b"sec-fetch-site")
-        if site is not None and site.lower() not in ("same-origin", "none"):
+        sites = ("same-origin",) if writes else ("same-origin", "none")
+        if site is not None and site.lower() not in sites:
             await _plain(send, 403, b"cross-site request refused")
             return
-        path = scope.get("path") or "/"
         if path == "/login":
             await self._login(scope, send)
             return
@@ -210,7 +277,40 @@ class Guard:
             else:
                 await _plain(send, 401, b"log in with the link boundkeep web printed")
             return
+        if self.control is not None and path.startswith(CONTROL_PREFIX):
+            if not self.control.page_ok(_one(headers, b"x-boundkeep-page")):
+                await _plain(
+                    send, 403, b"this page has no token: start boundkeep web --control again"
+                )
+                return
+            if writes:
+                replayed = await self._checked_body(self.control, path, headers, receive, send)
+                if replayed is None:
+                    return
+                receive = replayed
         await self.app(scope, receive, _with_headers(send))
+
+    async def _checked_body(
+        self,
+        control: Tokens,
+        path: str,
+        headers: dict[bytes, list[bytes]],
+        receive: Receive,
+        send: Send,
+    ) -> Receive | None:
+        """The last three checks of a write, and its body again for the app; None: refused."""
+        kind = (_one(headers, b"content-type") or "").split(";")[0].strip().lower()
+        if kind != "application/json":
+            await _plain(send, 415, b"application/json only")
+            return None
+        body = await _read_body(headers, receive)
+        if body is None:
+            await _plain(send, 413, b"the body is too large")
+            return None
+        if path not in NO_WRITE_TOKEN and not control.write_ok(_one(headers, b"x-boundkeep-write")):
+            await _plain(send, 403, b"unlock the page first")
+            return None
+        return _replay(body, receive)
 
     async def _login(self, scope: Scope, send: Send) -> None:
         query = parse_qs(bytes(scope.get("query_string") or b"").decode("latin-1"))
@@ -220,10 +320,45 @@ class Guard:
             await _plain(send, 401, b"this link is not valid (each link works once)")
             return
         cookie = f"{self.gate.cookie}={session}; HttpOnly; SameSite=Strict; Path=/".encode("ascii")
+        target = b"/"
+        if self.control is not None:
+            target = b"/control#" + self.control.page_token.encode("ascii")
         await _respond(
             send, 303, b"", b"text/plain; charset=utf-8",
-            extra=((b"location", b"/"), (b"set-cookie", cookie)),
+            extra=((b"location", target), (b"set-cookie", cookie)),
         )  # fmt: skip
+
+
+async def _read_body(headers: dict[bytes, list[bytes]], receive: Receive) -> bytes | None:
+    """The request body, or None when it is over ``MAX_BODY`` (as announced, or as it comes)."""
+    length = _one(headers, b"content-length")
+    if length is not None and (not length.isascii() or not length.isdigit() or len(length) > 9):
+        return None
+    if length is not None and int(length) > MAX_BODY:
+        return None
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return None  # the client went away
+        body += message.get("body") or b""
+        if len(body) > MAX_BODY:
+            return None
+        if not message.get("more_body"):
+            return bytes(body)
+
+
+def _replay(body: bytes, receive: Receive) -> Receive:
+    sent = False
+
+    async def again() -> Message:
+        nonlocal sent
+        if sent:
+            return await receive()
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return again
 
 
 def _with_headers(send: Send) -> Send:

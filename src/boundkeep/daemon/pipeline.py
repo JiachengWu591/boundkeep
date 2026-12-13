@@ -35,11 +35,12 @@ every reason shown or stored is sanitized (``_clean``): gray reasons carry text 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, Protocol
 
 from boundkeep import protocol
@@ -48,13 +49,17 @@ from boundkeep.normalize import paths as norm_paths
 from boundkeep.normalize.event import HARMLESS_TOOLS, normalize_event
 from boundkeep.normalize.model import Action, PathRef, Platform
 from boundkeep.normalize.subtree import RuleGlob
+from boundkeep.paths import CONSOLE_KEY_NAME
 from boundkeep.policy import Policy, Verdict, evaluate
-from boundkeep.policy.glob import MAX_PATTERN_LENGTH
+from boundkeep.policy.glob import MAX_PATTERN_LENGTH, first_match
+from boundkeep.policy.matcher import match_rule
 from boundkeep.policy.schema import (
     DEFAULT_TAINT_SOURCES,
     DEFAULT_TAINT_WINDOW,
+    MAX_LIST_ITEMS,
     Rule,
     escape_glob_literal,
+    unescape_glob_literal,
 )
 from boundkeep.policy.schema import MAX_REASON_CHARS as RULE_REASON_CHARS
 from boundkeep.session.facts import (
@@ -86,10 +91,20 @@ TOO_LARGE_ID = "command-too-large"
 MAX_COMMAND_BYTES = 32 * 1024
 SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 TAINT_STEP_ID = "taint-step"  # an allow that no rule made, turned into an ask by the taint step
+# Spec §7 and §11, revisions 70 and 71: with the web console open
+CONSOLE_PORT_ID = "no-console-port"
+DECIDED_BY_CONSOLE_OPEN = "gray-console-open"
 
 
 def local_platform() -> Platform:
     return "windows" if sys.platform == "win32" else "posix"
+
+
+@dataclass(frozen=True)
+class ConsoleView:
+    """The open web console, as far as a decision depends on it (``daemon.webconsole``)."""
+
+    port: int
 
 
 class SessionAccess(Protocol):
@@ -157,6 +172,13 @@ class Decision:
     gray_reasons: tuple[str, ...] = ()
     taint: Mapping[str, Any] | None = None  # the session's taint state (when there is a store)
     llm: Mapping[str, Any] | None = None  # the LLM audit of a gray call (when one ran)
+    risk_tags: tuple[str, ...] = ()  # of all actions, for the approval page
+    # Why the web page may not answer this ask (revision 70; None: it may). Only ``decide`` with an
+    # open console looks, so anything else keeps the question in Claude Code.
+    web_block: str | None = "not-reviewed"
+    intents: tuple[
+        str, ...
+    ] = ()  # the user's latest prompts, for the same page (with a backend only)
 
 
 @dataclass(frozen=True)
@@ -287,6 +309,10 @@ def _config_dir_rules(env: Mapping[str, str], home: str | None) -> tuple[Rule, .
 
 _GUARD_CODE_RULE_ID = "protect-guard-code"
 _GUARD_DIRS_RULE_ID = "protect-guard-dirs"
+# The key with which the web console speaks to this process (spec §11, revision 70). Named by
+# itself: ``no-secret-read`` denies it only for its ``.key`` ending, and only in a policy that
+# still has that rule.
+_CONSOLE_KEY_RULE_ID = "no-console-key-read"
 
 
 def _guard_key(path: object) -> str | None:
@@ -359,6 +385,7 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
     * ``protect-guard-code``: no write (``unknown`` access counts) to the installed package, the
       hook scripts, the policy source files, the interpreters, the ``boundkeep-hook`` launcher or
       boundkeep's home. Without it a ``Set-Content hook_main.py`` is only a question.
+    * ``no-console-key-read``: no read of the web console's key (revision 70).
     * ``protect-guard-dirs``: no write to the DIRECTORIES ``.claude`` (any depth: the project's and
       the user's), ``.boundkeep``, boundkeep's home or ``CLAUDE_CONFIG_DIR`` themselves: the rules
       on ``.claude/settings*.json`` guard the files, but renaming, moving or deleting the
@@ -382,6 +409,7 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
         if glob is not None:
             code[glob] = None
     dirs: dict[str, None] = {"**/.claude": None, "**/.boundkeep": None}
+    keys: dict[str, None] = {f"**/.boundkeep/{CONSOLE_KEY_NAME}": None}
     for path in homes:
         key = _guard_key(path)
         glob = _guard_globs(key, tree=True) if key else None
@@ -390,6 +418,10 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
         glob = _guard_globs(key, tree=False) if key else None
         if glob is not None:
             dirs[glob] = None
+        key_file = _guard_key(os.path.join(path, CONSOLE_KEY_NAME))
+        glob = _guard_globs(key_file, tree=False) if key_file else None
+        if glob is not None:
+            keys[glob] = None
     config_dir = env.get("CLAUDE_CONFIG_DIR")
     if isinstance(config_dir, str) and config_dir:
         norm = norm_paths.normalize_path(config_dir, cwd=None, home=home, env=env, dialect="tool")
@@ -415,6 +447,16 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
                 "match": {"path_glob": list(dirs), "access": "write"},
                 "action": "deny",
                 "reason": "do not move, rename or delete a Claude Code or boundkeep directory",
+            }
+        )
+    )
+    rules.append(
+        Rule.model_validate(
+            {
+                "id": _CONSOLE_KEY_RULE_ID,
+                "match": {"path_glob": list(keys), "access": "read"},
+                "action": "deny",
+                "reason": "the key of boundkeep's web console is not for tool calls",
             }
         )
     )
@@ -460,7 +502,10 @@ def runtime_policy_checked(
     for rule in tuple(built):
         if rule.id in (_CONFIG_DIR_RULE_ID, _GUARD_CODE_RULE_ID):
             built.extend(_link_twins(rule))
-    rules = tuple(r for r in built if not any(existing.id == r.id for existing in policy.rules))
+    # Spec §7, revision 70: a rule of the policy with the same NAME does not replace a built-in
+    # one (an unrelated rule called ``protect-guard-code`` used to turn the protection off); only
+    # the very same rule, from extending a policy twice, is not added again.
+    rules = tuple(r for r in built if r not in policy.rules)
     error = _clean("; ".join(problems), 400) if problems else None
     if not rules:
         return policy, error
@@ -470,6 +515,20 @@ def runtime_policy_checked(
 def runtime_policy(policy: Policy, env: Mapping[str, str], home: str | None) -> Policy:
     """``runtime_policy_checked`` without the error text (never raises)."""
     return runtime_policy_checked(policy, env, home)[0]
+
+
+def console_key_files(policy: Policy) -> tuple[str, ...]:
+    """The canonical keys of the web console's key files, from the built-in rule that denies reading
+    them (none without it). A recursive read of any directory above one reaches it, also when a
+    bounded walk does not get there or stops at ``.boundkeep`` for another rule (revision 71,
+    MC-5)."""
+    return tuple(
+        unescape_glob_literal(glob)
+        for rule in policy.rules
+        if rule.id == _CONSOLE_KEY_RULE_ID and rule.action == "deny"
+        for glob in rule.match.path_glob or ()
+        if not glob.startswith("**/")
+    )
 
 
 def protected_read_globs(policy: Policy) -> tuple[str, ...]:
@@ -560,7 +619,8 @@ def review(
     ``scan_disk`` False turns off the look into the subtree of a directory that is read
     recursively (Grep on a directory, ``grep -r`` ...). It is for fake machines (``boundkeep test``
     runs the policy's tests on made-up home and project paths): there the real disk behind a
-    made-up path must not decide the verdict.
+    made-up path must not decide the verdict. Neither must the real home that holds the console
+    key: a recursive read above it is not looked for either.
     """
     too_large = _too_large(payload)
     if too_large is not None:
@@ -575,6 +635,7 @@ def review(
             home=home,
             protected_globs=protected_read_globs(policy) if scan_disk else (),
             rule_globs=rule_path_globs(policy),
+            certain_files=console_key_files(policy) if scan_disk else (),
         )
     )
     verdict = evaluate(policy, actions, platform=platform, session=session)
@@ -843,6 +904,97 @@ def _not_sent_again(
     )
 
 
+def reaches_console(result: Review, payload: Mapping[str, Any], port: int) -> bool:
+    """The call names the web console's port and either uses the network or is gray (spec §11,
+    revision 70). Actions carry hosts without ports, so the text of the input is searched; a
+    number that is put together at run time is not found, and then meets a console without
+    the cookie and the tokens."""
+    networked = any(
+        "network_egress" in action.risk_tags or action.domains for action in result.actions
+    )
+    if not networked and result.verdict.decision != "gray":
+        return False
+    try:
+        text = json.dumps(payload.get("tool_input"), ensure_ascii=False)
+    except (TypeError, ValueError, RecursionError):
+        return True
+    return re.search(rf"(?<![0-9])0*{port}(?![0-9])", text) is not None
+
+
+_OWN_PROGRAMS: Final = frozenset({"boundkeep", "boundkeep-hook"})
+_OWN_TEXT: Final = ("boundkeep", ".claude/settings")
+# Beyond the paths of the built-in rules: the settings files that hold the hooks
+_OWN_GLOBS: Final = ("**/.boundkeep/**", "**/.boundkeep", "**/.claude/settings*.json")
+
+
+def _names_own(payload: Mapping[str, Any]) -> bool:
+    """The text of the call names boundkeep or the hook settings, outside the path of the project
+    and the working directory (a project may be called that): ``python -c`` code, the string of
+    another shell and an MCP argument carry paths and programs no action shows. Only the whole
+    path is left out, not the start of a longer name: with the project ``E:\\b``, the text
+    ``E:/boundkeep/x`` still names boundkeep (revision 71, MC-9)."""
+    try:
+        text = json.dumps(payload.get("tool_input"), ensure_ascii=False)
+    except (TypeError, ValueError, RecursionError):
+        return True
+    text = re.sub(r"[\\/]+", "/", text).casefold()
+    for name in ("project_dir", "cwd"):
+        place = payload.get(name)
+        if isinstance(place, str) and len(place) > 3:
+            folded = re.sub(r"[\\/]+", "/", place).casefold().rstrip("/")
+            text = re.sub(rf"(?<![\w./~-]){re.escape(folded)}(?=[/\"'\s;|&()<>,:=]|$)", "", text)
+    return any(own in text for own in _OWN_TEXT)
+
+
+def _works_in_own(payload: Mapping[str, Any], globs: Iterable[str]) -> bool:
+    """The call runs inside one of boundkeep's own directories: ``open('policy.yaml','w')`` there
+    names nothing that could be recognised (revision 71, MC-9)."""
+    cwd = payload.get("cwd")
+    if not isinstance(cwd, str) or not cwd or "\x00" in cwd:
+        return False
+    try:
+        places = (cwd, os.path.realpath(cwd))  # a link leads there as well
+    except (OSError, ValueError):
+        places = (cwd, cwd)
+    keys = {key for key in map(_guard_key, places) if key is not None}
+    return any(first_match(globs, key) is not None for key in keys)
+
+
+def web_block(
+    result: Review, payload: Mapping[str, Any], policy: Policy, platform: Platform
+) -> str | None:
+    """Why a question about this call may only be answered in Claude Code: ``unanalysed`` (the
+    normalizer did not see all of it) or ``own`` (it runs boundkeep, or touches its files or
+    the settings that hold its hooks). By program and path, not by rule id: an edited policy
+    may lack the rule."""
+    if incomplete_analysis(result.actions) is not None:
+        return "unanalysed"
+    if _names_own(payload):
+        return "own"
+    globs = dict.fromkeys(_OWN_GLOBS)
+    for rule in policy.rules:
+        if rule.id in (_GUARD_CODE_RULE_ID, _GUARD_DIRS_RULE_ID, _CONFIG_DIR_RULE_ID):
+            globs.update(dict.fromkeys(rule.match.path_glob or ()))
+    if _works_in_own(payload, globs):
+        return "own"
+    words = list(globs)
+    for action in result.actions:
+        if (action.program or "").casefold() in _OWN_PROGRAMS:
+            return "own"
+        for start in range(0, len(words), MAX_LIST_ITEMS):
+            probe = Rule.model_validate(
+                {
+                    "id": "own-files",
+                    "match": {"path_glob": words[start : start + MAX_LIST_ITEMS]},
+                    "action": "ask",
+                    "reason": "own",
+                }
+            )
+            if match_rule(probe, action, platform=platform):
+                return "own"
+    return None
+
+
 def taint_record(facts: SessionFacts) -> dict[str, Any]:
     """The session's taint state as it goes into the audit log (names of source tools only)."""
     record: dict[str, Any] = {"tainted": facts.tainted, "read_untrusted": facts.read_untrusted}
@@ -857,6 +1009,30 @@ def taint_record(facts: SessionFacts) -> dict[str, Any]:
     elif not facts.marks_known:
         record["marks"] = "unknown"
     return record
+
+
+REASON_CONSOLE_OPEN: Final = (
+    "boundkeep: no rule decides this action, and boundkeep's web console is open; asking "
+    "(not sent to the LLM audit)"
+)
+
+
+def opened_meanwhile(decision: Decision) -> Decision:
+    """``decision`` of a call that was reviewed while there was no web console, now that one is
+    open: what the LLM allowed is asked after all, as it would have been a moment later
+    (``gray-console-open``)."""
+    allowed = decision.decision in (protocol.DECISION_NONE, protocol.DECISION_ALLOW)
+    final = decision.llm.get("final") if decision.llm is not None else None
+    if not allowed or final != "allow":
+        return decision
+    if decision.decided_by == "audit-only":
+        return decision
+    return replace(
+        decision,
+        decision=protocol.DECISION_ASK,
+        reason=REASON_CONSOLE_OPEN,
+        decided_by=DECIDED_BY_CONSOLE_OPEN,
+    )
 
 
 def used_taint_window(result: Review, decision: Decision) -> bool:
@@ -879,10 +1055,20 @@ def _finish(
     home: str | None = None,
     env: Mapping[str, str] | None = None,
     taint: Mapping[str, Any] | None = None,
+    console: ConsoleView | None = None,
 ) -> Decision:
     decision, reason, decided_by = _from_verdict(result.verdict, policy)
     llm: Mapping[str, Any] | None = None
-    if (
+    if result.verdict.decision == "gray" and auditor is not None and console is not None:
+        # Revision 70: a program that moves the mouse or opens a browser's debugging port could
+        # press "approve"; while that button works, what no rule decides is the user's to answer.
+        # All of it, not only what carries ``exec``: ``split --filter=./x.sh`` and ``man -P ./x.sh``
+        # run a script without the tag (review of M6, V1). Revision 71: before the unlock as well:
+        # ``tmux capture-pane`` and ``send-keys`` reach the terminal with the link and the code.
+        reason = REASON_CONSOLE_OPEN
+        decided_by = DECIDED_BY_CONSOLE_OPEN
+        llm = {"backend": policy.llm_audit.backend, "outcome": "not-sent", "detail": "console"}
+    elif (
         result.verdict.decision == "gray"
         and auditor is not None
         and runs_in_marked_project(result.actions, facts)
@@ -968,6 +1154,7 @@ def _finish(
         "gray_reasons": gray,
         "taint": taint,
         "llm": llm,
+        "risk_tags": tuple(dict.fromkeys(t for a in result.actions for t in a.risk_tags)),
     }
     if mode == MODE_AUDIT_ONLY:
         would = decision if decision != protocol.DECISION_NONE else None
@@ -1053,11 +1240,12 @@ def decide(
     session: SessionAccess | None = None,
     auditor: Auditor | None = None,
     session_start_expected: bool = False,
+    console: ConsoleView | None = None,
 ) -> Decision:
     """The decision for one event. ``session`` None: no session layer (every call is judged as
     in a fresh session, nothing is recorded). ``auditor`` None: gray calls ask.
     ``session_start_expected``: every install registers SessionStart, so a session the store does
-    not know missed it (revision 9, P-S1)."""
+    not know missed it (revision 9, P-S1). ``console``: the open web console (revision 70)."""
     sources, window = taint_settings(policy)
     if event == protocol.EVENT_PROMPT:
         _note_prompt(payload, policy, session, unknown_inherited=session_start_expected)
@@ -1108,6 +1296,15 @@ def decide(
         scan_disk=scan_disk,
         session=facts,
     )
+    if (
+        console is not None
+        and result.verdict.decision != "deny"
+        and reaches_console(result, payload, console.port)
+    ):
+        why = "the call names the port of boundkeep's web console, which is not for tool calls"
+        result = Review(
+            result.actions, Verdict("deny", (why,), (CONSOLE_PORT_ID,), result.verdict.actions)
+        )
     tool = payload.get("tool_name")
     # P-R5: a shell call that reads remote text is a source by what it does (not when it is denied)
     network = network_source(result.actions) if result.verdict.decision != "deny" else None
@@ -1140,7 +1337,11 @@ def decide(
         home=home,
         env=env,
         taint=taint,
+        console=console,
     )
+    if console is not None and decision.decision == protocol.DECISION_ASK:
+        block = web_block(result, payload, policy, platform or local_platform())
+        decision = replace(decision, web_block=block, intents=facts.intents)
     if session is not None and mode == MODE_ENFORCE and used_taint_window(result, decision):
         # P-F6: only an ask the user actually gets uses up the window (audit-only asks nobody);
         # P-R3: and only once its tool ran, when the PostToolUse of this tool_use_id arrives

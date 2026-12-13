@@ -309,6 +309,8 @@ class _Ctx:
         default_factory=lambda: subtree.matcher_for(subtree.DEFAULT_PROTECTED_GLOBS)
     )  # the read-protection globs a recursive read is checked against
     rule_screen: subtree.RuleScreens | None = None  # path globs of the deny / ask rules, or None
+    # keys of files a recursive read above them reaches, walked to or not (revision 71, MC-5)
+    certain: tuple[str, ...] = ()
     scratch: paths.SessionDir | None = None  # this session's scratchpad (None: no valid session)
     tool_results: paths.SessionDir | None = None  # this session's tool-results directory
     memory: paths.SessionDir | None = None  # this project's auto memory directory
@@ -1810,10 +1812,13 @@ def _scan_refs(
     disk lead to (``_Budget.kept_dirs``), the PathRefs marked ``paths.EXTRA_READING`` and what the
     first pass put off. The hits revision 39 did not report are marked too and counted apart
     (``_admit_extra``), so a deny the first pass finds stays whatever the second one meets.
+
+    The files of ``ctx.certain`` below one of the directories are reported without a walk.
     """
+    certain = _certain_refs(ctx, refs, access, select)
     if ctx.budget.lexical or ctx.protected.empty:
-        return []
-    out: list[PathRef] = []  # the hits revision 39 reported too
+        return certain
+    out: list[PathRef] = certain  # ... and the hits revision 39 reported too
     extra: list[PathRef] = []
     seen: set[str] = set()
     walked: set[tuple[str, str]] = set()
@@ -1885,6 +1890,34 @@ def _scan_refs(
         )
     ctx.budget.add_refs(len(out))
     return list(dict.fromkeys(out + _admit_extra(ctx, notes, list(dict.fromkeys(extra)))))
+
+
+def _certain_refs(
+    ctx: _Ctx, refs: Sequence[PathRef], access: Access, select: subtree.Selector | None
+) -> list[PathRef]:
+    """A read ref for each file of ``ctx.certain`` below a directory among ``refs``, by its place
+    alone: a walk of the user's home runs out of its budget long before it gets there, and stops at
+    a directory another rule already names (spec revision 71, MC-5)."""
+    out: dict[str, PathRef] = {}
+    for key in ctx.certain:
+        for ref in refs:
+            root = ref.key.rstrip("/") + "/"
+            if key in out or not ref.key or not key.casefold().startswith(root.casefold()):
+                continue
+            rel = "/".join(key.split("/")[root.count("/") :])
+            if select is not None and not select(rel, rel.rpartition("/")[2]):
+                continue
+            norm = paths.NormPath(f"{ref.raw}/{rel}"[:512], key, ref.flavor, True, False, ())
+            out[key] = _make_ref(
+                ctx,
+                norm.raw,
+                norm,
+                access,
+                uncertain=False,
+                reasons=("recursive-scan",),
+                resolved=False,
+            )
+    return list(out.values())
 
 
 def _fold_root(ref: PathRef, root: str) -> str:
@@ -3335,6 +3368,7 @@ def normalize_event(
     budget_s: float | None = None,
     protected_globs: Sequence[str] | None = None,
     rule_globs: Sequence[subtree.RuleGlob] | None = None,
+    certain_files: Sequence[str] = (),
 ) -> list[Action]:
     """The Actions for one PreToolUse payload (never raises; never empty).
 
@@ -3355,6 +3389,9 @@ def normalize_event(
     a path that is certainly inside the project and that none of them can select for this command
     is not carried into the Actions (no rule could look at it), which keeps the verdict's work
     small however many distinct commands follow. None: nothing is left out.
+
+    ``certain_files``: keys of files that a recursive read of any directory above them is taken to
+    read, without looking (``pipeline.console_key_files``).
     """
     env = env if env is not None else os.environ
     base: dict[str, Any] = {"platform": platform}
@@ -3390,6 +3427,7 @@ def normalize_event(
                 else tuple(protected_globs)
             ),
             rule_screen=None if rule_globs is None else subtree.rule_screens_for(tuple(rule_globs)),
+            certain=tuple(certain_files),
             scratch=paths.scratchpad_for(base.get("session_id"), platform, env, home),
             tool_results=paths.tool_results_for(base.get("session_id"), platform, home),
             memory=paths.memory_for(root, platform, home),

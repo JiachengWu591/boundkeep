@@ -35,6 +35,7 @@ from boundkeep.compiler.prompt import OFFLINE_HEADER, offline_text
 from boundkeep.evalkit import dataset
 from boundkeep.logstore import AuditLog
 from boundkeep.policy import PolicyError, parse_policy_text
+from boundkeep.policy.loader import MAX_POLICY_BYTES, read_strict_mapping
 
 EXIT_OK: Final = 0
 EXIT_PROBLEM: Final = 1
@@ -152,6 +153,26 @@ def _log_record(entry: writer.Entry) -> None:
         console.err("boundkeep policy: warning: the audit log could not record the change")
 
 
+def log_intent(action: str, source: str, rules: Sequence[str], tests: int, before: bytes) -> bool:
+    """Say in the audit log what is about to be written (``apply`` or ``undo``). False: it could
+    not be said, so it must not be done (spec §11, revision 70; the record used to come only
+    after the write)."""
+    return AuditLog(paths.audit_log_file()).append(
+        {
+            "ts": datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds"),
+            "event": "policy",
+            "action": f"{action}-intent",
+            "source": source,
+            "rules": list(rules),
+            "tests": tests,
+            "before_sha256": writer.sha256(before),
+        }
+    )
+
+
+NOT_LOGGED: Final = "the audit log could not be written, so the policy was not changed"
+
+
 # --------------------------------------------------------------------------- reading
 
 
@@ -215,6 +236,10 @@ def _print_report(
             out("")
             out("== tests as proposed (as the proposer wrote them; not written)")
             out(_as_proposed("tests", prop.tests))
+    odd = proposal.look_twice(prop.rules, prop.tests)
+    if odd is not None:
+        out("")
+        out(odd)
     new_runs = [r for r in report.runs if r.new]
     out("")
     out(
@@ -274,6 +299,24 @@ def _as_proposed(key: str, items: Sequence[dict[str, Any]]) -> str:
     return "\n".join(proposal.shown(line) for line in lines)
 
 
+def rules_going(text: str, ids: Sequence[str]) -> tuple[str, list[str]]:
+    """The rules ``ids`` of the policy ``text`` as they are written there, and which of them deny
+    or ask (spec revision 71, MC-7): taking one of those back loosens the gate, whatever the
+    tests and the replay happen to show."""
+    try:
+        rules = read_strict_mapping(text, limit=MAX_POLICY_BYTES)[0].get("rules")
+    except PolicyError:
+        rules = None
+    found = {
+        rule.get("id"): rule
+        for rule in (rules if isinstance(rules, list) else ())
+        if isinstance(rule, dict)
+    }
+    going = [found[name] for name in ids if name in found]
+    guards = [str(rule["id"]) for rule in going if rule.get("action") in ("deny", "ask")]
+    return _as_proposed("rules", going), guards
+
+
 def _note(source: str, when: float | None = None) -> str:
     """The comment line above the added blocks (and in a rewritten expect's comment), with the
     time ``when`` (default now)."""
@@ -314,6 +357,7 @@ def _evaluate(
     source: str,
     log_limit: int,
     dataset_root: Path,
+    say: Callable[[str], None] = lambda step: console.out(f"... {step}"),
 ) -> tuple[checks.Report, list[replay.Section], bytes, str]:
     data, bom, text = _read_current(policy_path)
     note = _note(source)
@@ -325,11 +369,11 @@ def _evaluate(
         ps_ready=ps_ready,
         note=note,
         real_home=_home(),
-        progress=lambda step: console.out(f"... {step}"),
+        progress=say,
     )
     sections: list[replay.Section] = []
     if report.new_text is not None and not report.refused:
-        console.out("... replaying past verdicts")
+        say("replaying past verdicts")
         old = checks.Judge(text)
         candidate = checks.Judge(report.new_text)
         sections = replay.replay(
@@ -369,6 +413,9 @@ def _apply(
     )
     if not _confirm(question):
         return _fail("not written: confirmation not given")
+    tests = len(report.tests_to_write)
+    if not log_intent("apply", source, prop.rule_ids, tests, before):
+        return _fail(NOT_LOGGED)
     when = time.time()  # one time for the comments, the history and the backup's name
     try:
         entry = writer.apply(
@@ -550,6 +597,11 @@ def cmd_undo(args: argparse.Namespace) -> int:
     target = plan.target
     console.out(f"undo the write of {target.ts} ({_clean(target.source, 120)})")
     console.out(f"  it added rule(s) {', '.join(target.rules) or '-'} and {target.tests} test(s)")
+    rules_text, guards = rules_going(plan.current.decode("utf-8-sig", "replace"), target.rules)
+    for line in rules_text.splitlines():
+        console.out(line)
+    if guards:
+        console.out(f"  stopped or asked about something until now: {', '.join(guards)}")
     console.out(f"  the policy goes back to the copy {target.backup}")
     if plan.changed_since:
         console.out(
@@ -558,6 +610,9 @@ def cmd_undo(args: argparse.Namespace) -> int:
         )
     if not _confirm("Undo it?"):
         return _fail("not undone: confirmation not given")
+    source = f"undo of {target.ts}"
+    if not log_intent("undo", source, target.rules, target.tests, plan.current):
+        return _fail(NOT_LOGGED)
     try:
         entry = writer.undo(policy_path, plan)
     except writer.NotRecorded as exc:

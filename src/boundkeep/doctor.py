@@ -42,7 +42,11 @@ from boundkeep.ipc.endpoint import TRANSPORT_NAMED_PIPE, Endpoint, EndpointError
 from boundkeep.logstore import AuditLog
 from boundkeep.policy import PolicyError, load_policy
 from boundkeep.policy.loader import post_matcher_for
-from boundkeep.policy.schema import DEFAULT_TAINT_SOURCES, DEFAULT_TAINT_WINDOW
+from boundkeep.policy.schema import (
+    BUILTIN_RULE_IDS,
+    DEFAULT_TAINT_SOURCES,
+    DEFAULT_TAINT_WINDOW,
+)
 from boundkeep.session.marks import ALL_LOCATIONS
 from boundkeep.session.store import SessionStore, SessionStoreError
 
@@ -143,6 +147,17 @@ def check_policy(home: str) -> list[Check]:
                 "defaults.emit_allow is on: boundkeep tells Claude Code to run what the rules "
                 "allow without asking, which can be looser than your own permission settings",
                 "set emit_allow: false unless you want that",
+            )
+        )
+    taken = sorted({rule.id for rule in policy.rules} & BUILTIN_RULE_IDS)
+    if taken:
+        checks.append(
+            Check(
+                "policy",
+                WARN,
+                f"rule id(s) {', '.join(taken)} are the names of boundkeep's built-in rules; both "
+                "apply, but the audit log cannot tell them apart",
+                "give your rules other names in the policy file",
             )
         )
     return checks or [Check("policy", OK, detail)]
@@ -418,7 +433,7 @@ def _concern_checks(
 ) -> list[Check]:
     """Everything in this layer that may weaken the gate: every layer, not only ours (M-6)."""
     baseline = dict(record.watched) if record is not None and record.watched is not None else None
-    own = [(record.hook_command, record.hook_args)] if record is not None else None
+    own = [install.own_identity(record)] if record is not None else None
     checks: list[Check] = []
     for concern in claude_settings.assess_settings(data, baseline=baseline, own=own):
         level = concern.level
@@ -578,7 +593,7 @@ def _check_own_hooks(
     # The same rules the ConfigChange hook enforces (hook_main), so that doctor cannot call an
     # entry fine that the product itself would call altered.
     for event, matcher, hook in own:
-        sub = ownhook.SUBCOMMANDS.get(event)
+        sub = ownhook.ALL_SUBCOMMANDS.get(event)
         args = hook.get("args")
         last = args[-1] if isinstance(args, list) and args else None
         if sub is None or last != sub:
@@ -759,24 +774,28 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
                 "--reset-policy', which keeps a backup), then run 'boundkeep init' again",
             )
         )
-    try:
-        wanted = post_matcher_for(policy)
-    except ValueError:
-        return checks
-    wrong = [
-        layer.name
-        for layer in layers
-        if layer.doc is not None
-        and any(
-            event == "PostToolUse" and matcher != wanted
-            for event, matcher, _hook in ownhook.own_hooks_in(layer.doc.data)
-        )
-    ]
+    wrong: list[str] = []
+    web = False
+    for layer in layers:
+        if layer.doc is None:
+            continue
+        entries = list(ownhook.own_hooks_in(layer.doc.data))
+        approval = any(event in ownhook.OPTIONAL_SUBCOMMANDS for event, _m, _h in entries)
+        try:
+            wanted = post_matcher_for(policy, web_approval=approval)
+        except ValueError:
+            return checks
+        if any(event == "PostToolUse" and matcher != wanted for event, matcher, _h in entries):
+            wrong.append(layer.name)
+            web = web or approval
     if wrong:
         why = (
-            "with an LLM backend it must be '*': an approved ask of another tool does not use up "
-            "the taint window, so the session stays tainted (asks more)"
-            if wanted == "*"
+            "with web approval it must be '*': the daemon cannot tell which questions were "
+            "answered in Claude Code and which browser calls have finished"
+            if web
+            else "with an LLM backend it must be '*': an approved ask of another tool does not "
+            "use up the taint window, so the session stays tainted (asks more)"
+            if policy.llm_audit.backend != "none"
             else "it is not the one taint.sources gives: a source call it leaves out does not "
             "mark the session after it ran"
         )
@@ -789,6 +808,33 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             )
         )
     return checks
+
+
+def check_web_approval(layers: list[Layer], daemon_status: str) -> list[Check]:
+    """Where ``init --web-approval`` installed its hook, and what the console does now
+    (revision 70). Nothing to say when it is nowhere: it is off by default."""
+    installed = [
+        layer.name
+        for layer in layers
+        if layer.doc is not None
+        and any(
+            event in ownhook.OPTIONAL_SUBCOMMANDS
+            for event, _matcher, _hook in ownhook.own_hooks_in(layer.doc.data)
+        )
+    ]
+    if not installed:
+        return []
+    found = re.search(r"web_console=([a-z-]+)", daemon_status)
+    state = found.group(1) if found is not None else "unknown"
+    return [
+        Check(
+            "web-approval",
+            INFO,
+            f"on in the {', '.join(installed)} settings; the web console is {state}. A browser or "
+            "desktop tool locks the console only in sessions that have boundkeep's hooks: while it "
+            "is open, do not let an agent drive your browser from a folder without them",
+        )
+    ]
 
 
 def _redirects(entry: str) -> str | None:
@@ -902,10 +948,12 @@ def check_trusted_projects(home: str) -> list[Check]:
 
 def check_hook_command_self_test(layers: list[Layer]) -> list[Check]:
     seen: dict[tuple[str, tuple[str, ...]], str] = {}
+    approval = False
     for layer in layers:
         if layer.doc is None:
             continue
-        for _event, _matcher, hook in ownhook.own_hooks_in(layer.doc.data):
+        for event, _matcher, hook in ownhook.own_hooks_in(layer.doc.data):
+            approval = approval or event in ownhook.OPTIONAL_SUBCOMMANDS
             command = hook.get("command")
             args = hook.get("args")
             if isinstance(command, str) and isinstance(args, list):
@@ -920,6 +968,7 @@ def check_hook_command_self_test(layers: list[Layer]) -> list[Check]:
             results = install.run_self_check(
                 install.HookCommand(command, hookcmd.with_home(base_args, scratch)),
                 env={**os.environ, paths.HOME_ENV: scratch},
+                web_approval=approval,
             )
         bad = [r for r in results if not r.ok]
         if bad:
@@ -1443,7 +1492,9 @@ def run_checks(project_dir: str, home: str | None = None, *, dir_given: bool = T
     endpoint_checks, endpoint = _guard_endpoint(home)
     checks += endpoint_checks
     checks += _guard("policy", lambda: check_policy(home))
-    checks += _guard("daemon", lambda: check_daemon(endpoint))
+    daemon_checks = _guard("daemon", lambda: check_daemon(endpoint))
+    daemon_text = " ".join(check.detail for check in daemon_checks)
+    checks += daemon_checks
 
     try:
         layers = load_layers(project_dir)
@@ -1483,6 +1534,7 @@ def run_checks(project_dir: str, home: str | None = None, *, dir_given: bool = T
     checks += _guard("scope", lambda: check_scope(project_dir, dir_given, layers))
     checks += _guard("emit-allow", lambda: check_emit_allow(home, layers))
     checks += _guard("taint-sources", lambda: check_taint_sources(home, layers))
+    checks += _guard("web-approval", lambda: check_web_approval(layers, daemon_text))
     checks += _guard("trusted-projects", lambda: check_trusted_projects(home))
     checks += _guard("project-marks", lambda: check_project_marks(home))
     checks += _guard("hook-command", lambda: check_hook_command_self_test(layers))

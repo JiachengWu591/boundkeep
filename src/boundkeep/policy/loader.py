@@ -38,7 +38,7 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import yaml
@@ -454,16 +454,19 @@ def load_policy(path: str, *, home: str | None = None) -> Policy:
         raise exc.with_path(path) from None
 
 
-def _replace_with_retry(source: str, target: str) -> None:
+def _replace_with_retry(source: str, target: str, before: Callable[[], None] | None = None) -> None:
     """``os.replace``, retried briefly on Windows while another process holds ``target`` open.
 
     Without the retry, ``boundkeep mode audit-only`` fails at random whenever the daemon, an
     editor or a scanner is reading the policy at that instant - exactly when a user is trying to
     get out of a blocking state. A PermissionError because ``target`` is a directory is final
     at once, and so is every error on other platforms (there it means real missing permission).
+    ``before`` runs before every attempt, and what it raises is final.
     """
     delays = iter(_REPLACE_RETRY_DELAYS if _RETRY_REPLACE else ())
     while True:
+        if before is not None:
+            before()
         try:
             os.replace(source, target)
             return
@@ -474,11 +477,12 @@ def _replace_with_retry(source: str, target: str) -> None:
             time.sleep(delay)
 
 
-def _atomic_write(path: str, data: bytes) -> None:
+def _atomic_write(path: str, data: bytes, before: Callable[[], None] | None = None) -> None:
     """Write ``data`` to ``path`` through a temp file in the same directory and ``os.replace``.
 
     The temp file is created by ``mkstemp`` (private to the current user on POSIX); a reader sees
-    either the old file or the new one, never a half-written policy.
+    either the old file or the new one, never a half-written policy. ``before``: see
+    ``_replace_with_retry``.
     """
     _check_path(path)
     tmp_path: str | None = None
@@ -489,7 +493,7 @@ def _atomic_write(path: str, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        _replace_with_retry(tmp_path, path)
+        _replace_with_retry(tmp_path, path, before)
         tmp_path = None
     except OSError as exc:
         hint = "; is the file open in another program?" if isinstance(exc, PermissionError) else ""
@@ -502,6 +506,98 @@ def _atomic_write(path: str, data: bytes) -> None:
         if tmp_path is not None:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_path)
+
+
+# --------------------------------------------------------------------------- the one writer
+
+LOCK_WAIT_S = 5.0
+_LOCK_POLL_S = 0.05
+
+
+def _try_lock(fd: int) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def policy_lock(path: str) -> Iterator[None]:
+    """Exclusive among the boundkeep processes (and threads) that write the policy at ``path``.
+
+    A lock on ``<path>.lock``, which goes with the process that holds it; the empty file stays.
+    Raises ``PolicyError`` after ``LOCK_WAIT_S``."""
+    _check_path(path)
+    lock_path = f"{os.path.abspath(path)}.lock"
+    try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise PolicyError(
+            f"cannot lock the policy file ({_clean(exc.strerror or 'I/O error')})", path=path
+        ) from None
+    except ValueError as exc:  # "path too long for Windows"
+        raise PolicyError(f"invalid policy path ({_clean(exc, 80)})", path=path) from None
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while not _try_lock(fd):
+            if time.monotonic() >= deadline:
+                raise PolicyError(
+                    "another boundkeep command is writing the policy file; try again. If none is "
+                    f"running, some program holds {_clean(lock_path, 300)}: end that program, or "
+                    "delete that file",
+                    path=path,
+                )
+            time.sleep(_LOCK_POLL_S)
+        yield  # closing the descriptor below gives the lock back
+    finally:
+        os.close(fd)
+
+
+def raw_policy(path: str) -> bytes | None:
+    """The file's bytes as ``replace_policy`` compares them (one more than a policy may have at
+    most), None when there is no file. For a file that need not load (``init --reset-policy``)."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(MAX_POLICY_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise PolicyError(
+            f"cannot read policy file ({_clean(exc.strerror or 'I/O error')})", path=path
+        ) from None
+    except ValueError as exc:
+        raise PolicyError(f"invalid policy path ({_clean(exc, 80)})", path=path) from None
+
+
+def replace_policy(
+    path: str,
+    data: bytes,
+    *,
+    expected: bytes | None,
+    before_write: Callable[[], None] | None = None,
+) -> None:
+    """The one way a policy file is written: ``mode``, ``trust``, ``policy``, ``init`` and the web
+    console (spec §11, revision 70). Under ``policy_lock``, and only when the file still holds
+    ``expected`` (None: there is none), so that no writer drops what another one just wrote.
+    ``before_write`` runs last, right before the file is replaced (again before every further
+    attempt, when another program holds the file); what it raises stops the write.
+    """
+    with policy_lock(path):
+        if raw_policy(path) != expected:
+            raise PolicyError(
+                "the file changed meanwhile, so nothing was written; run the command again",
+                path=path,
+            )
+        _atomic_write(path, data, before_write)
 
 
 _LINE_SPLIT = re.compile(r"(\r\n|\n|\r)")
@@ -558,7 +654,7 @@ def set_mode(path: str, mode: Mode) -> None:
     must equal the old policy except for ``mode`` (so a ``mode:`` look-alike inside a multi-line
     string is caught), and the file is replaced atomically. Raises ``PolicyError`` when the
     current file is invalid or has no top-level ``mode:`` line (nothing is inserted: guessing
-    where could change meaning). Not safe against a concurrent writer; the policy has one editor.
+    where could change meaning), or when another command changed the file meanwhile.
     """
     if mode not in _MODES:
         raise PolicyError(f"unknown mode {_clean(repr(mode), 40)}; expected one of {_MODES}")
@@ -573,7 +669,7 @@ def set_mode(path: str, mode: Mode) -> None:
         raise exc.with_path(path) from None
     if new_text == text:
         return
-    _atomic_write(path, (bom + new_text).encode("utf-8"))
+    replace_policy(path, (bom + new_text).encode("utf-8"), expected=(bom + text).encode("utf-8"))
 
 
 # --------------------------------------------------------------------------- shipped default
@@ -619,17 +715,21 @@ def default_policy_text() -> str:
     return text
 
 
-def write_default_policy(path: str, *, overwrite: bool = False) -> bool:
+def write_default_policy(
+    path: str, *, overwrite: bool = False, replacing: bytes | None = None
+) -> bool:
     """Write the default policy to ``path``. False (and nothing written) if it exists.
 
     ``init`` must never silently replace a policy the user has edited; ``overwrite=True`` is for
-    an explicit reset. Parent directories are created. The existence check and the replace are
-    not one atomic step: concurrent ``init`` runs are not supported.
+    an explicit reset, and ``replacing`` is then what the caller read and kept a copy of
+    (``raw_policy``): a file that changed since is not replaced. Parent directories are created.
     """
     _check_path(path)
     text = default_policy_text()
     if os.path.lexists(path) and not overwrite:
         return False
+    if overwrite and replacing is None:
+        replacing = raw_policy(path)
     parent = path
     try:
         parent = os.path.dirname(os.path.abspath(path))
@@ -640,7 +740,7 @@ def write_default_policy(path: str, *, overwrite: bool = False) -> bool:
         ) from None
     except ValueError as exc:
         raise PolicyError(f"invalid policy path ({_clean(exc, 80)})", path=path) from None
-    _atomic_write(path, text.encode("utf-8"))
+    replace_policy(path, text.encode("utf-8"), expected=replacing)
     return True
 
 
@@ -682,12 +782,15 @@ def taint_sources_to_matcher(sources: Sequence[str]) -> str:
     return "^(?:" + "|".join(alternatives) + ")$"
 
 
-def post_matcher_for(policy: Policy) -> str:
+def post_matcher_for(policy: Policy, *, web_approval: bool = False) -> str:
     """The PostToolUse matcher ``init`` writes for ``policy`` (PROJECT_SPEC.md §5, revision 8,
     P-R3): ``*`` when an LLM backend is configured, because the taint window then counts an ask
     when the PostToolUse of the same ``tool_use_id`` arrives, whatever the tool; otherwise the
     taint sources (without a backend the taint step never asks, and every tool call would pay for
-    one more hook process for nothing). Raises ``PolicyError`` like ``taint_sources_to_matcher``."""
-    if policy.llm_audit.backend != "none":
+    one more hook process for nothing). ``*`` too with ``web_approval`` (revision 70): the
+    PostToolUse is how the daemon knows that a question was answered in Claude Code, that an
+    approved call ran, and that a browser call has finished. Raises ``PolicyError`` like
+    ``taint_sources_to_matcher``."""
+    if policy.llm_audit.backend != "none" or web_approval:
         return "*"
     return taint_sources_to_matcher(policy.taint.sources)

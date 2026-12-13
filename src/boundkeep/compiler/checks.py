@@ -60,7 +60,7 @@ from boundkeep.normalize.programs import (
 from boundkeep.normalize.psprograms import EXEC_CMDLETS
 from boundkeep.policy import Policy, PolicyError, Rule, parse_policy_text
 from boundkeep.policy.matcher import CANARY_MARKER, Verdict
-from boundkeep.policy.schema import RESERVED_RULE_IDS, Match, PolicyTest
+from boundkeep.policy.schema import BUILTIN_RULE_IDS, RESERVED_RULE_IDS, Match, PolicyTest
 from boundkeep.session.facts import FRESH, SessionFacts, tainted_facts
 
 Level = Literal["refuse", "warn", "note"]
@@ -567,6 +567,16 @@ def check(
         old = Judge(policy_text)
     except PolicyError as exc:
         report.add("refuse", "merge", f"the current policy does not load: {exc}")
+        return report
+    # spec §7, revision 70: the names of the rules the daemon adds to every policy
+    reserved = [i for i in proposal.rule_ids if i in BUILTIN_RULE_IDS]
+    if reserved:
+        report.add(
+            "refuse",
+            "merge",
+            f"rule id(s) {', '.join(reserved)} are the names of boundkeep's built-in rules: use "
+            "another name",
+        )
         return report
     taken = {r.id for r in old.policies["windows"].rules} | set(RESERVED_RULE_IDS)
     clash = [i for i in proposal.rule_ids if i in taken]

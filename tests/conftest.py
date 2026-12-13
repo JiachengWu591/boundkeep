@@ -131,6 +131,24 @@ def hook_env(boundkeep_home: Path) -> dict[str, str]:
 
 
 @pytest.fixture(autouse=True)
+def _never_the_users_own_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hook client reports a tool call it cannot read (spec revision 71), so a test that hands
+    it one without a home of its own would reach the daemon that guards the person running the
+    tests. In this process that endpoint does not exist."""
+    from boundkeep.ipc import endpoint
+
+    own = os.path.normcase(os.path.join(os.path.expanduser("~"), ".boundkeep", ""))
+    real = endpoint.read_endpoint
+
+    def guarded(path: str) -> Any:
+        if os.path.normcase(os.path.abspath(path)).startswith(own):
+            raise endpoint.EndpointError("tests do not talk to the real daemon")
+        return real(path)
+
+    monkeypatch.setattr(endpoint, "read_endpoint", guarded)
+
+
+@pytest.fixture(autouse=True)
 def _powershell_helper(request: pytest.FixtureRequest) -> None:
     """Make sure the PowerShell parser helper is ready (it needs ~1.5 s to start) before a test
     that may use it; other tests (the helper's own, which fiddle with the shared instance) can leave

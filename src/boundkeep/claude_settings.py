@@ -504,7 +504,8 @@ class Concern:
     kind: str = ""
 
 
-OwnIdentities = Sequence[tuple[str, Sequence[str]]]
+# (hook command, hook args[, the record's events]): see ``ownhook.is_exact_own``
+OwnIdentities = Sequence[tuple[str, Sequence[str]] | tuple[str, Sequence[str], Sequence[str]]]
 
 
 def _fingerprint(value: object) -> str:

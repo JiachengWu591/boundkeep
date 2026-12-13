@@ -1,6 +1,6 @@
 // boundkeep web: the read-only audit log viewer (spec §11 "Web 日志查看器", revision 65).
 // Every string from the log reaches the page through text nodes, never as HTML, and with the
-// characters that are invisible or reorder the text spelled out (revision 66, see textNodes).
+// characters that are invisible or reorder the text spelled out (revision 66, see shown.js).
 "use strict";
 
 (function () {
@@ -10,65 +10,7 @@
     matching: null, shown: 0, skipped: 0, opener: null,
   };
 
-  // Spec §11 "看不见的字符" (revision 66): the characters Python's str.isprintable() rejects, as
-  // boundkeep log does: Unicode Cc, Cf, Cs, Co, Cn, Zl, Zp, and every Zs but the ASCII space. The
-  // agent writes most of the log, and one U+202E would show "ls <U+202E>; curl -d @.env …" as
-  // "ls" and a comment. Line feed and tab stay: they lay text out, they do not reorder it.
-  const HIDDEN = /(?![\n\t ])[\p{C}\p{Z}]/gu;
-
-  function spelled(ch) {
-    return "⟨U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "⟩";
-  }
-
-  // for attributes (title): the text with each hidden character spelled out
-  function plain(value) {
-    return String(value).replace(HIDDEN, spelled);
-  }
-
-  // for content: text nodes, and each hidden character spelled out in its own marked span
-  function textNodes(value) {
-    const text = String(value);
-    const out = document.createDocumentFragment();
-    let at = 0;
-    for (const match of text.matchAll(HIDDEN)) {
-      if (match.index > at) out.append(document.createTextNode(text.slice(at, match.index)));
-      const mark = document.createElement("span");
-      mark.className = "hidden-char";
-      mark.textContent = spelled(match[0]);
-      out.append(mark);
-      at = match.index + match[0].length;
-    }
-    if (at < text.length) out.append(document.createTextNode(text.slice(at)));
-    return out;
-  }
-
-  // a field of a record written by hand or by another program may hold any JSON type (X1 MW-4)
-  function asText(value, separator) {
-    if (value === undefined || value === null) return null;
-    if (Array.isArray(value)) return value.map((item) => asText(item, separator) ?? "").join(separator);
-    if (typeof value === "object") return JSON.stringify(value);
-    return String(value);
-  }
-
-  function el(tag, props, ...children) {
-    const node = document.createElement(tag);
-    if (props) {
-      for (const [key, value] of Object.entries(props)) {
-        if (value === undefined || value === null) continue;
-        if (key === "text") node.append(textNodes(value));
-        else if (key === "className") node.className = value;
-        else if (key === "title") node.title = plain(value);
-        else if (key === "tabIndex") node.tabIndex = value;
-        else if (key.startsWith("aria") || key === "role") node.setAttribute(key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()), plain(value));
-        else node[key] = value;
-      }
-    }
-    for (const child of children) {
-      if (child === null || child === undefined) continue;
-      node.append(child instanceof Node ? child : textNodes(child));
-    }
-    return node;
-  }
+  const { textNodes, asText, el, startTheme } = bkShown;
 
   function setStatus(text, error) {
     const status = $("status");
@@ -345,27 +287,8 @@
     }
   }
 
-  function theme(initial) {
-    const root = document.documentElement;
-    let mode = initial;
-    if (mode === undefined) {
-      try { mode = localStorage.getItem("bk-theme"); } catch (e) { mode = null; }
-    }
-    root.classList.toggle("dark", mode === "dark");
-    root.classList.toggle("light", mode === "light");
-    const dark = mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-    $("theme").setAttribute("aria-pressed", String(dark));
-    $("theme").textContent = dark ? "Light mode" : "Dark mode";
-    return dark;
-  }
-
   document.addEventListener("DOMContentLoaded", () => {
-    let dark = theme();
-    $("theme").addEventListener("click", () => {
-      const next = dark ? "light" : "dark";
-      try { localStorage.setItem("bk-theme", next); } catch (e) { /* private mode */ }
-      dark = theme(next);
-    });
+    startTheme();
     const tabs = ["stream", "sessions", "stats"];
     for (const name of tabs) $("tab-" + name).addEventListener("click", () => show(name));
     $("tabs").addEventListener("keydown", (event) => {

@@ -23,12 +23,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 import yaml
 from pydantic import ValidationError
 
+from boundkeep.lookalike import lookalikes, named, visible
 from boundkeep.policy.loader import (
     PolicyError,
     describe_validation_error,
@@ -61,6 +63,7 @@ POLICY_KEYS: Final[dict[str, str]] = {
     "taint": "edit the policy file yourself",
     "trusted_projects": "use 'boundkeep trust add' in your terminal",
     "mcp_read_only": "edit the policy file yourself",
+    "web_console": "edit the policy file yourself",
 }
 _KEYS: Final = ("proposal", "summary", "impact", "rules", "tests")
 
@@ -244,10 +247,21 @@ def _cut(text: str, limit: int) -> str:
 
 
 def shown(text: str) -> str:
-    """``text`` for a terminal: every character that does not print (controls, bidi overrides,
-    zero-width characters) as ``\\uXXXX``, so what is shown cannot differ unseen from what is
-    written (R44-6)."""
-    return "".join(ch if ch.isprintable() else f"\\u{ord(ch):04x}" for ch in text)
+    """``text`` for a terminal: every character that does not show (controls, bidi overrides,
+    zero-width characters, and since revision 71 what Python calls printable and no font draws)
+    as ``\\uXXXX``, so what is shown cannot differ unseen from what is written (R44-6)."""
+    return visible(text)
+
+
+def look_twice(rules: Sequence[dict[str, Any]], tests: Sequence[dict[str, Any]] = ()) -> str | None:
+    """A line naming the characters in the conditions of ``rules`` and the inputs of ``tests`` that
+    can pass for ASCII ones, or None (revision 71, MC-4): a rule about ``cu\u0433l`` does not stop
+    curl. What is only said (a reason) does not count."""
+    parts = [{k: v for k, v in rule.items() if k != "reason"} for rule in rules]
+    found = lookalikes(json.dumps([parts, list(tests)], ensure_ascii=False, default=str))
+    if not found:
+        return None
+    return f"LOOK TWICE: characters that can pass for others: {named(found)}"
 
 
 def dump_rule(rule: dict[str, Any], indent: int) -> list[str]:

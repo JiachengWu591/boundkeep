@@ -42,7 +42,7 @@ from typing import BinaryIO
 
 from boundkeep.redact import TRUNCATED, redact_obj
 
-__all__ = ["AuditLog", "clip_field", "open_for_reading", "reclip_field"]
+__all__ = ["AuditLog", "open_for_reading", "shortened"]
 
 _BLOCK_SIZE = 64 * 1024
 _ROTATION_RETRY_SECONDS = 5.0
@@ -60,8 +60,13 @@ _MIN_PRE_CLIP_CHARS = 256 * 1024
 _RAW_BUDGET_FACTOR = 4
 # Appended to a pre-cut string so that a token cut in half ("sk-ab") still looks like one to the
 # redactor and is removed instead of surviving as a fragment; stripped again when it is still there.
+# How much was cut is never written into the text: a command that ended like such a mark used to be
+# logged as if something had been cut off (M5's X1 review, MW-5; spec §11, revision 70).
 _CLIP_PAD = "X" * 40
-_MAX_TRAILER_DIGITS = 12
+
+# Where a string sits in a record: the index of each entry on the way down. The redactor keeps the
+# order and the number of entries (it may rename keys).
+_Path = tuple[int, ...]
 
 
 # --------------------------------------------------------------------------------------------
@@ -268,14 +273,16 @@ class AuditLog:
 
     def _serialize(self, record: Mapping[str, object]) -> bytes:
         # Order matters: bound, redact, then truncate (see module docstring).
-        bounded = self._bound(dict(record), 0, _Budget(_MAX_NODES, self._raw_budget), set())
+        cuts: dict[_Path, int] = {}
+        raw = _Budget(_MAX_NODES, self._raw_budget)
+        bounded = self._bound(dict(record), (), raw, set(), cuts)
         redacted = self._redactor(bounded)
         size = 0
         # A line over the cap is shaped again with a smaller budget (control characters cost six
         # bytes each in JSON, so counting characters can undershoot); the last resort is a stub.
         for divisor in (1, 4, 16):
             budget = _Budget(_MAX_NODES, self._max_line_bytes // divisor)
-            shaped = self._shape(redacted, 0, budget, set())
+            shaped = self._shape(redacted, (), budget, set(), cuts)
             if not isinstance(shaped, dict):
                 shaped = {"record": shaped}
             line = json.dumps(shaped, ensure_ascii=False, separators=(",", ":"))
@@ -287,23 +294,30 @@ class AuditLog:
         stub = {"truncated": True, "reason": "record exceeds max_line_bytes", "bytes": size}
         return (json.dumps(stub, separators=(",", ":")) + "\n").encode("utf-8")
 
-    def _bound(self, value: object, depth: int, budget: _Budget, active: set[int]) -> object:
+    def _bound(
+        self,
+        value: object,
+        path: _Path,
+        budget: _Budget,
+        active: set[int],
+        cuts: dict[_Path, int],
+    ) -> object:
         """A copy of ``value`` with bounded depth, node count and total string length.
 
         Runs before the redactor, so strings are kept whole (a secret must be seen whole to be
-        recognised) up to ``_pre_clip`` characters; a longer one keeps its head, a pad and a
-        trailer with the number of characters dropped (see :meth:`_clip`). What does not fit the
-        allowance is replaced by ``[TRUNCATED]``.
+        recognised) up to ``_pre_clip`` characters; a longer one keeps its head and a pad, and
+        ``cuts`` gets the number of characters dropped, by the string's place (see
+        :meth:`_clip`). What does not fit the allowance is replaced by ``[TRUNCATED]``.
         """
-        if depth > _MAX_DEPTH:
+        if len(path) > _MAX_DEPTH:
             return TRUNCATED
         budget.nodes -= 1
         if budget.nodes < 0:
             return TRUNCATED
         if isinstance(value, str):
             if len(value) > self._pre_clip:
-                dropped = len(value) - self._pre_clip
-                value = f"{value[: self._pre_clip]}{_CLIP_PAD}\x00{dropped}\x00"
+                cuts[path] = len(value) - self._pre_clip
+                value = f"{value[: self._pre_clip]}{_CLIP_PAD}"
             budget.chars -= len(value)
             return value if budget.chars >= 0 else TRUNCATED
         if not isinstance(value, Mapping | list | tuple):
@@ -316,30 +330,32 @@ class AuditLog:
             if isinstance(value, Mapping):
                 pairs = list(itertools.islice(value.items(), max(budget.nodes, 0) + 1))
                 out: dict[object, object] = {}
-                for key, item in pairs:
+                for index, (key, item) in enumerate(pairs):
                     if budget.spent:
                         out[TRUNCATED] = TRUNCATED
                         break
                     if isinstance(key, str):
                         budget.chars -= len(key)
-                    out[key] = self._bound(item, depth + 1, budget, active)
+                    out[key] = self._bound(item, (*path, index), budget, active, cuts)
                 return out
             items: list[object] = []
-            for item in itertools.islice(value, max(budget.nodes, 0) + 1):
+            for index, item in enumerate(itertools.islice(value, max(budget.nodes, 0) + 1)):
                 if budget.spent:
                     items.append(TRUNCATED)
                     break
-                items.append(self._bound(item, depth + 1, budget, active))
+                items.append(self._bound(item, (*path, index), budget, active, cuts))
             return tuple(items) if isinstance(value, tuple) else items
         finally:
             active.discard(ident)
 
-    def _clip(self, text: str) -> str:
+    def _clip(self, text: str, dropped: int = 0) -> str:
         """First ``max_string_chars`` characters, then ``...[truncated N chars]``.
 
-        N counts what was cut here plus what :meth:`_bound` cut before redaction (its trailer).
+        N counts what was cut here plus ``dropped``, what :meth:`_bound` cut before redaction
+        (it also left the pad, unless the redactor took it for part of a secret).
         """
-        text, dropped = _split_trailer(text)
+        if dropped:
+            text = text.removesuffix(_CLIP_PAD)
         limit = self._max_string_chars
         if len(text) <= limit:
             return text if dropped == 0 else f"{text}...[truncated {dropped} chars]"
@@ -350,20 +366,27 @@ class AuditLog:
         """Bytes ``text`` takes in the line (escape overhead is caught by the final size check)."""
         return len(text) if text.isascii() else len(text.encode("utf-8", errors="replace"))
 
-    def _shape(self, value: object, depth: int, budget: _Budget, active: set[int]) -> object:
+    def _shape(
+        self,
+        value: object,
+        path: _Path,
+        budget: _Budget,
+        active: set[int],
+        cuts: dict[_Path, int],
+    ) -> object:
         """Make ``value`` JSON-safe and bounded: clip strings, repr() everything non-JSON.
 
         ``budget.chars`` is what the finished line may still spend; once it is gone the rest of a
         container is dropped and a ``[TRUNCATED]`` marker stands in for it.
         """
-        if depth > _MAX_DEPTH:
+        if len(path) > _MAX_DEPTH:
             return TRUNCATED
         budget.nodes -= 1
         if budget.nodes < 0:
             return TRUNCATED
         budget.chars -= _NODE_COST
         if isinstance(value, str):
-            clipped = self._clip(str.__str__(value))
+            clipped = self._clip(str.__str__(value), cuts.get(path, 0))
             budget.chars -= self._cost(clipped)
             return clipped
         if value is None or isinstance(value, bool):
@@ -381,13 +404,13 @@ class AuditLog:
             active.add(ident)
             try:
                 if isinstance(value, Mapping):
-                    return self._shape_mapping(value, depth, budget, active)
+                    return self._shape_mapping(value, path, budget, active, cuts)
                 items: list[object] = []
-                for item in list(value):
+                for index, item in enumerate(list(value)):
                     if budget.spent:
                         items.append(TRUNCATED)
                         break
-                    items.append(self._shape(item, depth + 1, budget, active))
+                    items.append(self._shape(item, (*path, index), budget, active, cuts))
                 return items
             finally:
                 active.discard(ident)
@@ -396,10 +419,16 @@ class AuditLog:
         return clipped
 
     def _shape_mapping(
-        self, value: Mapping[object, object], depth: int, budget: _Budget, active: set[int]
+        self,
+        value: Mapping[object, object],
+        path: _Path,
+        budget: _Budget,
+        active: set[int],
+        cuts: dict[_Path, int],
     ) -> dict[str, object]:
         out: dict[str, object] = {}
-        for key, item in list(itertools.islice(value.items(), _MAX_NODES + 1)):
+        pairs = list(itertools.islice(value.items(), _MAX_NODES + 1))
+        for index, (key, item) in enumerate(pairs):
             if budget.spent:
                 out.setdefault(TRUNCATED, TRUNCATED)
                 break
@@ -408,11 +437,11 @@ class AuditLog:
             # Two keys can end up equal (clipping, int 1 and "1", secrets redacted to the same
             # text); JSON would keep only one of them, so the later one gets a suffix.
             if name in out:
-                index = 2
-                while f"{name}#{index}" in out:
-                    index += 1
-                name = f"{name}#{index}"
-            out[name] = self._shape(item, depth + 1, budget, active)
+                number = 2
+                while f"{name}#{number}" in out:
+                    number += 1
+                name = f"{name}#{number}"
+            out[name] = self._shape(item, (*path, index), budget, active, cuts)
         return out
 
     def _json_key(self, key: object) -> str:
@@ -622,44 +651,22 @@ class AuditLog:
         return removed
 
 
-def clip_field(text: str, limit: int) -> str:
-    """``text`` cut to ``limit`` characters for a record field, in the form :meth:`AuditLog.append`
-    understands: the pad keeps a secret cut in half recognisable to the redactor, which runs after
-    this, and the trailer becomes ``...[truncated N chars]`` once the record is written. Shorter
-    text is returned as it is. (Cutting first and redacting later is only safe with the pad.)"""
-    if limit < 1:
-        raise ValueError("limit must be at least 1")
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit]}{_CLIP_PAD}\x00{len(text) - limit}\x00"
-
-
-def reclip_field(text: str, limit: int) -> str:
-    """``text`` that came out of :func:`clip_field` and then the redactor, cut again to ``limit``
-    characters; the trailer then counts what both cuts dropped. (The daemon redacts a ``target``
-    value cut to a bound, then cuts it to what the record keeps: spec §11, revision 66.)"""
-    if limit < 1:
-        raise ValueError("limit must be at least 1")
-    body, dropped = _split_trailer(text)
-    if len(body) <= limit:
-        return text
-    return f"{body[:limit]}{_CLIP_PAD}\x00{len(body) - limit + dropped}\x00"
-
-
-def _split_trailer(text: str) -> tuple[str, int]:
-    """``(text without the pre-clip pad and trailer, characters dropped before redaction)``."""
-    if not text.endswith("\x00"):
-        return text, 0
-    start = text.rfind("\x00", 0, len(text) - 1)
-    digits = text[start + 1 : -1]
-    if start < 0 or not (0 < len(digits) <= _MAX_TRAILER_DIGITS and digits.isascii()):
-        return text, 0
-    if not digits.isdigit():
-        return text, 0
-    body = text[:start]
-    if body.endswith(_CLIP_PAD):
-        body = body[: -len(_CLIP_PAD)]
-    return body, int(digits)
+def shortened(
+    text: str, redactor: Callable[[str], str], *, redact_chars: int, keep_chars: int
+) -> str:
+    """``text`` for a record field: its first ``redact_chars`` characters redacted, and the first
+    ``keep_chars`` of that, with ``...[truncated N chars]`` when anything is missing (N counts
+    both cuts). Spec §11, revision 66: redacting before the second cut keeps
+    ``://user:password@`` whole; the pad keeps a secret that the first cut splits recognisable."""
+    if redact_chars < 1 or keep_chars < 1:
+        raise ValueError("the limits must be at least 1")
+    dropped = max(0, len(text) - redact_chars)
+    shown = redactor(text[:redact_chars] + _CLIP_PAD if dropped else text)
+    if dropped:
+        shown = shown.removesuffix(_CLIP_PAD)
+    dropped += max(0, len(shown) - keep_chars)
+    shown = shown[:keep_chars]
+    return f"{shown}...[truncated {dropped} chars]" if dropped else shown
 
 
 def _parse_line(line: bytes) -> dict[str, object] | None:

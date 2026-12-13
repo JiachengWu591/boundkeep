@@ -32,7 +32,7 @@ from boundkeep.install import (
     save_manifest,
     upsert_record,
 )
-from boundkeep.ownhook import SUBCOMMANDS, is_own_hook, own_hooks_in
+from boundkeep.ownhook import ALL_SUBCOMMANDS, SUBCOMMANDS, is_own_hook, own_hooks_in
 from boundkeep.settings_io import SettingsError, load_settings, render_settings
 
 POST = "WebFetch|WebSearch|mcp__.*"
@@ -1405,7 +1405,7 @@ def test_minimum_timeouts_match_the_hook_client() -> None:
     from boundkeep import hook_main
     from boundkeep.install import MIN_TIMEOUTS_S
 
-    assert {SUBCOMMANDS[event]: float(s) for event, s in MIN_TIMEOUTS_S.items()} == (
+    assert {ALL_SUBCOMMANDS[event]: float(s) for event, s in MIN_TIMEOUTS_S.items()} == (
         hook_main.MIN_ENTRY_TIMEOUT_S
     )
 
@@ -1432,9 +1432,9 @@ def test_timeouts_at_the_minimum_are_accepted_and_intact() -> None:
     groups = build_hook_groups(
         PY_CMD,
         post_matcher=POST,
-        timeouts=HookTimeouts(prompt=6, pre=11, post=6, config=6, session=6),
+        timeouts=HookTimeouts(prompt=6, pre=12, post=6, config=6, session=6),
     )
-    assert [groups[e]["hooks"][0]["timeout"] for e in EVENTS] == [6, 11, 6, 6, 6]
+    assert [groups[e]["hooks"][0]["timeout"] for e in EVENTS] == [6, 12, 6, 6, 6]
     assert all(hook_main.entry_intact(g["hooks"][0], SUBCOMMANDS[e]) for e, g in groups.items())
 
 

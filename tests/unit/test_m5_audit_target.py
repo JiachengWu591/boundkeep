@@ -1,7 +1,7 @@
 """The audit record's ``target`` (spec revision 65, §11): what a non-shell tool acts on.
 
 Only the listed keys of the tool input, each cut to 512 characters before the audit log redacts
-it (``logstore.clip_field`` keeps a secret that the cut splits recognisable); never written
+it (``logstore.shortened`` keeps a secret that the cut splits recognisable); never written
 content, old/new strings, prompts or MCP arguments; nothing when the command itself is withheld.
 """
 
@@ -16,7 +16,7 @@ import pytest
 from boundkeep import cli, protocol
 from boundkeep.daemon import pipeline
 from boundkeep.daemon.server import TARGET_CHARS, build_record
-from boundkeep.logstore import AuditLog, clip_field
+from boundkeep.logstore import AuditLog, shortened
 
 SECRET = "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"  # key-shaped, made up
 
@@ -93,12 +93,12 @@ def test_a_review_that_never_finished_withholds_the_target_too() -> None:
     assert "target" not in _record("Read", {"file_path": "a"}, include=False)
 
 
-def test_clip_field_leaves_short_text_and_marks_a_cut() -> None:
-    assert clip_field("abc", 5) == "abc"
-    cut = clip_field("x" * 10, 4)
-    assert cut.startswith("xxxx") and cut.endswith("\x006\x00")  # noqa: PT018
-    with pytest.raises(ValueError, match="at least 1"):
-        clip_field("x", 0)
+def test_shortened_leaves_short_text_and_marks_a_cut() -> None:
+    assert shortened("abc", str, redact_chars=5, keep_chars=5) == "abc"
+    assert shortened("y" * 10, str, redact_chars=4, keep_chars=9) == "yyyy...[truncated 6 chars]"
+    for limits in ({"redact_chars": 0, "keep_chars": 1}, {"redact_chars": 1, "keep_chars": 0}):
+        with pytest.raises(ValueError, match="at least 1"):
+            shortened("x", str, **limits)
 
 
 def _written(tmp_path: Path, record: dict[str, Any]) -> dict[str, Any]:

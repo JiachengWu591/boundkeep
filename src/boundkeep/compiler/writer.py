@@ -22,7 +22,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -38,6 +38,7 @@ from boundkeep.policy.loader import (
     _read_policy_bytes,
     parse_policy_text,
     read_strict_mapping,
+    replace_policy,
 )
 from boundkeep.policy.schema import Policy
 
@@ -433,12 +434,14 @@ def apply(
     tests: int,
     home: str | None = None,
     when: float | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> Entry:
     """Back up the current file, replace it with ``new_text`` and record the write.
 
     ``expected_before`` is what the checks ran on: a file that changed since is not replaced
     (``MergeError``), so nothing the user did in between is lost. ``when`` is the time the new
-    text's comments give (revision 46: the history says the same); default now."""
+    text's comments give (revision 46: the history says the same); default now. ``before_write``
+    runs right before the file is replaced, and can still stop it (``loader.replace_policy``)."""
     data, _, _ = current_bytes(policy_path)
     if data != expected_before:
         raise MergeError("the policy file changed while the proposal was being checked; run again")
@@ -450,7 +453,7 @@ def apply(
     with contextlib.suppress(OSError):
         fsperm.ensure_private_file(backup)
     after = (bom + new_text).encode("utf-8")
-    _atomic_write(policy_path, after)
+    _replace(policy_path, after, data, backup, before_write)
     with contextlib.suppress(OSError):
         fsperm.ensure_private_file(policy_path)
     entry = Entry(
@@ -492,21 +495,48 @@ def plan_undo(policy_path: str, home: str | None = None) -> UndoPlan:
     return UndoPlan(target, backup_path, current, sha256(current) != target.after_sha256)
 
 
-def undo(policy_path: str, plan: UndoPlan, home: str | None = None) -> Entry:
-    """Put back ``plan``'s backup, byte for byte, and record the undo."""
-    current, _, _ = current_bytes(policy_path)
-    if current != plan.current:
-        raise MergeError("the policy file changed since the undo was planned; run again")
+def _replace(
+    policy_path: str,
+    new: bytes,
+    old: bytes,
+    kept: str,
+    before_write: Callable[[], None] | None,
+) -> None:
+    """``replace_policy``; without a write the copy ``kept`` just made of ``old`` goes again."""
+    try:
+        replace_policy(policy_path, new, expected=old, before_write=before_write)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(kept)
+        raise
+
+
+def backup_bytes(plan: UndoPlan) -> bytes:
+    """What an undo of ``plan`` would put back. Raises ``MergeError`` when the copy was changed."""
     with open(plan.backup_path, "rb") as handle:
         data = handle.read(MAX_POLICY_BYTES + 1)
     if len(data) > MAX_POLICY_BYTES or sha256(data) != plan.target.before_sha256:
         raise MergeError("the backup is not the file it was taken from; nothing was changed")
+    return data
+
+
+def undo(
+    policy_path: str,
+    plan: UndoPlan,
+    home: str | None = None,
+    before_write: Callable[[], None] | None = None,
+) -> Entry:
+    """Put back ``plan``'s backup, byte for byte, and record the undo."""
+    current, _, _ = current_bytes(policy_path)
+    if current != plan.current:
+        raise MergeError("the policy file changed since the undo was planned; run again")
+    data = backup_bytes(plan)
     directory = history_dir(home)
     ts, name = _now()
     # the file being replaced is kept too: an undo can be undone by hand
     kept = os.path.join(directory, name)
     _atomic_write(kept, current)
-    _atomic_write(policy_path, data)
+    _replace(policy_path, data, current, kept, before_write)
     with contextlib.suppress(OSError):
         fsperm.ensure_private_file(policy_path)
     entry = Entry(

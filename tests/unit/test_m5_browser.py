@@ -155,7 +155,8 @@ def test_hostile_strings_are_shown_as_text(viewer: Viewer, page: Any) -> None:
     assert "<a href=javascript:alert(1)>reason</a>" in detail
     assert page.locator("#detail img, #detail a, #detail script, #detail svg").count() == 0
     scripts = page.evaluate("[...document.scripts].map(s => s.src)")
-    assert scripts == [f"http://127.0.0.1:{viewer.port}/static/app.js"]
+    base = f"http://127.0.0.1:{viewer.port}/static"
+    assert scripts == [f"{base}/shown.js", f"{base}/app.js"]
     assert _pwned(page) is None
 
 

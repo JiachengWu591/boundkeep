@@ -44,10 +44,22 @@ EVENT_CONFIG = "config"
 # which the client answers by staying quiet, as for every event but PreToolUse and ConfigChange.
 EVENT_SESSION = "session"
 # What the hook client sends (one per Claude Code hook it is registered for) ...
-HOOK_EVENTS = frozenset({EVENT_PRE, EVENT_POST, EVENT_PROMPT, EVENT_CONFIG, EVENT_SESSION})
+# PermissionRequest (revision 70): installed only by ``init --web-approval``. The hook asks again
+# and again, each time with the id it drew when it started; ``ask`` means "keep waiting",
+# ``allow`` / ``deny`` is the user's answer on the web page, ``none`` means "say nothing".
+EVENT_APPROVAL = "approval"
+HOOK_EVENTS = frozenset(
+    {EVENT_PRE, EVENT_POST, EVENT_PROMPT, EVENT_CONFIG, EVENT_SESSION, EVENT_APPROVAL}
+)
 # ... plus a read-only probe used by ``boundkeep doctor``: answered, never logged.
 EVENT_PING = "ping"
-EVENTS = HOOK_EVENTS | {EVENT_PING}
+# ... and the web console (``boundkeep web --control``), which must send the console key.
+EVENT_CONSOLE = "console"
+# ... and the hook client's word that a tool call went by which it could not read or send
+# (revision 71): the daemon locks the web console, it decides nothing. The session and the tool
+# in it are what the text of the event says, for showing only.
+EVENT_UNREAD = "unread"
+EVENTS = HOOK_EVENTS | {EVENT_PING, EVENT_CONSOLE, EVENT_UNREAD}
 
 DECISION_DENY = "deny"
 DECISION_ASK = "ask"
@@ -62,6 +74,7 @@ ERR_TOO_LARGE = "too_large"
 ERR_VERSION = "unsupported_version"
 ERR_TIMEOUT = "timeout"
 ERR_INTERNAL = "internal"
+ERR_REFUSED = "refused"  # the console key is wrong, or there is none
 
 _ID_ALPHABET = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-")
 
@@ -83,7 +96,7 @@ class Request:
 
 
 class Response:
-    __slots__ = ("decision", "detail", "error", "ok", "reason", "request_id")
+    __slots__ = ("data", "decision", "detail", "error", "ok", "reason", "request_id")
 
     def __init__(
         self,
@@ -93,6 +106,7 @@ class Response:
         reason: str = "",
         error: str = "",
         detail: str = "",
+        data: dict[str, Any] | None = None,
     ) -> None:
         self.request_id = request_id
         self.ok = ok
@@ -100,6 +114,7 @@ class Response:
         self.reason = reason
         self.error = error
         self.detail = detail
+        self.data = data
 
     def __repr__(self) -> str:
         return (
@@ -180,18 +195,25 @@ def encode_response(
     *,
     decision: str = DECISION_NONE,
     reason: str = "",
+    data: dict[str, Any] | None = None,
 ) -> bytes:
+    """``data`` is only for the web console. Raises ``ProtocolError`` when it does not fit."""
     if decision not in DECISIONS:
         raise ProtocolError(f"unknown decision {decision!r}")
     reason = reason[:MAX_REASON_CHARS]
-    obj = {
+    obj: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
         "id": request_id,
         "ok": True,
         "decision": decision,
         "reason": reason,
     }
-    return _dumps(obj) + b"\n"
+    if data is not None:
+        obj["data"] = data
+    line = _dumps(obj)
+    if len(line) > MAX_RESPONSE_BYTES:
+        raise ProtocolError("response too large")
+    return line + b"\n"
 
 
 def encode_error(request_id: str, error: str, detail: str = "") -> bytes:
@@ -223,7 +245,12 @@ def decode_response(line: bytes, expected_id: str) -> Response:
             raise ProtocolError("response has an unknown decision")
         if not isinstance(reason, str) or len(reason) > MAX_REASON_CHARS:
             raise ProtocolError("response reason is invalid")
-        return Response(request_id=expected_id, ok=True, decision=decision, reason=reason)
+        data = obj.get("data")
+        if data is not None and not isinstance(data, dict):
+            raise ProtocolError("response data is not an object")
+        return Response(
+            request_id=expected_id, ok=True, decision=decision, reason=reason, data=data
+        )
     error = obj.get("error")
     detail = obj.get("detail", "")
     if not isinstance(error, str) or not isinstance(detail, str):

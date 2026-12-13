@@ -176,10 +176,10 @@ def test_a_failed_replace_leaves_the_old_policy_and_no_temp_file(
     policy.write_bytes(SMALL.encode())
     real = policy_loader._replace_with_retry
 
-    def failing(source: str, target: str) -> None:
+    def failing(source: str, target: str, before: Any = None) -> None:
         if os.path.basename(target) == "policy.yaml":
             raise PermissionError(13, "denied")
-        real(source, target)
+        real(source, target, before)
 
     monkeypatch.setattr(policy_loader, "_replace_with_retry", failing)
     with pytest.raises(policy_loader.PolicyError):

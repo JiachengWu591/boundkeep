@@ -965,7 +965,7 @@ def test_set_mode_replace_failure_leaves_original_and_no_temp_file(
         set_mode(path, "audit-only")
     monkeypatch.undo()
     assert Path(path).read_bytes() == COMMENTED.encode()
-    assert os.listdir(tmp_path) == ["p.yaml"]
+    assert sorted(os.listdir(tmp_path)) == ["p.yaml", "p.yaml.lock"]
 
 
 def test_replace_is_retried_while_another_process_holds_the_file(
@@ -988,7 +988,7 @@ def test_replace_is_retried_while_another_process_holds_the_file(
     assert len(calls) == 3
     monkeypatch.undo()
     assert load_policy(path).mode == "audit-only"
-    assert os.listdir(tmp_path) == ["p.yaml"]
+    assert sorted(os.listdir(tmp_path)) == ["p.yaml", "p.yaml.lock"]
 
 
 def test_replace_gives_up_after_the_retries_with_a_clear_message(
@@ -1009,7 +1009,7 @@ def test_replace_gives_up_after_the_retries_with_a_clear_message(
     assert len(calls) == 3  # the first try plus two retries
     monkeypatch.undo()
     assert Path(path).read_bytes() == COMMENTED.encode()
-    assert os.listdir(tmp_path) == ["p.yaml"]
+    assert sorted(os.listdir(tmp_path)) == ["p.yaml", "p.yaml.lock"]
 
 
 def test_replace_is_not_retried_off_windows(
@@ -1056,7 +1056,7 @@ def test_set_mode_succeeds_when_a_reader_releases_the_file_shortly(tmp_path: Pat
         timer.join()
         handle.close()
     assert load_policy(path).mode == "audit-only"
-    assert os.listdir(tmp_path) == ["p.yaml"]
+    assert sorted(os.listdir(tmp_path)) == ["p.yaml", "p.yaml.lock"]
 
 
 @pytest.mark.windows
@@ -1068,13 +1068,13 @@ def test_set_mode_reports_a_file_that_stays_open(
     with open(path, "rb"), pytest.raises(PolicyError, match="cannot write"):
         set_mode(path, "audit-only")
     assert Path(path).read_bytes() == COMMENTED.encode()
-    assert os.listdir(tmp_path) == ["p.yaml"]
+    assert sorted(os.listdir(tmp_path)) == ["p.yaml", "p.yaml.lock"]
 
 
 def test_set_mode_leaves_no_temp_file_on_success(tmp_path: Path) -> None:
     path = write(tmp_path / "p.yaml", COMMENTED)
     set_mode(path, "audit-only")
-    assert os.listdir(tmp_path) == ["p.yaml"]
+    assert sorted(os.listdir(tmp_path)) == ["p.yaml", "p.yaml.lock"]
 
 
 def test_set_mode_result_must_equal_old_policy_except_mode(
@@ -1173,7 +1173,7 @@ def test_write_default_policy_creates_parents_lf_no_bom(tmp_path: Path) -> None:
     assert b"\r" not in raw
     assert not raw.startswith(b"\xef\xbb\xbf")
     assert load_policy(str(target)).mode == "enforce"
-    assert os.listdir(target.parent) == ["policy.yaml"]
+    assert sorted(os.listdir(target.parent)) == ["policy.yaml", "policy.yaml.lock"]
 
 
 def test_write_default_policy_does_not_overwrite_by_default(tmp_path: Path) -> None:

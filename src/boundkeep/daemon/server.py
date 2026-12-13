@@ -21,6 +21,12 @@ PostToolUse only write to it; they run in a worker thread too (``asyncio.to_thre
 the loop and never in the decision pool, so a stuck review cannot hold up a taint mark. A store that
 cannot be opened is replaced by a stand-in that judges every call as tainted (fail closed); the
 console and ``ping`` say so. Idle sessions are cleaned up at start and every hour.
+
+The web console (M6, spec revision 70) is another process; what it must not be trusted with (the
+lock, the questions waiting for an answer) lives in :mod:`boundkeep.daemon.webconsole`. Every
+hook event passes ``WebConsole.saw`` before it is answered: a browser-class tool call locks the
+console even when the review of that call is slow, late or never starts. A request that cannot be
+read may be such a call, and so may one that the hook client says it could not send: both lock.
 """
 
 from __future__ import annotations
@@ -29,20 +35,23 @@ import asyncio
 import concurrent.futures
 import contextlib
 import datetime
+import hmac
 import os
 import queue
+import secrets
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from boundkeep import console, install, paths, protocol
+from boundkeep import console, fsperm, install, paths, protocol
 from boundkeep.audit.auditor import Auditor
 from boundkeep.daemon import pipeline
+from boundkeep.daemon.webconsole import Tools, WebConsole
 from boundkeep.ipc.base import DEFAULT_INSTANCES, create_server
 from boundkeep.ipc.endpoint import Endpoint
-from boundkeep.logstore import AuditLog, clip_field, reclip_field
+from boundkeep.logstore import AuditLog, shortened
 from boundkeep.normalize import psparse
 from boundkeep.policy import Policy, PolicyError, load_policy
 from boundkeep.policy.schema import LlmAudit
@@ -112,7 +121,9 @@ def _target(payload: dict[str, Any]) -> dict[str, str] | None:
     if keys is None or not isinstance(tool_input, dict):
         return None
     out = {
-        key: reclip_field(redact_text(clip_field(value, TARGET_REDACT_CHARS)), TARGET_CHARS)
+        key: shortened(
+            value, redact_text, redact_chars=TARGET_REDACT_CHARS, keep_chars=TARGET_CHARS
+        )
         for key in keys
         if isinstance(value := tool_input.get(key), str) and value
     }
@@ -416,6 +427,9 @@ class Daemon:
         self._retired_auditors: list[Auditor] = []
         self._session_failures = 0
         self._start_expected: tuple[tuple[int, int] | None, bool] | None = None
+        self._web = WebConsole(self._log_console, now=_now)
+        self._console_key: str | None = None  # set while the key file exists
+        self._console_refusals = 0
 
     @property
     def requests_served(self) -> int:
@@ -563,13 +577,32 @@ class Daemon:
         try:
             request = protocol.decode_request(line)
         except protocol.ProtocolError as exc:
+            with contextlib.suppress(Exception):  # the answer below matters more
+                self._web.unread(protocol.EVENT_PRE, {})
             return protocol.encode_error("-", protocol.ERR_BAD_REQUEST, str(exc))
         try:
+            if request.event == protocol.EVENT_UNREAD:
+                approval = request.payload.get("hook") == protocol.EVENT_APPROVAL
+                hook = protocol.EVENT_APPROVAL if approval else protocol.EVENT_PRE
+                if request.payload.get("known") is True:  # read there, only not handed over
+                    self._web_saw(hook, request.payload)
+                else:
+                    self._web.unread(hook, request.payload)
+                return protocol.encode_response(request.request_id)
             if request.event == protocol.EVENT_PING:
                 self._refresh_policy()
                 return protocol.encode_response(request.request_id, reason=self._status_text())
+            if request.event == protocol.EVENT_CONSOLE:
+                return await self._console_request(request)
+            if request.event == protocol.EVENT_APPROVAL:
+                return await self._approval_request(request)
+            # before anything else: a click that is being asked about must find the console locked
+            tools = self._web_saw(request.event, request.payload)
             if request.event == protocol.EVENT_PRE:
                 decision, mode = await self._decide_off_loop(request)
+                if self._console_tools() != tools:  # the policy was reloaded meanwhile
+                    self._web_saw(request.event, request.payload)
+                await self._web_answered(request, decision)
             else:
                 # Nothing to review (the pipeline answers "no decision" at once, after the session
                 # bookkeeping): no pool, so these never queue behind a stuck review, and a thread
@@ -586,6 +619,141 @@ class Daemon:
             return protocol.encode_error(
                 request.request_id, protocol.ERR_INTERNAL, "internal error"
             )
+
+    # -- the web console (M6) ----------------------------------------------------------------
+
+    def _log_console(self, record: dict[str, Any]) -> bool:
+        """One ``approval`` or ``console`` audit record; False when it could not be written."""
+        written = self._log.append({"ts": _now(), **record})
+        if not written:
+            self._note_log_failure()
+        return written
+
+    def _console_tools(self) -> Tools:
+        """The policy's word on tools and the console; nothing without a policy."""
+        policy = self._state.policy
+        if policy is None:
+            return Tools()
+        console = policy.web_console
+        return Tools(console.lock_tools, console.no_lock_tools, policy.mcp_read_only)
+
+    def _web_saw(self, event: str, payload: dict[str, Any]) -> Tools:
+        tools = self._console_tools()
+        self._web.saw(event, payload, tools)
+        return tools
+
+    async def _web_answered(self, request: protocol.Request, decision: pipeline.Decision) -> None:
+        """A PreToolUse is about to be answered: a denied call never runs, and an ask is
+        remembered for the PermissionRequest hook that comes with the dialog."""
+        if decision.decision == protocol.DECISION_DENY:
+            self._web.denied(request.payload)
+        if self._web.accepting:
+            try:
+                if decision.decision == protocol.DECISION_ASK:
+                    await asyncio.to_thread(self._web.note_ask, request.payload, decision)
+                else:
+                    await asyncio.to_thread(self._web.not_asked, request.payload)
+            except Exception as exc:  # noqa: BLE001 - then it is asked in Claude Code only
+                self._report(f"web console: an ask could not be noted ({type(exc).__name__})")
+
+    async def _approval_request(self, request: protocol.Request) -> bytes:
+        """One question of a PermissionRequest hook: its first (with the event) or a later one.
+        ``ask`` in the answer means "ask again"; anything that goes wrong is ``none``, and then
+        Claude Code's own dialog is the only place to answer. Not logged: twice a second per
+        waiting hook would push the real records out of the rotated log."""
+        payload = request.payload
+        ident, event = payload.get("approval_id"), payload.get("event")
+        if isinstance(event, dict):
+            self._web_saw(protocol.EVENT_APPROVAL, event)
+            answer = await asyncio.to_thread(self._web.register, ident, event)
+        else:
+            answer = self._web.poll(ident, payload.get("done"))
+        return protocol.encode_response(request.request_id, decision=answer)
+
+    async def _console_request(self, request: protocol.Request) -> bytes:
+        """A request of ``boundkeep web --control``: refused without the console key."""
+        payload = request.payload
+        offered = payload.get("key")
+        key = self._console_key
+        if (
+            key is None
+            or not isinstance(offered, str)
+            or not hmac.compare_digest(offered.encode("utf-8", "replace"), key.encode("ascii"))
+        ):
+            self._console_refusals += 1
+            if self._console_refusals in (1, 10, 100) or self._console_refusals % 1000 == 0:
+                self._log_console(
+                    {
+                        "event": "console",
+                        "action": "refused",
+                        "reason": "wrong console key" if key is not None else "no console key",
+                        "count": self._console_refusals,
+                    }
+                )
+            detail = "the console key could not be written" if key is None else "wrong console key"
+            return protocol.encode_error(request.request_id, protocol.ERR_REFUSED, detail)
+        data = await asyncio.to_thread(self._console_op, payload)
+        return protocol.encode_response(request.request_id, data=data)
+
+    def _console_op(self, payload: dict[str, Any]) -> dict[str, Any]:
+        web = self._web
+        op, ident, epoch = payload.get("op"), payload.get("console"), payload.get("epoch")
+        if op == "open":
+            port = payload.get("port")
+            if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+                return {"error": "port"}
+            return web.open(port)
+        if op == "state":
+            return web.state(ident)
+        if op == "pending":
+            return web.pending(ident)
+        if op == "item":
+            return web.item(ident, payload.get("ref"))
+        if op == "decide":
+            return web.decide(ident, epoch, payload.get("ref"), payload.get("answer"))
+        if op == "unlock":
+            return web.unlock(ident, epoch, payload.get("terminal_seq"), payload.get("dismissed"))
+        if op == "check":
+            return web.check(ident, epoch, payload.get("terminal_seq"))
+        if op == "relock":
+            return web.relock(ident)
+        if op == "close":
+            return web.close(ident)
+        return {"error": "op"}
+
+    def _open_console_channel(self) -> None:
+        """A new console key for this run, in a file only this user can read. Without it the web
+        console is refused; the gate does not need it. Written after the pipe is ours: the
+        second daemon, which fails to start, must not replace the first one's key."""
+        path = paths.console_key_file(self._home)
+        key = secrets.token_hex(32)
+        tmp = f"{path}.tmp-{os.getpid()}"
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, key.encode("ascii"))
+            finally:
+                os.close(fd)
+            fsperm.ensure_private_file(tmp)
+            os.replace(tmp, path)
+            fsperm.ensure_private_file(path)
+        except (OSError, ValueError) as exc:
+            for leftover in (tmp, path):
+                with contextlib.suppress(OSError, ValueError):
+                    os.unlink(leftover)
+            self._report(
+                f"web console: the key file could not be written ({type(exc).__name__}); "
+                "'boundkeep web --control' will be refused (everything else works)"
+            )
+            return
+        self._console_key = key
+
+    def _close_console_channel(self) -> None:
+        if self._console_key is None:
+            return
+        self._console_key = None
+        with contextlib.suppress(OSError):
+            os.unlink(paths.console_key_file(self._home))
 
     def _session_start_expected(self) -> bool:
         """``install.session_start_expected``, read again when the manifest file changes."""
@@ -632,6 +800,7 @@ class Daemon:
         auditor = self._current_auditor(state)
         if extra is not None and auditor is not None:
             extra.append(auditor.budget_s)
+        view = self._web.view()
         decision = pipeline.decide(
             request.event,
             request.payload,
@@ -643,7 +812,10 @@ class Daemon:
             session=self._session,
             auditor=auditor,
             session_start_expected=self._session_start_expected(),
+            console=view,
         )
+        if view is None and self._web.view() is not None:  # opened while the LLM was asked
+            decision = pipeline.opened_meanwhile(decision)
         self._check_session()
         return decision, state.mode
 
@@ -785,13 +957,15 @@ class Daemon:
         if ps.get("throttled_s"):
             ps_text += f"; powershell_throttled_s={int(ps['throttled_s'])}"
         store = getattr(self, "_session", None)
+        web = getattr(self, "_web", None)
         session = "ok" if isinstance(store, SessionStore) else "unavailable"
         llm = state.policy.llm_audit.backend if state.policy is not None else "-"
         # session and llm come before the PowerShell fields: config_dir stays last (doctor reads
         # it up to "; policy error:") and "powershell=...; config_dir" keeps its old shape
         text = (
             f"mode={state.mode}; requests={self._requests}; timeouts={self._timeouts}; "
-            f"stuck={self._pool.stuck}; session={session}; llm={llm}; {ps_text}; "
+            f"stuck={self._pool.stuck}; session={session}; llm={llm}; "
+            f"web_console={web.status() if web is not None else '-'}; {ps_text}; "
             f"config_dir={os.environ.get('CLAUDE_CONFIG_DIR') or '-'}"
         )
         if state.error is not None:
@@ -870,6 +1044,7 @@ class Daemon:
         except BaseException:
             psparse.shutdown()
             raise
+        self._open_console_channel()
         self._log_lifecycle("start")
         self._report(
             f"listening on {server.address} (mode={self._state.mode}, "
@@ -883,6 +1058,8 @@ class Daemon:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), timeout=0.5)
                 ticks += 1
+                with contextlib.suppress(Exception):  # upkeep must not take the daemon down
+                    self._web.tick()
                 if ticks % _PS_POLL_TICKS == 0:
                     # Idempotent and non-blocking: restarts a helper that died while idle and lets a
                     # half-open breaker or an unavailable retry run without waiting for a request.
@@ -892,6 +1069,7 @@ class Daemon:
                     next_cleanup = time.monotonic() + SESSION_CLEANUP_EVERY_S
                     await asyncio.to_thread(self.clean_sessions)
         finally:
+            self._close_console_channel()
             await server.close()
             self._pool.close()  # stuck workers are daemon threads: they cannot hold us up
             psparse.shutdown()
