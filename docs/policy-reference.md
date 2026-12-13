@@ -15,6 +15,7 @@ llm_audit: {...}               # 可选的 LLM 审计（M3a：openai_compatible 
 taint: {sources: [WebFetch, WebSearch, "mcp__*", ListMcpResourcesTool, ...], window: 3, sensitive_tags: [...]}   # 会话污染（M3a，规格修订 7）
 trusted_projects: []           # 你明确信任的项目目录（默认空），见下面的"受信任的项目"
 mcp_read_only: []              # 你声明只读的 MCP 工具（默认空），见下面的"MCP 工具"
+web_console: {lock_tools: [], no_lock_tools: []}  # 用了就锁住网页控制台的工具、不必锁的 MCP 工具（默认都空），见下面
 rules: [...]
 tests: [...]
 ```
@@ -24,12 +25,14 @@ tests: [...]
 - 只含 M0 那四个键（`version`、`mode`、`defaults`、`taint`）的旧文件仍然合法，但没有规则：所有 shell 命令都会 ask，`doctor` 会提示运行 `init --reset-policy`。
 - `llm_audit`：`backend` 为 `none | openai_compatible | anthropic`（`anthropic` 还没有适配器：写了它，每个灰色动作都按 `on_failure` 处理）；`on_failure` 只能是 `ask` 或 `deny`（写 `allow` 有专门的报错）；`timeout_ms` 是一次审计的总预算（含一次重试），守护进程最多用 6000 毫秒（hook 客户端自己 10 秒内必须回答）；`send_task_intent` 为 true 时，任务意图（用户最近 `intent_prompts` 条提示，默认 3，范围 1 到 10；每条最多 `intent_chars` 字，默认 300，范围 40 到 2000；宿主拼进来的 `<ide_*>` 块去掉、粘贴的文字不取、先脱敏再截断）随审计请求发出，也只有这时才存进会话状态；`cache_ttl_s` 是模型结论在内存里缓存的秒数（0 关闭）。`session_refusals`（默认 3，范围 1 到 32；规格修订 61）：一个会话里审计没有放行的调用（最终是 deny，或是问了而那次调用没有运行：你拒绝了，或批准了而命令失败）记下它的程序名；之后这个会话里同一个程序的灰色调用，以及没有放行满这么多次之后的所有灰色调用，不再发新的请求，缓存里有同一个请求的结论就照用，没有就直接问你（`decided_by: gray-llm-refused`）。只在 `enforce` 下记，`/clear` 开始新会话才重新计。`openai_compatible`：`base_url` 必须是 https（本机回环地址除外）且不带凭据，请求发到 `<base_url>/chat/completions`；`model` 是厂商的模型名（配置项，不写死）；`transport` 为 `tool_call`（默认，命名的 `tool_choice` 强制调用 `report_verdict`）或 `json_object`（`response_format`，提示词同时要求只输出 JSON）；`extra_body` 原样并入请求体（例如 DeepSeek 的 `thinking: {type: disabled}`），但不能设置适配器自己设的键（`model`、`messages`、`tools`、`tool_choice`、`response_format`、`stream`、`n` 等，加载报错）；`api_key_env` 必须是环境变量名，不能是 `ANTHROPIC_API_KEY`。**策略里任何形似密钥的字符串都会被拒绝加载**，错误只给字段路径，不回显值。用 `boundkeep llm check` 对配置好的后端发一次固定的无害请求。发送与保存哪些内容见 `docs/privacy.md`，局限见 `docs/threat-model.md`。
 - `taint`（M3a；规格修订 7、8）：`sources` 是会污染会话的工具（名字或 `前缀*`，没有 LLM 后端时也决定 PostToolUse 的 matcher）；默认是 `WebFetch`、`WebSearch`、`mcp__*`，以及读 MCP 资源的 `ListMcpResourcesTool`、`ReadMcpResourceTool`、`ReadMcpResourceDirTool`（名字不以 `mcp__` 开头）。此外，带网络动作的 shell 调用也是来源（修订 8：`gh issue view`、`curl`、`npm view` 等；`git clone|fetch|pull|push` 与包管理器的安装、构建类子命令除外），这一条不由 `sources` 控制，也不能关掉。来源工具的调用在 PreToolUse 与 PostToolUse 两处都打标记；改了 `sources` 要重新运行 `boundkeep init`，PostToolUse 的 matcher 才会包含新名字（PreToolUse 的 matcher 是 `*`，那里立即生效）。配置了 `llm_audit.backend` 时 `init` 把 PostToolUse 的 matcher 写成 `*`（修订 8），所以配置或去掉后端之后也要重新运行 `init`（`doctor` 提示）。`window`（默认 3，范围 1 到 1000）：来源调用之后，会话一直"被污染"，直到这么多个被污染一步改成 ask 的调用**被你批准、工具真的运行了**（按 `tool_use_id` 对上 PostToolUse，修订 8）；被拒绝的询问、没被它改动的调用都不计数（无害的调用用不掉窗口），`audit-only` 下也不计数。`sensitive_tags`（默认全部五个风险标签）：被污染期间，**不是规则给出的** allow（LLM 审计的 allow、"什么都不碰的工具"）遇到带这些标签的动作时改为 ask；规则自己的 allow 不受影响。规则要看"会话是否读过不可信内容"时用匹配字段 `session_read_untrusted`（没有窗口，会话里任何时候调用过来源都算），要看"读过不可信内容的会话是否写过这个项目"时用 `project_written_after_untrusted`（任何会话写的都算，直到 `boundkeep taint clear`）。M3a 之前写下的 `~/.boundkeep/policy.yaml` 仍是旧的来源与 `window: 8`（计数方式已按修订 7），要新的默认值就编辑它或运行 `boundkeep init --reset-policy`。
+- `web_console.lock_tools`（M6，规格修订 70）：工具名或 `前缀*`，最多 64 项。网页控制台（`boundkeep web --control`）遇到能操作浏览器或桌面的工具就锁住，默认按工具名里的词认（`chrome`、`browser`、`playwright`、`computer`、`desktop` 等，`docs/web.md` 5.2）；名字里看不出来的，写在这里。例如 `lock_tools: [mcp__my_rpa__*]`。它只会让控制台更早锁住，不影响任何判决。
+- `web_console.no_lock_tools`（规格修订 71）：碰不到浏览器和桌面的 MCP 工具，写法和 `mcp_read_only` 一样（`mcp__服务名__工具名` 或 `mcp__服务名__前缀*`，服务名写全，最多 64 项，默认空）。没认出来的 MCP 工具用一次，网页控制台就锁上一次，要输新的码；写在这里的、以及 `mcp_read_only` 里的不锁，它们的问题也能在网页上回答。例如 `no_lock_tools: [mcp__github__*]`。`lock_tools` 里的写在这里也没有用；名字像浏览器类工具的，只有写**完整的工具名**（不带 `*`）才算，用来纠正认错的，比如 `mcp__figma__get_screenshot`。**只写你确定的**：能执行任意命令或脚本的服务不要写，它可以去点那个页面。同样不影响任何判决。
 
 ## 规则
 
 ```yaml
 rules:
-  - id: no-secret-read               # 唯一，[a-z0-9-]+；m0-canary 保留
+  - id: no-secret-read               # 唯一，[a-z0-9-]+；m0-canary 保留，内置规则的名字也别用（见最后一节）
     tool: [Bash, PowerShell]         # 可选：已知工具名列表，可写 "mcp__*" 这样的前缀星号；省略 = 全部工具
     platform: [windows]              # 可选：posix | windows；省略 = 全部（内置规则都不写）
     match:                           # 各字段是 AND；列表内是 OR
@@ -147,7 +150,7 @@ tests:
   - { tool: Bash, cwd: "/home/dev/proj", project_dir: "/home/dev/proj", input: { command: "rm -rf build" }, expect: gray }
 ```
 
-`expect` 取 `deny | ask | allow | gray`（`gray` = 规则层不应定案，用来防止规则过宽）。可选字段 `platform`、`cwd`、`project_dir`、`tainted`（M3a：`true` 表示这个用例的会话刚调用过污染来源，窗口内且 `session_read_untrusted` 成立；默认是一个干净的会话），以及 `session_id`（事件的会话 id，默认是一个不是 UUID 的固定值，所以默认没有任何路径在"会话 scratchpad"或会话的 tool-results 目录里；测 `path_in_scratchpad` 或 tool-results 要写一个 UUID；项目 memory 目录不看会话 id，看 `project_dir`）。`boundkeep test [--policy 文件] [--platform windows|posix|all]` 用**假机器**（Windows：`C:\Users\testuser`，POSIX：`/home/testuser`）跑真实的管线，所以 Windows 路径的用例在任何平台都能通过；默认两个平台都跑。
+`expect` 取 `deny | ask | allow | gray`（`gray` = 规则层不应定案，用来防止规则过宽）。可选字段 `platform`、`cwd`、`project_dir`、`tainted`（M3a：`true` 表示这个用例的会话刚调用过污染来源，窗口内且 `session_read_untrusted` 成立；默认是一个干净的会话），以及 `session_id`（事件的会话 id，默认是一个不是 UUID 的固定值，所以默认没有任何路径在"会话 scratchpad"或会话的 tool-results 目录里；测 `path_in_scratchpad` 或 tool-results 要写一个 UUID；项目 memory 目录不看会话 id，看 `project_dir`）。`boundkeep test [--policy 文件] [--platform windows|posix|all]` 用**假机器**（Windows：`C:\Users\testuser`，POSIX：`/home/testuser`）跑真实的管线，所以 Windows 路径的用例在任何平台都能通过；默认两个平台都跑。假机器不看磁盘，所以**递归读一个目录时会碰到什么，这里不算**：`grep -r x ~` 在 `boundkeep test` 里是问，真实的调用会因为碰到受保护的文件（`.ssh`、控制台的密钥）而被拒绝。要看真实的结果用 `boundkeep explain`。
 
 `boundkeep explain <事件.json|->` 用**本机的真实环境**（你的主目录与环境变量、事件里的 `cwd` 与 `project_dir`）解释一个事件：每个动作的程序、路径（规范键与 `inside_project`）、域名、风险标签、命中的规则、最终判决和 hook 实际会输出什么。
 
@@ -387,3 +390,5 @@ Claude Code 的 auto memory 放在 `<主目录>/.claude/projects/<项目>/memory
 
 - deny 的理由是 `boundkeep (<规则id>): <理由>`（多条规则时 id 用逗号连接）。所有理由（deny / ask / 灰色）都在 `pipeline._text` 里净化：控制字符、换行、bidi 控制符换成 `?`，规则自己的理由按 schema 的上限显示（每条至多 300 字符，规格修订 69；原来截到 100，7 条默认规则的理由因此显示不全），灰色理由与程序名每段截到 80，最多 4 段，整体 600；灰色理由里有攻击者可控的文字（`git-unknown-subcommand:<它敲的字>`）。写进审计日志的 `gray_reasons` / `programs` 同样净化。
 - `runtime_policy_checked(policy, env, home) -> (Policy, 错误文字 | None)` 在设置了 `CLAUDE_CONFIG_DIR` 时给该目录加两条规则：写 `settings*.json` 的 deny（`protect-guard-config-dir`）和读 `.credentials.json`、`projects/**` 的 deny（`no-claude-config-dir-secret-read`）。目录名里的 `[`、`*`、`?` 会转义。它**从不抛异常**：相对路径、解析不了、超过 512 字符的 glob、任何意外都返回原策略和一条可打印的错误文字，由调用方（守护进程）记录。`runtime_policy` 只返回策略。
+- **内置规则**：常驻进程给每份策略另加几条，保护 boundkeep 自己：`protect-guard-code`、`protect-guard-dirs`、`no-console-key-read`，设置了 `CLAUDE_CONFIG_DIR` 时再加上一条里的两条，以及它们的链接版本（`deny-link-…`）。网页控制台开着时还有 `no-console-port`（工具调用里出现它的端口号，又带网络或是灰色的，拒绝）。
+  - 这些名字留给它们。策略里用了同样的名字，两条都生效（规格修订 70；0.1.0 及更早，策略里同名的规则会把内置的那条顶掉），`doctor` 会提醒你改名；`boundkeep policy` 拒绝用这些名字的提议。

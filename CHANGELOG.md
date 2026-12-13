@@ -2,6 +2,26 @@
 
 All notable changes to boundkeep are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the policy format or the defaults; the entry says so when it does.
 
+## [Unreleased]
+
+### Added
+
+- **Web console** (optional, off by default): `boundkeep web --control` lets you answer Claude Code's confirmation dialogs on a local page and add policy rules there. It needs `boundkeep init --web-approval` (a PermissionRequest hook, and a PostToolUse hook for every tool), a person at a terminal, and the running daemon; codes shown on the page are typed into that terminal. A browser or desktop tool used in any session that has the hooks locks it, and so does a tool call that boundkeep cannot read; an MCP tool it does not know, or one that can use a terminal, locks it until you type a new code. Open it in a browser that no agent has driven. It does not cover `claude -p`. See `docs/web.md` section 5 and `docs/web-threat-model.md`.
+- Policy keys `web_console.lock_tools` (more tools that lock the web console) and `web_console.no_lock_tools` (MCP tools that cannot reach your browser or desktop and need not lock it).
+
+### Changed
+
+- Every command that writes the policy file (`mode`, `trust`, `policy`, `init --reset-policy`) takes a lock and refuses when the file changed since it was read.
+- `boundkeep policy check --apply`, `add` and `undo` write to the audit log before they change the policy, and change nothing when they cannot.
+- The web log viewer also spells out characters that Python calls printable but nobody can see (U+034F, variation selectors, Hangul fillers, the blank Braille pattern).
+- One more built-in rule, `no-console-key-read`. In a policy that has no other read protection, reading a very large directory recursively can now ask instead of being allowed. Reading your whole home directory recursively (`grep -r x ~`, `Grep` without a `glob` in a session started there) is now denied, because `~/.boundkeep/console.key` is in it; it used to ask, or to be denied when the directory held `.ssh` or the like. Name the directory you need instead.
+- `boundkeep policy check`, `add` and `undo` point out characters that can pass for ASCII ones in a rule's conditions and in tests, and `undo` shows the rules it takes away.
+
+### Fixed
+
+- A policy rule with the name of a built-in rule (`protect-guard-code` and others) no longer replaces it. In 0.1.0 such a rule, whatever it said, turned the protection of boundkeep's own files from deny into ask. The default policies do not use these names; `boundkeep policy` now refuses them and `boundkeep doctor` asks you to rename such a rule.
+- The audit log no longer mistakes text that ends with a NUL, digits and a NUL for its own "truncated" mark.
+
 ## [0.1.0] - 2026-12-11
 
 The first release. boundkeep checks every Claude Code tool call before it runs and answers allow, ask or deny. It works without any LLM.

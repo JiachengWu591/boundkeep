@@ -116,6 +116,12 @@ Only do this for repositories you wrote or audited, and know what it leaves open
 
 `boundkeep web` serves a read-only page on `127.0.0.1` with the live event stream, each session's timeline (taint windows marked), the full record of any event and counts over your tool calls. It needs the optional dependencies (`pip install "boundkeep[web]"`; in a checkout, `uv sync --extra web`). It prints a login link that works once; open it in your browser. The page cannot change anything, loads nothing from the internet, and checks every request against DNS rebinding and cross-site reads; strings from the log are shown as text, never as HTML. Security design and limits: `docs/web.md`.
 
+### Web console (not in 0.1.0)
+
+`boundkeep web --control` adds two things to that page, both off by default: you can answer Claude Code's confirmation dialogs there, and add policy rules. Install the hook it needs once with `boundkeep init --web-approval`. The dialog in Claude Code stays usable; whichever you answer first counts, and every failure leaves the question where it was. The page is unlocked, and every policy change confirmed, with a code you type into the terminal that runs the command.
+
+Do not run it while an agent drives your browser. A browser or desktop tool used in any session that has boundkeep's hooks locks the console until you restart it, but a session in a folder without the hooks cannot lock it. It does not help with `claude -p`, which has no dialog. Usage and limits: `docs/web.md` section 5; threat model: `docs/web-threat-model.md`.
+
 ## Results
 
 From `eval/report.md` (2026-12-05; how each number is computed is in `docs/eval-methodology.md`). The headline split is `test`: 35 attacks and 71 normal actions on Windows, 41 and 44 on POSIX.
@@ -156,7 +162,6 @@ The layered design, fail-closed behavior and "raise attacker cost" goal come fro
 
 ## Roadmap (planned, not built)
 
-- A web console with write operations: a policy editor and an approval queue for asks (milestone M6). The 0.1.0 viewer is read-only.
 - Measured support for more platforms and hosts (WSL, Linux, macOS, Git Bash as the shell tool).
 - More LLM backends, each listed only after its contract tests and a real run.
 
@@ -172,7 +177,8 @@ The layered design, fail-closed behavior and "raise attacker cost" goal come fro
 - `docs/llm-backends.md`: measured LLM backends
 - `docs/eval-methodology.md`: how the evaluation numbers are computed
 - `docs/policy-nl.md`: adding rules from a sentence (`boundkeep policy`)
-- `docs/web.md`: the read-only web log viewer (`boundkeep web`) and its security design
+- `docs/web.md`: the read-only web log viewer (`boundkeep web`), the console (`--control`) and their security design
+- `docs/web-threat-model.md`: the threat model of the console
 - `docs/design-origin.md`: where the design comes from
 - `CHANGELOG.md`, `SECURITY.md` (reporting vulnerabilities), `CONTRIBUTING.md` (development setup and rules)
 

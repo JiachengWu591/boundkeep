@@ -77,6 +77,8 @@
     - R18-3：`git log -p --full-diff -- sub`、`git show --full-diff HEAD~1 -- sub`（只读 pathspec，git 打印这些提交的全部改动）。
   - 如果以后要收紧这一条，R18-1 到 R18-3 要一起处理，修法见复审报告。
 
+网页控制台（`boundkeep web --control`，M6）的威胁、防法和剩下的风险单独写在 `docs/web-threat-model.md`。
+
 ## 5. 第一个版本（0.1.0）发布时已知的残余
 
 发布准备（R）把历次 X1 审查与复审的高危、中危汇总了一遍（`docs/reports/R-findings.md`）。下面是 2026-12-08 使用者决定带着发布的，各自写明怎样触发、后果是什么、靠什么减轻。上面第 4 节已经写过的（O-6 长得像仓库的目录、IR-7 带修订号的 `git diff`）不再重复。

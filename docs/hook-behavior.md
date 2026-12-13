@@ -439,6 +439,39 @@ M3a 修复的定向复审（`docs/reviews/M3a-rereview.md`）之后，提案 P-R
 - **对设计**：auto 模式不会悄悄批准 boundkeep 的 ask，污染窗口不会在没人看时被消耗（M3a 收尾记录第 5 节、`docs/reviews/M3a-rereview-2.md` 第 7 节的疑问）。在交互式 auto 会话里，ask 照常弹给使用者。
 - **没有覆盖的**：交互式 auto 会话里真人看到的确认框；文档写的两种例外（Claude Code 自己的检查也标记了的调用、SubagentHandback 调用）这次都没有碰到，那时分类器是否介入没有测；Bash 工具、VS Code 扩展；只跑了一次。
 
+## hook 能让宿主等多久，谁来回答确认框（2026-12-12，Claude Code 2.1.341，Windows 11，CLI 引擎 `claude -p`，Haiku 4.5；M6）
+
+`scripts/measure_hook_wait.py`，一次性目录，只有一个观察用的 hook，没有 boundkeep。使用者在自己的终端里跑的，约 0.07 美元。命令都是 `Write-Output <标记>`，有没有执行看 PostToolUse。
+
+| 问题 | 结果 |
+|---|---|
+| PreToolUse 等 60 秒再回答 deny（`timeout` 200） | 算数：hook 跑满 60.0 秒，命令没执行 |
+| PreToolUse 等 130 秒再回答 deny（`timeout` 200） | 算数：hook 跑满 130.1 秒，命令没执行 |
+| PreToolUse 回答 ask 之后，`PermissionRequest` 会不会触发（没有确认框的 `-p`） | **不触发**。宿主马上自动拒绝：`permission_denied`，`decision_reason_type: hook` |
+
+- 和官方文档不一致：文档（2026-12-11 读）说，没有确认框的 `-p` 里，`PermissionRequest` hook 能批准本来要问的调用。对 hook 回答的 ask 不成立。M0a 的 E11 里它在 `-p` 下触发过，那时要问的原因是 Claude Code 自己的权限流程，不是 hook。
+- 对设计：`-p` 里没有人能回答 hook 的 ask，M6 的网页审批帮不上这种会话。
+
+**有确认框时**（同一天，同一个版本）。两种做法：`--host` 给 `-p` 挂一个权限提示工具，扮演一个慢慢回答、意见总和 hook 相反的使用者（约 0.26 美元）；`--hands-on` 由使用者在交互式 CLI 与 VS Code 扩展里做第 1、2、5 步，看到的和 hook 的记录对得上。
+
+| 问题 | 挂了权限提示工具的 `-p` | 交互式 CLI 与 VS Code 扩展（两边相同） |
+|---|---|---|
+| hook 回答 ask 之后，`PermissionRequest` 会不会触发 | 会 | 会，确认框同时出现 |
+| 它的输入、`session_id`、`prompt_id`、`cwd` 和 PreToolUse 的是否相同 | 全部相同；没有 `tool_use_id` | 全部相同；没有 `tool_use_id` |
+| 它等一阵再回答 allow | 30 秒、130 秒都算数，命令执行，不等使用者 | 40 秒算数：确认框自己消失，命令执行 |
+| 它回答 deny | 命令不执行，不等使用者 | 没有量 |
+| 它什么都不输出 | 使用者照旧能回答，回答算数 | 没有量 |
+| 它超过自己的 `timeout`（5 秒） | 5 秒时被杀，使用者照旧能回答，回答算数。**超时不是放行** | 没有量 |
+| 它回答 allow，使用者的 `deny` 规则 | 压不过：命令不执行，hook 根本没触发 | 没有量 |
+| 它回答 allow，使用者的 `ask` 规则 | **压得过**：命令执行 | 没有量 |
+| 它在等时使用者先回答 | 允许、拒绝都马上算数 | 拒绝马上算数，命令没有执行 |
+| 使用者先回答之后，它会不会被停掉 | 没有马上停：又活了至少 2 秒 | 会：拒绝的那次，hook 启动后 1 到 2 秒就没了；按 Esc 的那次，第 10 秒没了（本来都要等 40 秒） |
+| 一条消息里的两个调用 | 一个一个来：前一个执行完，后一个才触发 PreToolUse | 没有量 |
+| 子 agent 的调用 | 会触发，带 `agent_id`、`agent_type`，和 PreToolUse 的相同 | 没有量 |
+
+- 130 秒以上没有量过。文档（2026-12-11 读）写明命令型 hook 的默认 `timeout` 是 600 秒，没写上限。
+- `--host` 的汇总里 Q9 两行是空的：脚本把"启动子 agent"那次 `Agent` 调用也认成了被测的命令（它的提示词里引用了那条命令）。上表按原始记录填，脚本已经改好。
+
 ## 与官方文档的差异
 
 没有矛盾。文档没写或措辞不同的：deny JSON 配退出码 1 仍被执行；旧式 `decision: block` 仍被接受；`-p` 下项目 `permissions.allow` 被忽略；Git 装在非标准路径时 Claude Code 不自动发现 Git Bash；盘符大小写在同一会话里不稳定；VS Code 扩展的 payload 多 `scratchpad_dir` 与 `effort`。
