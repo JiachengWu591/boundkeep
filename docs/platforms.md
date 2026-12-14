@@ -27,6 +27,7 @@
 | 2026-11-06、11-12 | CLI 引擎（`claude -p`） | 2.1.318 | 修订 10 到 24 的读法，真实冒烟 | `docs/hook-behavior.md` |
 | 2026-12-03 | CLI 引擎（`claude -p`） | 2.1.335 | 修订 10 到 30 的读法，真实冒烟（26 项 0 失败） | `docs/hook-behavior.md` |
 | 2026-12-07 | CLI 引擎（`claude -p`） | 2.1.335 | `auto` 权限模式：hook 的 ask 不会被 auto 的分类器替用户批准（Haiku 5.5） | `docs/hook-behavior.md` |
+| 2026-12-14 | VS Code 扩展与交互式 CLI | 2.1.346、2.1.335 | M6 手工验收：网页审批、控制台的锁、策略编辑与撤回，14 步全部通过；CLI 里 PowerShell 与 Bash 工具，扩展里 PowerShell 工具 | `docs/manual-acceptance-m6.md` |
 
 - M1c、M1c-2 的手工验收文件里结果表是空的（`CLAUDE.md` 记 M1c-2 通过，文件里没有逐项结果），所以上表不列它们。
 - 冒烟都是 CLI 引擎、PowerShell 工具、Windows 11；VS Code 扩展与交互式 CLI 在 M1b 之后没有再做手工验收。发布前用发布的 wheel 在这两个宿主里再走一遍（`docs/release-checklist.md` 第 5 节）。
