@@ -24,18 +24,20 @@
   </header>
 
   <main id="main">
-    <section class="lockbar" aria-label="Lock">
-      <p id="lock-state" class="status" role="status" aria-live="polite">Connecting…</p>
-      <button type="button" id="unlock" disabled>Unlock…</button>
-      <button type="button" id="lock" disabled>Lock</button>
-    </section>
+    <div class="pinned">
+      <section class="lockbar" aria-label="Lock">
+        <p id="lock-state" class="status" role="status" aria-live="polite">Connecting…</p>
+        <button type="button" id="unlock" disabled>Unlock…</button>
+        <button type="button" id="lock" disabled>Lock</button>
+      </section>
 
-    <section id="code-box" class="code-box" aria-labelledby="code-title" hidden>
-      <h2 id="code-title">Type this code into the terminal</h2>
-      <p id="code" class="code" aria-live="polite"></p>
-      <p>In the terminal where <code>boundkeep web --control</code> runs, not in Claude Code. Read there first what it is for. <span id="code-left" class="muted"></span></p>
-    </section>
-    <p id="message" class="status" role="status" aria-live="polite"></p>
+      <section id="code-box" class="code-box" aria-labelledby="code-title" hidden>
+        <h2 id="code-title">Type this code into the terminal</h2>
+        <p id="code" class="code" aria-live="polite"></p>
+        <p>In the terminal where <code>boundkeep web --control</code> runs, not in Claude Code. Read there first what it is for. <span id="code-left" class="muted"></span></p>
+      </section>
+      <p id="message" class="status" role="status" aria-live="polite"></p>
+    </div>
 
     <section id="view-questions" role="tabpanel" aria-labelledby="tab-questions">
       <h2>Waiting for your answer</h2>

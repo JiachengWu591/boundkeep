@@ -74,7 +74,11 @@ table.events caption { text-align: left; font-size: 12px; padding-bottom: 4px; }
 .detail pre { background: var(--panel); padding: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 @media (max-width: 800px) { .split { grid-template-columns: 1fr; } }
 /* the console (control.html) */
-.lockbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+/* Spec §11 (revision 72): the lock, the code and the messages are in the window wherever the page is
+   scrolled to. Above the cards (a finished one has an opacity, which would paint over it). */
+.pinned { position: sticky; top: 0; z-index: 1; max-height: 70vh; overflow-y: auto; background: var(--bg); border-bottom: 1px solid var(--line); margin: -12px -16px 12px; padding: 12px 16px 4px; }
+.pinned ~ section :is(button, input, textarea) { scroll-margin-top: 12em; }  /* the focus is not left under it */
+.lockbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .lockbar .status { margin: 0; flex: 1 1 24em; }
 .code-box { border: 2px solid var(--accent); border-radius: 8px; padding: 4px 16px 8px; margin: 8px 0; max-width: 46em; }
 .code-box h2 { font-size: 15px; }

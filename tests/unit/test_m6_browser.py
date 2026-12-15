@@ -428,6 +428,89 @@ def test_the_policy_editor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page
         running.stop()
 
 
+# What is drawn where the element is: not only inside the window, but not under something else.
+SEEN = """(id) => { const node = document.getElementById(id), box = node.getBoundingClientRect();
+    return box.height > 0 && [box.top + 2, box.bottom - 2].every((y) => {
+        const hit = document.elementFromPoint(box.left + 5, y);
+        return hit !== null && (hit === node || node.contains(hit)); }); }"""
+
+
+def press(page: Any, ident: str) -> None:
+    """The button in the middle of the window, where a person has it, then a click."""
+    page.evaluate(
+        "(id) => { const b = document.getElementById(id); "
+        "b.scrollIntoView({ block: 'center' }); b.click(); }",
+        ident,
+    )
+
+
+def test_the_code_and_the_messages_are_seen_wherever_the_page_is_scrolled_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: Any
+) -> None:
+    """Spec §11, revision 72: found by the manual acceptance. From the buttons of the policy page,
+    the code and every message were above the window."""
+    running = Console(tmp_path / "home", monkeypatch, policy=SMALL)
+    monkeypatch.setattr(command, "_ps_ready", lambda: False)
+    running.rig.editor._dataset_root = tmp_path / "none"
+    page.set_viewport_size({"width": 1000, "height": 420})
+    try:
+        unlock(running, page)
+        page.locator("#tab-policy").click()
+        page.wait_for_selector("#rules tr")
+        page.locator("#proposal").fill("proposal: [")
+        press(page, "check")
+        page.wait_for_selector("#message.error")
+        assert page.evaluate("scrollY") > 0
+        assert page.evaluate(SEEN, "message")
+        page.locator("#proposal").fill(DENY)
+        press(page, "check")
+        page.wait_for_selector("#write:not([hidden]):enabled")
+        press(page, "write")
+        page.wait_for_selector("#code-box:not([hidden])")
+        assert page.evaluate("scrollY") > 0
+        assert page.evaluate(SEEN, "code")
+        assert page.evaluate(SEEN, "lock-state")
+        running.rig.type(page.locator("#code").inner_text())
+        page.wait_for_selector("text=Written.")
+        assert page.evaluate(SEEN, "message")
+    finally:
+        running.stop()
+
+
+def test_what_is_pinned_neither_hides_the_page_nor_is_hidden_by_it(
+    console: Console, page: Any
+) -> None:
+    page.set_viewport_size({"width": 420, "height": 600})  # narrow: the message takes two lines
+    unlock(console, page)
+    first = ask(console, {"command": "echo-one \n" * 30})
+    page.locator(".refuse:enabled").click()
+    assert first.result() == "deny"
+    page.wait_for_selector(".card.over")  # half transparent, which paints over what has no z-index
+    ask(console, {"command": "echo-two \n" * 30}, session_id="s2")
+    second = page.locator(".card", has_text="echo-two").locator(".approve")
+    second.wait_for()
+    page.evaluate("scrollTo(0, document.querySelector('.card.over').offsetTop + 50)")
+    assert page.evaluate(SEEN, "lock-state")
+    assert page.evaluate(  # and what scrolls under it does not show through
+        "getComputedStyle(document.querySelector('.pinned')).backgroundColor "
+        "=== getComputedStyle(document.body).backgroundColor"
+    )
+    page.evaluate("document.querySelector('.card:not(.over) .approve').scrollIntoView(false)")
+    second.and_(page.locator(":enabled")).wait_for()
+    # It stays part of the page's flow: when it grows, the cards' second starts over (G16).
+    assert page.evaluate(
+        """() => { document.getElementById("proposal").value = "x";
+        document.getElementById("check").click();
+        return scrollY > 0 && document.querySelector(".card:not(.over) .approve").disabled; }"""
+    )
+    # However long a message is, some of the page is left.
+    assert page.evaluate(
+        """() => { document.getElementById("message").textContent = "long ".repeat(5000);
+        const box = document.querySelector(".pinned").getBoundingClientRect();
+        return box.top === 0 && box.bottom <= innerHeight * 0.71; }"""
+    )
+
+
 def test_the_viewer_is_still_there(console: Console, page: Any) -> None:
     page.goto(console.login)
     with page.context.expect_page() as opened:
