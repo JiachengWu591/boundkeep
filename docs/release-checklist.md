@@ -134,7 +134,8 @@
 | 审查 | M6 的独立 X1 审查高危 0、中危 2，都修了（`docs/reports/M6-x1-fixes.md`）。复查之后的改动没有再请人看 | ✅ |
 | 真实宿主里的手工验收 | 2026-12-14，CLI 2.1.335 和 VS Code 扩展 2.1.346，14 步全部通过（`docs/manual-acceptance-m6.md`）；用的是仓库里的可编辑安装，不是 wheel。之后的代码改动只有控制台页面的标记和样式（规格修订 72）、版本号、包的元数据 | ✅ |
 | 本机全量测试 | 2026-12-12，修订 71：34452 passed、173 skipped、0 failed。之后没有再跑，靠 CI | ✅ |
-| CI | `175833d`（[运行 49452197974](https://github.com/JiachengWu591/boundkeep/actions/runs/49452197974)）通过；完整矩阵（3.11、3.12、3.13、PowerShell 7）在 `6e6f747` 上通过（[运行 49205823227](https://github.com/JiachengWu591/boundkeep/actions/runs/49205823227)，2026-12-14 每周运行） | ⚠️ 发布的提交上还要跑一次完整矩阵 |
+| CI | `175833d`（[运行 49452197974](https://github.com/JiachengWu591/boundkeep/actions/runs/49452197974)）通过；完整矩阵（3.11、3.12、3.13、PowerShell 7）在 `6e6f747` 上通过（[运行 49205823227](https://github.com/JiachengWu591/boundkeep/actions/runs/49205823227)，2026-12-14 每周运行）。**`fbd2d1f` 上的完整矩阵**（[运行 49567847001](https://github.com/JiachengWu591/boundkeep/actions/runs/49567847001)，2026-12-15）整个通过：Windows 的 3.11、3.12、3.13 各四段 0 失败，每个版本合计 33877、33880、33877 passed；PowerShell 7 参考组四段通过；lint、依赖审计、评测冒烟通过。3.11 第 2 段有一条测试撞上 0.25 秒的时间预算（机器慢），重跑一次后通过，这是重跑机制第一次在 GitHub 上起作用。Ubuntu（只供参考）第 2、3、4 段 20、4、2 条失败，没有 M6 的。这之后到标签之间只改了文档（日期和这些记录） | ✅ |
+| 发布工作流试跑 | [运行 49567862663](https://github.com/JiachengWu591/boundkeep/actions/runs/49567862663)（`fbd2d1f`）：`build` 和 3.11、3.12、3.13 的 `install-check` 都一次通过 | ✅ |
 | 发布检查的名单 | `scripts/release_check.py` 原来不查控制台的页面文件，wheel 漏了它们也会通过；加了 `app.css`、`shown.js`、`control.html`、`control.js` | ✅ |
 | PyPI 页面的链接 | `[project.urls]`：仓库、更新日志、issue（R 收尾时说好下一个版本加） | ✅ |
 | 从 wheel 全新安装 | `scripts/check_clean_install.py`，本机 3.11.13（含 pipx）、3.12.11、3.13.4 都通过：`init`、`boundkeep test` 1158 条 0 失败、hook 拒绝读 `.env`、`uninstall` 逐字节还原、`[web]`。3.13 第一次报依赖冲突，是本机 pip 配的镜像一时没给全版本列表，重跑和直接用 pypi.org 都能解析。pipx 第一次卡住：新版 pipx（1.21）会先运行 `uv --version`，而本机的 `uv` 是 mise 的转发程序，在检查脚本的最小环境里不断调用自己；0.1.0 的 wheel 也一样，和包无关。脚本现在写明 `PIPX_DEFAULT_BACKEND=pip` | ✅ |
@@ -146,9 +147,9 @@
 
 剩下的步骤：
 
-1. 提交、推送这次准备（等使用者说）。
-2. 在这个提交上跑完整的 CI 矩阵（`gh workflow run ci.yml`）和发布工作流的试跑（`gh workflow run release.yml`，什么都不发布）。
-3. 把 `CHANGELOG.md` 里 `## [0.2.0] - unreleased` 改成发布日期，提交、推送，等这次提交的 CI 通过。
+1. 提交、推送这次准备。（做了：`3ced366`、`fbd2d1f`。）
+2. 在这个提交上跑完整的 CI 矩阵（`gh workflow run ci.yml`）和发布工作流的试跑（`gh workflow run release.yml`，什么都不发布）。（做了，都通过，见上表。）
+3. 把 `CHANGELOG.md` 里 `## [0.2.0] - unreleased` 改成发布日期，提交、推送，等这次提交的 CI 通过。（2026-12-15 填好，使用者说"填今天的日期并推送"。）
 4. ⛔ 使用者打标签并推送：`git tag v0.2.0`，`git push origin v0.2.0`。
 5. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。
 6. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍。
