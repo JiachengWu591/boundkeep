@@ -37,11 +37,17 @@ dependencies = [
 
 [project.optional-dependencies]
 anthropic = []  # no Anthropic adapter yet (it comes with its own X6 step); empty until then
-# boundkeep web (M5, spec revision 65): the read-only log viewer; nothing else imports these
+# boundkeep web: the read-only log viewer (M5, spec revision 65) and, with --control, the console
+# (M6, revision 70); nothing else imports these
 web = [
   "starlette>=1.10",
   "uvicorn>=0.56",
 ]
+
+[project.urls]
+Repository = "https://github.com/JiachengWu591/boundkeep"
+Changelog = "https://github.com/JiachengWu591/boundkeep/blob/main/CHANGELOG.md"
+Issues = "https://github.com/JiachengWu591/boundkeep/issues"
 
 [project.scripts]
 boundkeep = "boundkeep.cli:main"

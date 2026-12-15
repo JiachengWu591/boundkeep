@@ -230,9 +230,12 @@ class Check:
         tools = self.root / "pipx-tool"
         self.run([self.python, "-m", "venv", str(tools)])
         self.run([exe(tools, "python"), "-m", "pip", "install", "-q", "pipx"], timeout=900)
+        # the backend is named: else pipx first runs any uv it finds on PATH, and where that is a
+        # version manager's shim (mise) it never returns in this environment (2026-12-15)
         self.env.update(
-            PIPX_HOME=str(self.root / "pipx-home"), PIPX_BIN_DIR=str(self.root / "pipx-bin")
-        )
+            PIPX_HOME=str(self.root / "pipx-home"), PIPX_BIN_DIR=str(self.root / "pipx-bin"),
+            PIPX_DEFAULT_BACKEND="pip",
+        )  # fmt: skip
         self.run([exe(tools, "python"), "-m", "pipx", "install", str(self.wheel)], timeout=900)
         shown = self.run([str(Path(self.env["PIPX_BIN_DIR"]) / ("boundkeep.exe" if WINDOWS else "boundkeep")),
                           "--version"]).stdout.decode().strip()  # fmt: skip

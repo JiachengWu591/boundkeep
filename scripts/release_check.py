@@ -15,7 +15,7 @@ What must hold, or the exit code is 1 and nothing is published:
    the two policies, README, LICENSE, CHANGELOG and pyproject and nothing from ``eval/``,
    ``tests/``, ``docs/``, ``scripts/`` or ``.github/`` (the evaluation data and run records stay
    in the repository); the wheel has the package with the default policy, the PowerShell parser
-   helper and the web viewer's files, and its metadata and ``__version__`` name the version.
+   helper and the web pages' files, and its metadata and ``__version__`` name the version.
 
 Prints the version and whether it is a pre-release; with ``GITHUB_OUTPUT`` set, also writes
 ``version=`` and ``prerelease=`` there. Reads only the repository and ``--dist``; no network.
@@ -61,6 +61,10 @@ WHEEL_REQUIRED = (
     "boundkeep/normalize/pshelper.ps1",
     "boundkeep/web/static/index.html",
     "boundkeep/web/static/app.js",
+    "boundkeep/web/static/app.css",
+    "boundkeep/web/static/shown.js",
+    "boundkeep/web/static/control.html",
+    "boundkeep/web/static/control.js",
     "boundkeep/py.typed",
 )
 # names that must be in neither file: secrets, sealed samples, records of LLM runs
