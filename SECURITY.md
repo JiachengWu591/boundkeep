@@ -29,6 +29,7 @@ In scope, for the shipped policies:
 - the gate failing open: an error, timeout or malformed input that ends in allow;
 - secrets or file contents leaving the machine (LLM requests) or reaching the audit log unredacted, beyond what `docs/privacy.md` describes;
 - the web viewer (`boundkeep web`) answering another origin, another host name or a request without its session;
+- the web console (`boundkeep web --control`) approving a call or changing the policy without the code typed into its terminal, or staying unlocked after something that `docs/web.md` says locks it;
 - another local user being able to talk to the daemon's pipe or socket.
 
 Out of scope:

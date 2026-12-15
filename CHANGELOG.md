@@ -4,6 +4,23 @@ All notable changes to boundkeep are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.2.0] - unreleased
+
+The web console: answer Claude Code's questions and add policy rules on a local page. It is off unless you turn it on. The shipped policies are those of 0.1.0, and a policy written for 0.1.0 works as it is; the format only gains two optional keys.
+
+### Upgrading from 0.1.0
+
+1. Close your Claude Code sessions and stop `boundkeep serve` and `boundkeep web` (Ctrl+C) **first**. On Windows a running `boundkeep` keeps its own program file open: the upgrade then stops half-way, boundkeep does not start, and its hooks block every tool call. If that happened, stop the daemon and install again.
+2. `pip install -U boundkeep` (or `pipx upgrade boundkeep`).
+3. Run `boundkeep init` again wherever you ran it, with the same options: the hook client's files are new, and `boundkeep doctor` reports them as changed until you do. Your policy file is left as it is. Add `--web-approval` if you want to answer questions on the web page.
+4. Start `boundkeep serve` again and run `boundkeep doctor`.
+
+### Supported
+
+- As in 0.1.0: Windows 11 (native) with the Claude Code VS Code extension and the interactive CLI, PowerShell as the shell tool. The web console passed a manual acceptance in both on 2026-12-14 (Claude Code 2.1.346 and 2.1.335, `docs/manual-acceptance-m6.md`).
+- Python 3.11 or later. The full test suite has passed in CI on Windows with Python 3.11, 3.12 and 3.13; later versions have not been tested.
+- LLM backends: no change.
+
 ### Added
 
 - **Web console** (optional, off by default): `boundkeep web --control` lets you answer Claude Code's confirmation dialogs on a local page and add policy rules there. It needs `boundkeep init --web-approval` (a PermissionRequest hook, and a PostToolUse hook for every tool), a person at a terminal, and the running daemon; codes shown on the page are typed into that terminal. A browser or desktop tool used in any session that has the hooks locks it, and so does a tool call that boundkeep cannot read; an MCP tool it does not know, or one that can use a terminal, locks it until you type a new code. Open it in a browser that no agent has driven. It does not cover `claude -p`. See `docs/web.md` section 5 and `docs/web-threat-model.md`.
@@ -21,6 +38,12 @@ All notable changes to boundkeep are recorded here. The format follows [Keep a C
 
 - A policy rule with the name of a built-in rule (`protect-guard-code` and others) no longer replaces it. In 0.1.0 such a rule, whatever it said, turned the protection of boundkeep's own files from deny into ask. The default policies do not use these names; `boundkeep policy` now refuses them and `boundkeep doctor` asks you to rename such a rule.
 - The audit log no longer mistakes text that ends with a NUL, digits and a NUL for its own "truncated" mark.
+- The package's page on PyPI links to the repository, the changelog and the issues.
+
+### Known limitations
+
+- Those of 0.1.0 still hold: boundkeep is not a sandbox; Claude Code's confirmation box does not show boundkeep's reason (the web console does); without an LLM backend every gray-area call asks you; a shell command larger than 32 KiB is denied without being checked.
+- The web console is claimed for Windows only, like the rest. A session in a folder without boundkeep's hooks, or another program that drives your browser, cannot lock it: do not let an agent use a browser while the console runs (`docs/web-threat-model.md`).
 
 ## [0.1.0] - 2026-12-11
 

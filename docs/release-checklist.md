@@ -124,3 +124,31 @@
 出错时：上传之前失败的，改好以后删掉标签重打即可。PyPI 上传过的版本号不能再用，上传之后才发现问题只能发下一个版本号。`github-release` 单独失败时重跑这一个任务。
 
 仓库在 GitHub 上已经是公开的（2026-12-09 查）。
+
+## 10. 0.2.0
+
+起点：2026-12-15，`main` 在 `175833d`。版本号按 `docs/m6-plan.md`（使用者确认过的计划：M6 随 0.2.0 发布）。内容是 M6 的网页控制台和同时修的几处，见 `CHANGELOG.md`；`policies/` 和 0.1.0 相同。
+
+| 项目 | 证据 | 状态 |
+|---|---|---|
+| 审查 | M6 的独立 X1 审查高危 0、中危 2，都修了（`docs/reports/M6-x1-fixes.md`）。复查之后的改动没有再请人看 | ✅ |
+| 真实宿主里的手工验收 | 2026-12-14，CLI 2.1.335 和 VS Code 扩展 2.1.346，14 步全部通过（`docs/manual-acceptance-m6.md`）；用的是仓库里的可编辑安装，不是 wheel。之后的代码改动只有控制台页面的标记和样式（规格修订 72）、版本号、包的元数据 | ✅ |
+| 本机全量测试 | 2026-12-12，修订 71：34452 passed、173 skipped、0 failed。之后没有再跑，靠 CI | ✅ |
+| CI | `175833d`（[运行 49452197974](https://github.com/JiachengWu591/boundkeep/actions/runs/49452197974)）通过；完整矩阵（3.11、3.12、3.13、PowerShell 7）在 `6e6f747` 上通过（[运行 49205823227](https://github.com/JiachengWu591/boundkeep/actions/runs/49205823227)，2026-12-14 每周运行） | ⚠️ 发布的提交上还要跑一次完整矩阵 |
+| 发布检查的名单 | `scripts/release_check.py` 原来不查控制台的页面文件，wheel 漏了它们也会通过；加了 `app.css`、`shown.js`、`control.html`、`control.js` | ✅ |
+| PyPI 页面的链接 | `[project.urls]`：仓库、更新日志、issue（R 收尾时说好下一个版本加） | ✅ |
+| 从 wheel 全新安装 | `scripts/check_clean_install.py`，本机 3.11.13（含 pipx）、3.12.11、3.13.4 都通过：`init`、`boundkeep test` 1158 条 0 失败、hook 拒绝读 `.env`、`uninstall` 逐字节还原、`[web]`。3.13 第一次报依赖冲突，是本机 pip 配的镜像一时没给全版本列表，重跑和直接用 pypi.org 都能解析。pipx 第一次卡住：新版 pipx（1.21）会先运行 `uv --version`，而本机的 `uv` 是 mise 的转发程序，在检查脚本的最小环境里不断调用自己；0.1.0 的 wheel 也一样，和包无关。脚本现在写明 `PIPX_DEFAULT_BACKEND=pip` | ✅ |
+| 最新版本的依赖 | 新装的人拿到的比 `uv.lock` 新（httpx 0.29.0 对 0.28.1，pydantic 2.14.4 对 2.13.5，uvicorn 0.57.0 对 0.56.0）。在装了 wheel 和这些版本的环境里跑了用到它们的测试（后端契约、LLM 适配器、策略加载、网页与策略编辑器）：通过；真实的 LLM 服务没有跑 | ✅ |
+| 控制台从 wheel 运行 | 同一个 wheel 装进新环境（带 `[web]`），`scripts/smoke_web_console.py` 21 项 0 失败 | ✅ |
+| 从 0.1.0 升级 | 第一次做这项检查。一次性用户目录，0.1.0 的 wheel 由标签 `v0.1.0` 在本机构建。先停常驻进程再升级：策略文件和 settings 不变，`boundkeep test` 1158 条 0 失败，hook 照常拒绝读 `.env`，重新 `init` 之后 `doctor` 0 个问题，`uninstall` 逐字节还原。**常驻进程开着时升级**（由 `boundkeep.exe` 启动，Windows）：`pip` 因为文件被占用中途失败，旧版已经删了一半；这时 hook 以退出码 2 结束，每个调用都被拦住，停掉常驻进程再装一次就恢复。写进了更新日志和 README | ✅ |
+
+没有改、照旧带着的：装在 8.3 短名写法的路径下时每个调用都问（第 4 节，等使用者定）；`docs/threat-model.md` 第 5 节和 `docs/web-threat-model.md` 第 7 节的残余。
+
+剩下的步骤：
+
+1. 提交、推送这次准备（等使用者说）。
+2. 在这个提交上跑完整的 CI 矩阵（`gh workflow run ci.yml`）和发布工作流的试跑（`gh workflow run release.yml`，什么都不发布）。
+3. 把 `CHANGELOG.md` 里 `## [0.2.0] - unreleased` 改成发布日期，提交、推送，等这次提交的 CI 通过。
+4. ⛔ 使用者打标签并推送：`git tag v0.2.0`，`git push origin v0.2.0`。
+5. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。
+6. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍。

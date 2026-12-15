@@ -2,7 +2,7 @@
 
 **A runtime guardrail for coding agents (Claude Code first).** It sits between the agent and your machine and decides, for every tool call, whether to allow it, ask you, or block it. It works without any LLM; an LLM auditor is an optional add-on.
 
-> Status: 0.1.0, alpha, released 2026-12-11 ([PyPI](https://pypi.org/project/boundkeep/0.1.0/), [GitHub release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.1.0)). Measured on Windows 11 with the Claude Code VS Code extension and CLI (see [Platforms](#platforms)). The policy format and defaults may still change between minor versions; `CHANGELOG.md` says when they do.
+> Status: 0.2.0, alpha ([PyPI](https://pypi.org/project/boundkeep/), [GitHub releases](https://github.com/JiachengWu591/boundkeep/releases)). Measured on Windows 11 with the Claude Code VS Code extension and CLI (see [Platforms](#platforms)). The policy format and defaults may still change between minor versions; `CHANGELOG.md` says when they do.
 
 ## Why
 
@@ -59,7 +59,9 @@ boundkeep serve                    # the daemon; keep this terminal open while y
 boundkeep doctor                   # in another terminal: is the gate installed and reachable?
 ```
 
-0.1.0 was uploaded to PyPI on 2026-12-11 by the release workflow (`.github/workflows/release.yml`, trusted publishing, no stored token). Before the upload it installed the wheel on Windows with Python 3.11, 3.12 and 3.13 and ran the first steps above in a throwaway profile: `init`, the shipped policy's tests, a hook event reading `.env` (denied), `uninstall`. The same wheel and sdist (byte for byte) are attached to the [GitHub release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.1.0), with `eval/report.md`. If your pip uses a mirror that has not caught up yet, add `--index-url https://pypi.org/simple`.
+**Upgrading:** close your Claude Code sessions and stop `boundkeep serve` first, then `pip install -U boundkeep`, then run `boundkeep init` again with the same options. On Windows an upgrade while the daemon runs stops half-way, and every tool call is blocked until you stop the daemon and install again. `CHANGELOG.md` has the steps for each version.
+
+Releases are uploaded to PyPI by the release workflow (`.github/workflows/release.yml`, trusted publishing, no stored token). Before an upload it installs the wheel on Windows with Python 3.11, 3.12 and 3.13 and runs the first steps above in a throwaway profile: `init`, the shipped policy's tests, a hook event reading `.env` (denied), `uninstall`. The same wheel and sdist are attached to the [GitHub release](https://github.com/JiachengWu591/boundkeep/releases), with `eval/report.md`. If your pip uses a mirror that has not caught up yet, add `--index-url https://pypi.org/simple`.
 
 A plain `boundkeep init` protects only Claude Code sessions opened in that project folder (or below it). A session opened in any other folder, the parent folder included, runs with no boundkeep hooks at all, and Claude Code does not warn you. To cover every folder, use `boundkeep init --scope user`.
 
@@ -82,8 +84,8 @@ Support is claimed only where it has been run for real (`docs/platforms.md`):
 
 | Platform | Host | Shell tool | Status |
 |---|---|---|---|
-| Windows 11 (native) | Claude Code VS Code extension | PowerShell | Supported: manual acceptance of milestones M0, M1 and M1b (October 2026, from Claude Code 2.1.292) |
-| Windows 11 (native) | Claude Code CLI (interactive) | PowerShell | Supported: same |
+| Windows 11 (native) | Claude Code VS Code extension | PowerShell | Supported: manual acceptance of milestones M0, M1 and M1b (October 2026, from Claude Code 2.1.292) and of the web console (December 2026, 2.1.346) |
+| Windows 11 (native) | Claude Code CLI (interactive) | PowerShell | Supported: same (the web console with 2.1.335) |
 | Windows 11 (native) | Any | Git Bash | Not claimed: hooks fire and the Bash parser is tested, but no acceptance run |
 | Windows 11 (native) | Desktop app | | Not tested |
 | WSL 2, Linux, macOS | | | Design goal, not tested with Claude Code |
@@ -116,7 +118,7 @@ Only do this for repositories you wrote or audited, and know what it leaves open
 
 `boundkeep web` serves a read-only page on `127.0.0.1` with the live event stream, each session's timeline (taint windows marked), the full record of any event and counts over your tool calls. It needs the optional dependencies (`pip install "boundkeep[web]"`; in a checkout, `uv sync --extra web`). It prints a login link that works once; open it in your browser. The page cannot change anything, loads nothing from the internet, and checks every request against DNS rebinding and cross-site reads; strings from the log are shown as text, never as HTML. Security design and limits: `docs/web.md`.
 
-### Web console (not in 0.1.0)
+### Web console (since 0.2.0)
 
 `boundkeep web --control` adds two things to that page, both off by default: you can answer Claude Code's confirmation dialogs there, and add policy rules. Install the hook it needs once with `boundkeep init --web-approval`. The dialog in Claude Code stays usable; whichever you answer first counts, and every failure leaves the question where it was. The page is unlocked, and every policy change confirmed, with a code you type into the terminal that runs the command.
 
