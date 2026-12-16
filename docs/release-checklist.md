@@ -156,4 +156,4 @@
 
 发布之后查到的：
 
-- `doctor` 可能一直卡住（0.1.0 就有；**发布之后已修**，规格修订 73，随下一个版本发布）：它给 `claude --version` 和 `git` 定了 20 秒时限，到时只结束直接启动的程序；那个程序是转发程序（mise 的 shim、npm 的 `claude.cmd`）而它的子进程还占着输出时，Windows 上 `subprocess.run` 会等到子进程自己结束。核对正式文件时遇到（一次性用户目录里 mise 的 `claude` 不返回），用替身复现：时限 20 秒，46 秒才返回，两个版本一样。闸门和常驻进程不受影响。修法：输出写进临时文件，不用管道；到时把整棵进程树结束掉（`src/boundkeep/childproc.py`）。同一个替身修后 22 秒返回。
+- `doctor` 可能一直卡住（0.1.0 就有；**发布之后已修**，规格修订 73，随下一个版本发布）：它给 `claude --version` 和 `git` 定了 20 秒时限，到时只结束直接启动的程序；那个程序是转发程序（mise 的 shim、npm 的 `claude.cmd`）而它的子进程还占着输出时，Windows 上 `subprocess.run` 会等到子进程自己结束。核对正式文件时遇到（一次性用户目录里 mise 的 `claude` 不返回），用替身复现：时限 20 秒，46 秒才返回，两个版本一样。闸门和常驻进程不受影响。修法：输出写进临时文件，不用管道；到时把整棵进程树结束掉（`src/boundkeep/childproc.py`）。同一个替身修后 22 秒返回。修复在 `d17782a`，CI [运行 49837081554](https://github.com/JiachengWu591/boundkeep/actions/runs/49837081554) 通过（`ee0f5ce`，Windows，Python 3.12）。
