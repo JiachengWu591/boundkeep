@@ -25,7 +25,6 @@ import ntpath
 import os
 import posixpath
 import re
-import signal
 import subprocess
 import threading
 import time
@@ -33,7 +32,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import IO, Any, Final, Literal
 
-from boundkeep import ownhook, paths
+from boundkeep import childproc, ownhook, paths
 from boundkeep.ownhook import ALL_SUBCOMMANDS, OPTIONAL_SUBCOMMANDS, SUBCOMMANDS, is_own_hook
 from boundkeep.settings_io import SettingsError, load_settings, write_atomic
 
@@ -1275,31 +1274,6 @@ def _feed(stream: IO[bytes], data: bytes) -> None:
         stream.close()
 
 
-def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
-    """Kill the hook and the processes it started, best effort, without touching its pipes."""
-    if os.name == "nt":
-        taskkill = os.path.join(
-            os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32", "taskkill.exe"
-        )
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(  # noqa: S603  # fixed system tool, no shell, our own pid
-                [taskkill, "/T", "/F", "/PID", str(proc.pid)],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-                check=False,
-                shell=False,
-            )
-    else:  # pragma: no cover  # POSIX is a design goal, not yet exercised (spec 5.1)
-        killpg = getattr(os, "killpg", None)
-        if killpg is not None:
-            with contextlib.suppress(OSError):
-                killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-    with contextlib.suppress(OSError):
-        proc.kill()
-
-
 def _captured(pump: _Pump, env: Mapping[str, str]) -> bytes:
     """What the pump collected. When the capture limit cut the stream, drop the last bytes too:
     an environment value cut in half by the limit could not be recognized by ``_scrub``."""
@@ -1336,7 +1310,7 @@ def _launch(
         problem = f"cannot launch ({type(exc).__name__}: {_excerpt(str(reason).encode(), env)})"
         return None, b"", b"", problem
     if proc.stdin is None or proc.stdout is None or proc.stderr is None:  # pragma: no cover
-        _kill_tree(proc)
+        childproc.kill_tree(proc)
         return None, b"", b"", "cannot launch (no pipes)"
     pumps = (_Pump(proc.stdout), _Pump(proc.stderr))
     for pump in pumps:
@@ -1345,7 +1319,7 @@ def _launch(
     try:
         proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        _kill_tree(proc)
+        childproc.kill_tree(proc)
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=_REAP_S)
         deadline = time.monotonic() + _REAP_S

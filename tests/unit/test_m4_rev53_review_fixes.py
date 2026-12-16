@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import functools
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -886,11 +885,11 @@ def test_run_version_hands_an_ordinary_program_over_as_a_list(
 ) -> None:
     seen: list[Any] = []
 
-    def fake_run(argv: Any, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def fake_run(argv: Any, **kwargs: Any) -> tuple[int, bytes]:
         seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, b"1.2.3\n", b"")
+        return 0, b"1.2.3\n"
 
-    monkeypatch.setattr("boundkeep.doctor.subprocess.run", fake_run)
+    monkeypatch.setattr("boundkeep.doctor.childproc.run_limited", fake_run)
     assert doctor._run_version("claude") == "1.2.3"
     assert seen == [["claude", "--version"]]
 

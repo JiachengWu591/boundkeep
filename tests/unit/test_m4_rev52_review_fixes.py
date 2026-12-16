@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import functools
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -676,8 +675,8 @@ def test_run_version_survives_a_directory_it_cannot_remove(
     monkeypatch.setattr(
         "boundkeep.doctor.tempfile.TemporaryDirectory", lambda **k: _Sticky(tmp_path, **k)
     )
-    done = subprocess.CompletedProcess(["x"], 0, b"9.9.9 (Claude Code)\n", b"")
-    monkeypatch.setattr("boundkeep.doctor.subprocess.run", lambda *a, **k: done)
+    done = (0, b"9.9.9 (Claude Code)\n")
+    monkeypatch.setattr("boundkeep.doctor.childproc.run_limited", lambda *a, **k: done)
     assert doctor._run_version("claude") == "9.9.9 (Claude Code)"
 
 

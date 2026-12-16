@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -70,10 +69,10 @@ def test_a_file_without_the_execute_bit_is_refused_on_posix(tmp_path: Path) -> N
 def test_an_old_python_is_refused(
     monkeypatch: pytest.MonkeyPatch, output: bytes, expected: str
 ) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.CompletedProcess(args=[], returncode=0, stdout=output, stderr=b"")
+    def fake_run(*args: object, **kwargs: object) -> tuple[int, bytes]:
+        return 0, output
 
-    monkeypatch.setattr(hookcmd.subprocess, "run", fake_run)
+    monkeypatch.setattr(hookcmd.childproc, "run_limited", fake_run)
     problems = hookcmd.interpreter_problems(BASE_PYTHON)
     assert any(expected in p and "3.11" in p for p in problems)
 
@@ -82,18 +81,18 @@ def test_an_old_python_is_refused(
 def test_something_that_is_not_python_is_refused(
     monkeypatch: pytest.MonkeyPatch, output: bytes
 ) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.CompletedProcess(args=[], returncode=1, stdout=output, stderr=b"")
+    def fake_run(*args: object, **kwargs: object) -> tuple[int, bytes]:
+        return 1, output
 
-    monkeypatch.setattr(hookcmd.subprocess, "run", fake_run)
+    monkeypatch.setattr(hookcmd.childproc, "run_limited", fake_run)
     assert any("did not behave like Python" in p for p in hookcmd.interpreter_problems(BASE_PYTHON))
 
 
 def test_an_interpreter_that_cannot_start_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def fake_run(*args: object, **kwargs: object) -> tuple[int, bytes]:
         raise OSError("EFTYPE")
 
-    monkeypatch.setattr(hookcmd.subprocess, "run", fake_run)
+    monkeypatch.setattr(hookcmd.childproc, "run_limited", fake_run)
     assert any("cannot be started" in p for p in hookcmd.interpreter_problems(BASE_PYTHON))
 
 

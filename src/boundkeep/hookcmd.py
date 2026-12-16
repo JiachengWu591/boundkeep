@@ -25,6 +25,7 @@ import sys
 from collections.abc import Sequence
 
 import boundkeep
+from boundkeep import childproc
 from boundkeep.install import HookCommand
 
 MIN_PYTHON = (3, 11)
@@ -108,18 +109,15 @@ def interpreter_problems(path: str, *, probe: bool = True) -> list[str]:
     if problems or not probe:
         return problems
     try:
-        result = subprocess.run(  # noqa: S603 - the path was validated above, no shell
-            [path, "-I", "-S", "-c", _PROBE],
-            capture_output=True,
-            timeout=_PROBE_TIMEOUT_S,
-            check=False,
+        code, out = childproc.run_limited(
+            [path, "-I", "-S", "-c", _PROBE], timeout_s=_PROBE_TIMEOUT_S
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return [f"it cannot be started ({type(exc).__name__})"]
     try:
-        major, minor = (int(x) for x in result.stdout.decode("ascii").split())
+        major, minor = (int(x) for x in out.decode("ascii").split())
     except (ValueError, UnicodeDecodeError):
-        return [f"it did not behave like Python (exit code {result.returncode})"]
+        return [f"it did not behave like Python (exit code {code})"]
     if (major, minor) < MIN_PYTHON:
         return [f"it is Python {major}.{minor}; boundkeep needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+"]
     return []

@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from boundkeep import (
+    childproc,
     claude_settings,
     console,
     fsperm,
@@ -52,6 +53,7 @@ from boundkeep.session.store import SessionStore, SessionStoreError
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
 _PING_TIMEOUT_S = 3.0
+_PROGRAM_TIMEOUT_S = 20.0  # for ``claude --version`` and each question to git
 _MAX_CLAUDE_JSON_BYTES = 32 * 1024 * 1024
 
 
@@ -1107,7 +1109,7 @@ _PLAIN_ARGUMENT = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def _command_line(executable: str, args: list[str], env: dict[str, str]) -> list[str] | str:
-    """What to hand ``subprocess.run`` so that ``executable`` itself runs.
+    """What to hand ``childproc.run_limited`` so that ``executable`` itself runs.
 
     A ``.cmd`` or ``.bat`` on Windows is run by cmd, which reads the command line as its own
     syntax. Python quotes a path only when it has a space, so cmd split
@@ -1138,18 +1140,16 @@ def _run_version(executable: str) -> str | None:
             # ``claude.cmd`` runs ``node``, and cmd looks in the current directory first (revision
             # 51, review R50-5 of revision 50: a planted node.cmd ran, measured)
             env = _child_env()
-            result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
+            code, out = childproc.run_limited(
                 _command_line(executable, ["--version"], env),
-                capture_output=True,
-                timeout=20,
-                check=False,
+                timeout_s=_PROGRAM_TIMEOUT_S,
                 cwd=empty,
                 env=env,
             )
     except (OSError, subprocess.SubprocessError):
         return None
-    text = result.stdout.decode("utf-8", "replace").strip()
-    return text.splitlines()[0] if result.returncode == 0 and text else None
+    text = out.decode("utf-8", "replace").strip()
+    return text.splitlines()[0] if code == 0 and text else None
 
 
 def check_claude_code() -> list[Check]:
@@ -1295,15 +1295,10 @@ def _ask_git(args: list[str]) -> tuple[int, str] | None:
 
 def _run_git(git: str, args: list[str], cwd: str, env: dict[str, str]) -> tuple[int, str]:
     env = dict(env)
-    result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-        _command_line(git, args, env),
-        capture_output=True,
-        timeout=20,
-        check=False,
-        cwd=cwd,
-        env=env,
+    code, out = childproc.run_limited(
+        _command_line(git, args, env), timeout_s=_PROGRAM_TIMEOUT_S, cwd=cwd, env=env
     )
-    return result.returncode, result.stdout.decode("utf-8", "replace")
+    return code, out.decode("utf-8", "replace")
 
 
 def _safe_bare_value(answer: tuple[int, str]) -> str | None:
