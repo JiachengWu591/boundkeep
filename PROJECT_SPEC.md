@@ -761,7 +761,8 @@
 >   - §11 其余：相似字符按"不是明显不同的就点名"，工作目录也查，终端里列规则时用同一套（MC-4）；从上级目录递归读也碰得到控制台密钥，拒绝（MC-5）；回滚时终端里列出撤掉的规则全文（MC-7）；页面令牌会留在浏览器的历史记录里（MC-8）；策略锁的报错写出锁文件（MC-10）。
 > - **M6 的手工验收**（2026-12-14，`docs/manual-acceptance-m6.md`）：真实的 Claude Code 里 14 步全部通过（CLI 2.1.335，VS Code 扩展 2.1.346）：页面上的批准与拒绝、在确认框里先回答、等满 590 秒、像密钥的命令只走终端、没认出来的 MCP 工具先锁上、浏览器类工具锁死、写策略与逐字节撤回。查到一处不好用的：写策略的码显示在页面最上方，页面不会滚过去（修订 72 改了，见下一条）。
 > - **规格修订 72**（2026-12-14，使用者对手工验收查到的那一处说"修"）：§11"码"：控制台页面上锁的状态、码和提示固定在窗口最上方。原来它们在页面开头，从策略页下方点"Write it…"时，码和所有提示（提议格式不对、写好了、码作废）都在屏幕外。判决、锁和接口不变。
-> - **准备发布 0.2.0**（2026-12-15）：内容是 M6 的网页控制台和同时修的几处（`CHANGELOG.md`），进度在 `docs/release-checklist.md` 第 10 节。发布动作由使用者做。
+> - **0.2.0 已发布**（2026-12-15，标签 `v0.2.0`）：内容是 M6 的网页控制台和同时修的几处（`CHANGELOG.md`），证据在 `docs/release-checklist.md` 第 10 节。
+> - **规格修订 73**（2026-12-15，核对 0.2.0 的正式文件时查到的，使用者说"修"）：§8.1 里讲 `doctor` 运行 `claude`、`git` 的那几条：时限对整棵进程树有效，不再因为子进程占着输出一直等。判决不变。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
 ---
@@ -1617,6 +1618,7 @@ tests: [ ... ]         # 测试用例，格式与 §8 的 tests 相同（至多 
        - 临时目录删不掉时（`claude` 留下一个还在运行的子进程，工作目录在那里），不算运行失败，照样报版本；那个目录留在临时目录里。修订 51 报"does not run"。
        - 临时目录的路径带 `;` 时不问 git，只作说明：git 按 `;` 拆 `GIT_CEILING_DIRECTORIES`，挡不住向上找，复审量到找到了外面的仓库。
        - 修订 53（修订 52 的复审 R52-11）：Windows 上要运行的 `git`、`claude` 是 `.cmd` 或 `.bat` 时，`doctor` 自己启动 `%SystemRoot%\System32\cmd.exe /d /v:off /s /c ""%变量%" 参数"`，路径放在子进程环境的一个变量里。原来把路径交给 Python，路径里没有空格时 Python 不加引号，cmd 在 `;`、`,`、`=`、`(`、`&` 处把它拆开：修订 52 找到了目录名带 `;` 的 `claude.cmd`，运行的却是上一层的 `tools.cmd`，报出来的版本也是它的（别的四个字符修订 51 就这样）。只加引号还不够：路径里的 `%名字%` 在引号里照样被 cmd 展开（实测运行了展开之后那个目录里的程序），放进变量之后展开只做一次。量过 17 种字符（`& , = ^ ( ) ; 空格 %OS% ! % && ' @ + [ ~`），运行的都是找到的那个文件。`/d` 不运行注册表里的 AutoRun 命令。
+       - 修订 73：`doctor` 运行 `claude`、`git` 和 `init` 探测解释器时，时限对整棵进程树有效。输出写进临时文件，不用管道；到时限时把程序和它启动的进程一起结束；标准输入是空的。原来用 `subprocess.run(capture_output=True, timeout=…)`：到时限只结束直接启动的程序，Windows 上再等管道关上，`claude` 是转发程序（mise 的 shim、npm 的 `claude.cmd`）而子进程不退出时，`doctor` 一直不返回（0.1.0、0.2.0 都这样；替身实测时限 20 秒，46 秒才返回）。程序自己结束了、留下的子进程还占着输出时也不等，那个子进程不动。
      - **`git grep -O`**：`-O`、`-O程序`（紧贴）带 `exec`，灰色，和 `--open-files-in-pager` 一样。
      - **长选项的缩写**：会运行命令的长选项（`--exec`、`--upload-pack`、`--receive-pack`、`--ext-diff`、`--open-files-in-pager`、`--exec-path`）的任何前缀（至少 `--` 加两个字符）都按那个选项判。git 接受不含糊的缩写，哪些不含糊随子命令而变，所以前缀一律算。
      - **近亲**：`docker` / `podman` 的 `restart`、`deploy`（`stack deploy`），`service update`、`plugin install`（按组判；表里按一个词收 `update`、`install`）；`podman` 的 `unshare`、`play`，组名加上 `pod`、`kube`、`healthcheck`（`podman pod start`、`podman kube play`、`podman healthcheck run` 的子命令是后一个词）。修订 49 再补几个（复审 R48-11 点了名，它们会做什么是按文档推的）：`docker debug`（进容器开 shell）、`podman auto-update`（拉新镜像并重启，带联网）、`podman container runlabel`（在主机上运行镜像标签里写的命令；表里按一个词收 `runlabel`）、`docker extension install`、`docker extension update`（按组判，同 `plugin install`），组名加上 `farm`、`extension`、`model`（`podman farm build`、`docker model run` 的子命令是后一个词）。`systemctl` 的选项表加上带值的 `-C`、`--capsule`。`podman system service`（开一个 API 端口）仍没有结论。`dnf` / `yum` 的别名与近义：`in`、`up`、`rei`、`dg`、`localinstall`、`builddep`、`build-dep`、`swap`、`module`、`group`、`shell`、`history`、`system-upgrade`、`offline-upgrade`、`offline-distrosync`、`debuginfo-install`。`apt` 家族的 `satisfy`、`build-dep`、`dselect-upgrade`、`safe-upgrade`，`source` 带 `-b` / `--compile` / `--build` 时。`brew` 的 `test`、`postinstall`、`prof`、`debugger`、`alias`、`services`、`test-bot`、`install-bundler-gems`、`vendor-gems`。它们都带 `exec`，表取自这些名单，所以跟着变。
@@ -2150,6 +2152,7 @@ boundkeep/
 │   ├── ownhook.py               # 在 settings 里认出 boundkeep 自己的 hook 条目（仅标准库）
 │   ├── paths.py                 # boundkeep 自己的文件放哪（BOUNDKEEP_HOME）
 │   ├── hookcmd.py               # 选择并校验 hook 要启动的解释器
+│   ├── childproc.py             # 有时限地运行别的程序，到时连子进程一起结束
 │   ├── install.py、settings_io.py、claude_settings.py   # settings 读写、合并与移除条目、自检、安装清单
 │   ├── doctor.py、console.py    # 检查项；UTF-8 安全的控制台输出
 │   ├── fsperm.py                # 目录与文件的私有性检查（POSIX 模式位 / Windows ACL）

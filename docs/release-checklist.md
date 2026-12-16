@@ -2,7 +2,7 @@
 
 依据：`IMPLEMENTATION_PROMPTS.md` 的 R 一节、`PROJECT_SPEC.md` §14（R 一行）、§15、§17。这份清单在发布之前逐项勾选，每一项附证据（提交、报告、CI 运行的链接）。
 
-> 结果：0.1.0 已于 2026-12-11 发布（第 9 节第 7 项）。R 的收尾记录在 `docs/reports/R-closeout.md`。
+> 结果：0.1.0 已于 2026-12-11 发布（第 9 节第 7 项），0.2.0 已于 2026-12-15 发布（第 10 节）。R 的收尾记录在 `docs/reports/R-closeout.md`。
 
 起点：2026-12-08，`main` 在 `71e9737`（标签 `m5-done`）。状态记号：✅ 已有、⚠️ 有但还差一步、❌ 没有、⛔ 只能由使用者做。
 
@@ -149,7 +149,11 @@
 
 1. 提交、推送这次准备。（做了：`3ced366`、`fbd2d1f`。）
 2. 在这个提交上跑完整的 CI 矩阵（`gh workflow run ci.yml`）和发布工作流的试跑（`gh workflow run release.yml`，什么都不发布）。（做了，都通过，见上表。）
-3. 把 `CHANGELOG.md` 里 `## [0.2.0] - unreleased` 改成发布日期，提交、推送，等这次提交的 CI 通过。（2026-12-15 填好，使用者说"填今天的日期并推送"。）
-4. ⛔ 使用者打标签并推送：`git tag v0.2.0`，`git push origin v0.2.0`。
-5. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。
-6. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍。
+3. 把 `CHANGELOG.md` 里 `## [0.2.0] - unreleased` 改成发布日期，提交、推送，等这次提交的 CI 通过。（2026-12-15 填好，使用者说"填今天的日期并推送"；`e06c121`，[运行 49585628141](https://github.com/JiachengWu591/boundkeep/actions/runs/49585628141)通过。）
+4. ⛔ 使用者打标签并推送：`git tag v0.2.0`，`git push origin v0.2.0`。（做了：`v0.2.0` 指向 `e06c121`。）
+5. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。（做了；[发布运行 49720860365](https://github.com/JiachengWu591/boundkeep/actions/runs/49720860365)的六个任务都一次通过，2026-12-16 04:59 UTC 上传，当地时间是 2026-12-15。）
+6. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍。（做了：[PyPI 0.2.0](https://pypi.org/project/boundkeep/0.2.0/) 和 [GitHub Release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.2.0) 的 wheel（829356 字节，SHA-256 `ff1224e1…`）、sdist（784573 字节，`fd834640…`）相同；附的评测报告就是标签上的 `eval/report.md`，说明就是更新日志的这一节；PyPI 页面上有仓库、更新日志、issue 的链接。从 pypi.org 取回的 wheel 在 3.12 上全新安装（含 pipx、`[web]`）通过；从 0.1.0 的正式 wheel 升级到 0.2.0 也通过，和第 10 节表里的结果相同）
+
+发布之后查到的：
+
+- `doctor` 可能一直卡住（0.1.0 就有；**发布之后已修**，规格修订 73，随下一个版本发布）：它给 `claude --version` 和 `git` 定了 20 秒时限，到时只结束直接启动的程序；那个程序是转发程序（mise 的 shim、npm 的 `claude.cmd`）而它的子进程还占着输出时，Windows 上 `subprocess.run` 会等到子进程自己结束。核对正式文件时遇到（一次性用户目录里 mise 的 `claude` 不返回），用替身复现：时限 20 秒，46 秒才返回，两个版本一样。闸门和常驻进程不受影响。修法：输出写进临时文件，不用管道；到时把整棵进程树结束掉（`src/boundkeep/childproc.py`）。同一个替身修后 22 秒返回。

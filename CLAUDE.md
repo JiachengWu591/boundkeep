@@ -1168,12 +1168,19 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
 - **控制台顶部固定，规格修订 72**（2026-12-14，使用者说"修"；只改了 `control.html`、`app.css`，脚本、锁和接口没动）：锁的状态、码和提示放进一个 `position: sticky` 的块，固定在窗口最上方，最多占窗口高度的七成。原来说好只让页面滚到码那里；先量了一遍，发现所有提示也在窗口外，所以换成固定。
   - 验证：新测试 2 条，在旧页面上都失败；变异 5 个全部抓到（第一轮"背景透明"存活，补了断言）；22 个 M5、M6 测试文件 1053 passed；`scripts/smoke_web_console.py` 21 项 0 失败；ruff 通过。全量没有跑（没有动 Python 代码），真实的 Claude Code 旁边没有再看过。
   - **教训：修"出现在看不到的地方"之前，先把这一页上会冒出来的东西都量一遍在不在窗口里：使用者只报了数字，量出来提示全都一样。量的时候问"那个位置实际画的是谁"（`elementFromPoint`），只看坐标看不出被盖住。**
-- **准备发布 0.2.0**（2026-12-15，使用者说"准备发布新版本"；清单 `docs/release-checklist.md` 第 10 节）：版本号按 `docs/m6-plan.md` 里确认过的计划；内容是 M6 和同时修的几处，`policies/` 和 0.1.0 相同。打标签、批准 `pypi` 环境由使用者做。
+- **0.2.0 已发布**（2026-12-15，使用者说"准备发布新版本"；清单 `docs/release-checklist.md` 第 10 节）：版本号按 `docs/m6-plan.md` 里确认过的计划；内容是 M6 和同时修的几处，`policies/` 和 0.1.0 相同。打标签、批准 `pypi` 环境由使用者做。
   - 改了：`__version__`；`[project.urls]`；`scripts/release_check.py` 的名单加控制台的页面文件（原来 wheel 漏了它们也会通过）；`scripts/check_clean_install.py` 写明 pipx 用 pip 后端；更新日志（含"从 0.1.0 升级"一节）、README、`SECURITY.md` 的范围加网页控制台。
   - 查了：三个 Python 版本从 wheel 全新安装、pipx；从 wheel 跑控制台冒烟 21 项 0 失败；用最新版本的依赖跑相关测试；**从 0.1.0 升级**（第一次查）：先停常驻进程再升级一切正常，重新 `init` 之后 `doctor` 0 个问题；常驻进程开着时 `pip` 中途失败，这时 hook 以退出码 2 结束，每个调用都被拦住，停掉再装一次就恢复。
-  - `fbd2d1f` 上的完整 CI 矩阵（[运行 49567847001](https://github.com/JiachengWu591/boundkeep/actions/runs/49567847001)）和发布工作流的试跑（[运行 49567862663](https://github.com/JiachengWu591/boundkeep/actions/runs/49567862663)）都通过；更新日志的日期填了 2026-12-15（使用者说"填今天的日期并推送"）。等填日期的提交的 CI 通过，使用者打 `v0.2.0` 并批准 `pypi` 环境。
+  - `fbd2d1f` 上的完整 CI 矩阵（[运行 49567847001](https://github.com/JiachengWu591/boundkeep/actions/runs/49567847001)）和发布工作流的试跑（[运行 49567862663](https://github.com/JiachengWu591/boundkeep/actions/runs/49567862663)）都通过；更新日志的日期填了 2026-12-15（使用者说"填今天的日期并推送"）。
+  - 使用者打了 `v0.2.0`（指向 `e06c121`，它的 CI 通过）并在 GitHub 上批准；[发布运行 49720860365](https://github.com/JiachengWu591/boundkeep/actions/runs/49720860365)六个任务都一次通过，2026-12-16 04:59 UTC 上传（当地 12-15）。PyPI 与 Release 的文件哈希相同；从 pypi.org 取回的正式文件：全新安装通过，从 0.1.0 的正式 wheel 升级到 0.2.0 也通过，和第 10 节表里的结果相同。
+  - 核对时查到：`doctor` 可能一直卡住（0.1.0 就有；规格修订 73 已修，见下一条）：它给 `claude --version` 和 `git` 定了 20 秒时限，到时只结束直接启动的程序；那个程序是转发程序（mise 的 shim、npm 的 `claude.cmd`）而它的子进程还占着输出时，Windows 上 `subprocess.run` 会等到子进程自己结束。核对正式文件时遇到（一次性用户目录里 mise 的 `claude` 不返回），用替身复现：时限 20 秒，46 秒才返回，两个版本一样。闸门和常驻进程不受影响。
+  - **教训：给子进程定时限时，要问"它的子进程呢"：Windows 上 `subprocess.run(capture_output=True, timeout=…)` 到时只杀直接的那个，再等管道关上，孙进程不退就一直等。测试替身要留一个占着输出的子进程。**
+  - **教训：请使用者批准时给的是哪个网页、要不要先登录，都写清楚：内置浏览器里没有登录 GitHub，页面打开了也没有"Review deployments"按钮，使用者问"为什么我没看到"。**
   - **教训：每次发版都要查一遍"从上一版升级"，连同使用者最可能做错的那一步（常驻进程没停）：全新安装的检查看不到它，0.1.0 的清单里也没有这一项。**
   - **教训：在一次性用户目录的最小环境里跑别人的工具之前，先想它会去调用什么：pipx 找 uv，本机的 uv 是 mise 的转发程序，在那个环境里不断调用自己，十几分钟积了几千个进程。检查卡住而没有 CPU、没有网络时，先看进程表；清理时只按命令行认自己引起的，使用者别的项目可能正在用同一个程序。**
+- **`doctor` 卡住的修复，规格修订 73**（2026-12-15，使用者说"修"；在 0.2.0 之后，更新日志记在 `Unreleased`）：新模块 `src/boundkeep/childproc.py`（`run_limited`、`kill_tree`，后者从 `install.py` 移来）；`doctor` 的 `_run_version`、`_run_git` 和 `hookcmd.interpreter_problems` 三处改用它。输出写临时文件，标准输入为空，到时限（或 Ctrl+C）先按进程树结束再返回；程序自己结束、留下的子进程不等也不动。
+  - 验证：新测试 `tests/unit/test_childproc.py` 11 条，换回旧写法时 7 条失败；变异 11 个抓到 10 个，剩下一个（正常结束后也去结束留下的子进程）在 Windows 上等于什么都没做，测不出来；改了 5 条替换 `subprocess.run` 的旧测试；经过这些代码的 41 个测试文件 6026 passed、8 skipped、0 failed；替身复现由 46 秒变成 22 秒；本机真实的 `claude --version`、git 照常。全量没有跑。
+  - 没有处理：进程树按父子关系找（`taskkill /T`），到时限那一刻刚启动的进程可能漏掉，不断调用自己的转发程序不保证清干净；要保证得用 Job 对象。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。

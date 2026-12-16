@@ -4,6 +4,10 @@ All notable changes to boundkeep are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Fixed
+
+- `boundkeep doctor` no longer hangs when `claude` or `git` is a wrapper (a version manager's shim, an npm `claude.cmd`) whose child does not end. Its limit of 20 seconds now holds for everything the program started; before, it waited for the child. `boundkeep init` runs the interpreter the same way when it checks it.
+
 ## [0.2.0] - 2026-12-15
 
 The web console: answer Claude Code's questions and add policy rules on a local page. It is off unless you turn it on. The shipped policies are those of 0.1.0, and a policy written for 0.1.0 works as it is; the format only gains two optional keys.
