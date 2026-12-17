@@ -2,7 +2,7 @@
 
 依据：`IMPLEMENTATION_PROMPTS.md` 的 R 一节、`PROJECT_SPEC.md` §14（R 一行）、§15、§17。这份清单在发布之前逐项勾选，每一项附证据（提交、报告、CI 运行的链接）。
 
-> 结果：0.1.0 已于 2026-12-11 发布（第 9 节第 7 项），0.2.0 已于 2026-12-15 发布（第 10 节）。R 的收尾记录在 `docs/reports/R-closeout.md`。
+> 结果：0.1.0 已于 2026-12-11 发布（第 9 节第 7 项），0.2.0 已于 2026-12-15 发布（第 10 节）。0.2.1 在准备（第 11 节）。R 的收尾记录在 `docs/reports/R-closeout.md`。
 
 起点：2026-12-08，`main` 在 `71e9737`（标签 `m5-done`）。状态记号：✅ 已有、⚠️ 有但还差一步、❌ 没有、⛔ 只能由使用者做。
 
@@ -157,3 +157,26 @@
 发布之后查到的：
 
 - `doctor` 可能一直卡住（0.1.0 就有；**发布之后已修**，规格修订 73，随下一个版本发布）：它给 `claude --version` 和 `git` 定了 20 秒时限，到时只结束直接启动的程序；那个程序是转发程序（mise 的 shim、npm 的 `claude.cmd`）而它的子进程还占着输出时，Windows 上 `subprocess.run` 会等到子进程自己结束。核对正式文件时遇到（一次性用户目录里 mise 的 `claude` 不返回），用替身复现：时限 20 秒，46 秒才返回，两个版本一样。闸门和常驻进程不受影响。修法：输出写进临时文件，不用管道；到时把整棵进程树结束掉（`src/boundkeep/childproc.py`）。同一个替身修后 22 秒返回。修复在 `d17782a`，CI [运行 49837081554](https://github.com/JiachengWu591/boundkeep/actions/runs/49837081554) 通过（`ee0f5ce`，Windows，Python 3.12）。
+
+## 11. 0.2.1
+
+起点：2026-12-17，`main` 在 `c024863`（使用者说"准备发布 0.2.1"）。内容是 0.2.0 之后的三件事：`doctor` 可能一直卡住的修复（规格修订 73）、`boundkeep log` 在 `audit-only` 下写出本来会怎样（规格修订 74）、中文使用说明和补全的英文 README。`policies/`、判决的代码、网页控制台和依赖都和 0.2.0 相同。
+
+| 项目 | 证据 | 状态 |
+|---|---|---|
+| 改了哪些产品代码 | `git diff v0.2.0`：`cli.py`（日志的文字输出）、`childproc.py`（新）、`doctor.py`、`hookcmd.py`、`install.py`（改用它）、版本号。没有另请人审查 | ✅ |
+| CI | `51b3543`（这些代码都在里面，[运行 50034501646](https://github.com/JiachengWu591/boundkeep/actions/runs/50034501646)）通过：Windows 四段 33918 passed、0 failed，只有 Python 3.12 | ✅（3.11、3.13 等发布提交上的完整矩阵） |
+| 本机测试 | 用到这次改动的 27 个测试文件 1939 passed、2 skipped；发布检查、两份 README、日志输出的 3 个文件 104 passed；ruff、mypy 通过。全量没有在本机跑，靠 CI | ✅ |
+| 发布检查 | 本机构建，`scripts/release_check.py --tag v0.2.1` 通过 | ✅ |
+| 许可证 | `scripts/check_licenses.py`：15 个运行时依赖都在允许的范围里，依赖没有变 | ✅ |
+| 从 wheel 全新安装 | `scripts/check_clean_install.py`，本机 3.11.13（含 pipx）、3.12.11、3.13.4 都一次通过 | ✅ |
+| 从 0.2.0 升级 | 一次性用户目录，旧版用 PyPI 上的正式 wheel。先停常驻进程再升级：策略文件和 settings 不变，`boundkeep test` 1158 条 0 失败，hook 照常拒绝读 `.env`；重新 `init` 之前 `doctor` 报包里的文件变了（版本号在 `__init__.py` 里），之后 0 个问题；`audit-only` 下日志写出 `would deny`；`uninstall` 逐字节还原。常驻进程开着时升级和上次一样：`pip` 中途失败，每个调用都被拦住，停掉再装一次就恢复 | ✅ |
+| 没有再做的 | 真实宿主里的手工验收、从 wheel 跑控制台冒烟：hook 客户端、常驻进程和控制台的代码都没有变 | — |
+
+剩下的步骤：
+
+1. 提交、推送这次准备。更新日志的日期直接填了 2026-12-17；当天没有打标签的话，先改日期。
+2. 在这个提交上跑完整的 CI 矩阵（`gh workflow run ci.yml`）和发布工作流的试跑（`gh workflow run release.yml`，什么都不发布）。
+3. ⛔ 使用者打标签并推送：`git tag v0.2.1`，`git push origin v0.2.1`。
+4. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。
+5. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍、升级一遍。

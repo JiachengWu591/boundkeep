@@ -4,7 +4,7 @@
 
 **编码 agent 的运行时护栏，先支持 Claude Code。** Claude Code 每次要运行命令、读写文件或访问网页之前，boundkeep 先看一遍，决定放行、问你，还是拦下。不需要任何 LLM 就能用；LLM 审计是可选的。
 
-> 状态：0.2.0，alpha 阶段（[PyPI](https://pypi.org/project/boundkeep/)、[GitHub Releases](https://github.com/JiachengWu591/boundkeep/releases)）。在 Windows 11 的 Claude Code（VS Code 扩展和 CLI）里实测过，见[支持的平台](#支持的平台)。
+> 状态：0.2.1，alpha 阶段（[PyPI](https://pypi.org/project/boundkeep/)、[GitHub Releases](https://github.com/JiachengWu591/boundkeep/releases)）。在 Windows 11 的 Claude Code（VS Code 扩展和 CLI）里实测过，见[支持的平台](#支持的平台)。
 
 - [它做什么](#它做什么)
 - [安装](#安装)

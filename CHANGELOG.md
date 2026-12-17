@@ -2,7 +2,17 @@
 
 All notable changes to boundkeep are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the policy format or the defaults; the entry says so when it does.
 
-## [Unreleased]
+## [0.2.1] - 2026-12-17
+
+A small release: a log that is readable in `audit-only` mode, a `doctor` that no longer hangs on a wrapped `claude` or `git`, and a user guide in Chinese. The shipped policies, the policy format and every decision are those of 0.2.0.
+
+### Upgrading from 0.2.0
+
+The same steps as before, in this order: close your Claude Code sessions and stop `boundkeep serve` and `boundkeep web` (Ctrl+C); `pip install -U boundkeep` (or `pipx upgrade boundkeep`); run `boundkeep init` again wherever you ran it, with the same options (until you do, `boundkeep doctor` reports the hook client's files as changed); start `boundkeep serve` and run `boundkeep doctor`. On Windows an upgrade while the daemon runs stops half-way, and every tool call is blocked until you stop the daemon and install again. Your policy file is left as it is.
+
+### Supported
+
+- As in 0.2.0: Windows 11 (native) with the Claude Code VS Code extension and the interactive CLI, PowerShell as the shell tool; Python 3.11 or later.
 
 ### Changed
 
