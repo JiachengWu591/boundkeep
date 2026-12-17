@@ -1191,10 +1191,12 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 验证：新测试 `tests/unit/test_cli_log_audit_only.py` 15 条，旧代码上 13 条失败（通过的 2 条测的是不该变的输出）；端到端测试加了一句断言；变异 8 个全部抓到。相关的 11 个测试文件 757 passed（含真实常驻进程的端到端测试），ruff、mypy 通过。全量在本机没有跑（只改了文字输出），由 CI 跑了，见下一条。
   - `51b3543` 的 CI（2026-12-17，[运行 50034501646](https://github.com/JiachengWu591/boundkeep/actions/runs/50034501646)）通过：Windows 四段合计 33918 passed、744 skipped、0 failed（另有 8 条 `machine_tables` 按设定不在 CI 上跑），比上一次多的 28 条正好是两个新测试文件，没有一条重跑；lint、依赖审计通过，评测冒烟 0 处不同。只有 Python 3.12；3.11、3.13 和 PowerShell 7 要等每周的运行。
   - Ubuntu（只供参考）第 2、3、4 段有 18、5、3 条失败，合计 26 条，都在上一次的 33 条里，没有新的；新测试 28 条在 Ubuntu 上也通过（不算支持）。少掉的 7 条不是修好了：6 条是上次辅助进程还没就绪的 PowerShell 旧测试，多两个测试文件又有 91 个文件换了段，这次轮到它们时没有失败；1 条（`test_m1c2_trust_cli.py` 的 `root`）上次在机器的根目录下找到了别的仓库（`/etc/skel/.nvm`），去问确认，这次没有，没查原因。
-- **准备发布 0.2.1**（2026-12-17，使用者说"准备发布 0.2.1"；清单 `docs/release-checklist.md` 第 11 节）：内容是修订 73、74 和两份使用说明；`policies/`、判决的代码、依赖都和 0.2.0 相同。打标签、批准 `pypi` 环境由使用者做。
+- **0.2.1 已发布**（2026-12-17，使用者说"准备发布 0.2.1"；清单 `docs/release-checklist.md` 第 11 节）：内容是修订 73、74 和两份使用说明；`policies/`、判决的代码、依赖都和 0.2.0 相同。打标签、批准 `pypi` 环境由使用者做。
   - 改了：`__version__`、更新日志（含升级步骤，日期填 2026-12-17）、两份 README 的状态行。
   - 查了：三个 Python 版本从 wheel 全新安装、pipx；从 PyPI 上的正式 0.2.0 升级；用到这次改动的 27 个测试文件 1939 passed；许可证、发布检查、ruff、mypy 通过。
-  - 没有做：发布的提交上的完整 CI 矩阵和发布工作流的试跑（要先推送）。
+  - `0746fbd` 上的完整 CI 矩阵（[运行 50058032360](https://github.com/JiachengWu591/boundkeep/actions/runs/50058032360)）和发布工作流的试跑（[运行 50058040620](https://github.com/JiachengWu591/boundkeep/actions/runs/50058040620)）都通过：Windows 的 3.11、3.12、3.13 各四段 0 失败。
+  - 使用者打了 `v0.2.1`（指向 `0746fbd`）并在 GitHub 上批准；[发布运行 50117062397](https://github.com/JiachengWu591/boundkeep/actions/runs/50117062397)六个任务都一次通过，2026-12-17 17:48 UTC 上传。PyPI 与 Release 的文件哈希相同；从 pypi.org 取回的正式文件：全新安装通过，从正式的 0.2.0 升级也通过。
+  - 等 CI 的后台命令随会话一起停了，CI 跑完近三个小时没有告诉使用者，使用者以为测试出错。**教训：请使用者等长时间的 CI 时，同时给出运行的链接和"绿了就说一声"，不要只说"我会通知你"：后台命令活不过会话重启。**
   - 同一天按使用者的话把 `E:\bk-*` 24 个测试文件夹移进了回收站（含 `E:\bk-lab-m6`、`E:\bk-lab-r`）。
   - **教训：`uv` 建的虚拟环境里的文件是缓存的硬链接，使用者别的项目正在运行时，同一个 `.pyd` 删不掉、整个文件夹也移不进回收站（报"system call level is not correct"）。用 `fsutil hardlink list` 查，把那一个文件挪开，不要动别人的进程。**
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
