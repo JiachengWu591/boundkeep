@@ -1,6 +1,6 @@
 # 用一句话加规则：`boundkeep policy`（M4）
 
-> 状态：2026-11-29，规格修订 48（`PROJECT_SPEC.md` §8.1）。在线模式（`policy add`）只对本地假服务和假后端测过，**没有接过任何真实 LLM 服务**；离线模式（`policy prompt` 加 `policy check`）不联网，可以照常使用。
+> 状态：2026-11-29，规格修订 48（`PROJECT_SPEC.md` §8.1）。在线模式（`policy add`）只用一个真实模型试过一次（2026-12-04，DeepSeek `deepseek-flash`，`docs/reports/M4-online.md`）；离线模式（`policy prompt` 加 `policy check`）不联网，可以照常使用。
 
 你用一句话说想要什么规则（"不许 agent 运行 curl"、"写 migrations 目录之前问我"），boundkeep 把它变成一份**提议**：新增的规则，加上每条规则的测试用例。提议先由代码检查，再在历史调用上回放影响。全部显示给你之后，要你在自己的终端里输入 `yes`，才写进策略文件。
 

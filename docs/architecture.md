@@ -168,6 +168,6 @@ SessionStart（规格修订 8，P-R9）没有可以降级的决定：失败时�
 - `BOUNDKEEP_HOME` 只用于测试与实验目录：hook 与常驻进程必须看到同一个值，真实使用时不要设置它。ConfigChange 会拦下把它写进 settings `env` 块的改动。**M1 起 `init` 把 home 固定进 hook 命令的参数**（`... hook_client.py --home <绝对路径> pre`，子命令仍是最后一个参数），hook 客户端据此忽略环境里的 `BOUNDKEEP_HOME` 与 `USERPROFILE`，所以环境无法再把它引到别的守护进程；`doctor` 对没有固定 home 的 M0 安装给警告，对固定值与当前 home 不一致的报 FAIL。已有的 M0 安装重新运行 `init` 即可升级。
 - 审计日志的脱敏是尽力而为：规格 §11 列出的形态都覆盖，另加几种常见的（`xox*-`、`AIza`、`sk_live_`、`npm_`、`glpat-`、JWT、`X-*-Key/Token/Auth` 头、`--pass`），但 `curl -u user:密码`、`mysql -pSECRET`、`sshpass -p`、`docker login -p` 这类位置参数里的口令不会被识别。日志文件只有当前用户能读。
 - 审计日志靠体积可以被同用户进程冲掉（约 1000 个最大尺寸的事件就能轮转掉一条旧记录）；M0 没有防篡改机制，同用户本来也能直接删文件。
-- `boundkeep log` 的文本输出把不可打印字符（含 ESC、BEL、双向控制符）换成 `?`；`--json` 输出保持原样（JSON 转义过）。
+- `boundkeep log` 的文本输出把不可打印字符（含 ESC、BEL、双向控制符）换成 `?`；`--json` 输出保持原样（JSON 转义过）。`audit-only` 的记录在文本输出里写本来会怎样（`would ask`、`would deny`，修订 74）。
 - hook 客户端每次启动约 40 ms（见 `scripts/bench_hook.py` 与其结果文件），其中 `json` 导入约占 9 ms。
 - `doctor` 不能判断宿主是否真的在触发 hook；M0a 的实测里两个宿主都触发了，但没有自动检测手段。

@@ -4,6 +4,14 @@ All notable changes to boundkeep are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- In `audit-only` mode `boundkeep log` now shows what `enforce` would have answered, `would ask` or `would deny`; before, every call was `none`, and only `--json` and the web viewer told them apart. `--json` and the log file are unchanged.
+
+### Documentation
+
+- A user guide in Chinese, `README.zh-CN.md`. `README.md` now also says how to change the rules, what to do when something is blocked by mistake, how to turn the LLM audit on, how to read the log in `audit-only` mode, and that the daemon has to be started by hand every time.
+
 ### Fixed
 
 - `boundkeep doctor` no longer hangs when `claude` or `git` is a wrapper (a version manager's shim, an npm `claude.cmd`) whose child does not end. Its limit of 20 seconds now holds for everything the program started; before, it waited for the child. `boundkeep init` runs the interpreter the same way when it checks it.

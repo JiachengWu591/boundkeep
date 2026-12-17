@@ -1,5 +1,7 @@
 # boundkeep（守界）
 
+English | [中文](https://github.com/JiachengWu591/boundkeep/blob/main/README.zh-CN.md)
+
 **A runtime guardrail for coding agents (Claude Code first).** It sits between the agent and your machine and decides, for every tool call, whether to allow it, ask you, or block it. It works without any LLM; an LLM auditor is an optional add-on.
 
 > Status: 0.2.0, alpha ([PyPI](https://pypi.org/project/boundkeep/), [GitHub releases](https://github.com/JiachengWu591/boundkeep/releases)). Measured on Windows 11 with the Claude Code VS Code extension and CLI (see [Platforms](#platforms)). The policy format and defaults may still change between minor versions; `CHANGELOG.md` says when they do.
@@ -50,6 +52,8 @@ Run it yourself with `uv run python scripts/demo.py` (add `--cast demo.cast` for
 
 ## Install and quick start (no LLM needed)
 
+You need Python 3.11 or newer and Claude Code. Run these yourself in a terminal, not through the agent:
+
 ```
 pip install boundkeep              # or: pipx install boundkeep
 cd <your project>
@@ -65,18 +69,50 @@ Releases are uploaded to PyPI by the release workflow (`.github/workflows/releas
 
 A plain `boundkeep init` protects only Claude Code sessions opened in that project folder (or below it). A session opened in any other folder, the parent folder included, runs with no boundkeep hooks at all, and Claude Code does not warn you. To cover every folder, use `boundkeep init --scope user`.
 
-Then use Claude Code as usual in that project and read what boundkeep decided:
+**Start the daemon every time.** It does not start by itself: after a reboot, or after you closed its terminal, run `boundkeep serve` again. While it is not running every tool call asks you, in `audit-only` mode too: the gate fails closed, it never fails open.
+
+Then open a new Claude Code session in that project and use it as usual. In `audit-only` mode `boundkeep log` shows `would ask` or `would deny` where `enforce` would have asked or blocked, and `none` where it would have said nothing. (Up to version 0.2.0 it shows `none` for all of them; the command below works in every version.) To list only the calls it would have asked about or blocked, in PowerShell:
 
 ```
-boundkeep log --tail 20
-boundkeep explain event.json       # how one hook event is read and judged
+boundkeep log --json --tail 200 | ConvertFrom-Json | Where-Object { $_.would_be -in 'ask', 'deny' } | Format-Table would_be, tool_name, command
 ```
 
-When the decisions look right, `boundkeep mode enforce` turns blocking on. While the daemon is not running every tool call asks you: the gate fails closed, it never fails open. `boundkeep uninstall` removes exactly the entries `init` added; when nothing else in the settings file changed since, it puts the file back byte for byte.
+When that looks right, `boundkeep mode enforce` turns blocking on, and `boundkeep log --tail 20` shows the decisions. `boundkeep uninstall` removes exactly the entries `init` added; when nothing else in the settings file changed since, it puts the file back byte for byte.
 
 No API key is needed for any of this. Your Claude Code subscription is for using Claude Code; boundkeep never uses it as an LLM backend.
 
 Run `init`, `mode`, `trust`, `taint`, `policy` and `web` yourself in a terminal: the default policy does not let the agent run them.
+
+## Changing the rules
+
+The rules are in `~/.boundkeep/policy.yaml` (on Windows `%USERPROFILE%\.boundkeep\policy.yaml`). `init` writes the default rules there once and does not overwrite them later. Edit the file in any editor; the next tool call is judged by the new rules, nothing needs a restart. When several rules match, the strictest one wins: deny, then ask, then allow. What no rule matches asks you.
+
+For example, below the line `rules:`:
+
+```yaml
+  - id: my-allow-docker-ps          # a name of your own: lower-case letters, digits and -
+    tool: [Bash, PowerShell]
+    match:
+      program: docker
+      subcommand: ps
+    action: allow                   # boundkeep stops asking about "docker ps"
+  - id: my-no-docker-push
+    match:
+      program: docker
+      subcommand: push
+    action: deny                    # or ask
+    reason: "images are pushed by CI only"   # required for deny and ask; you and the agent see it
+```
+
+Check the file afterwards with `boundkeep test --policy <that file>` (without `--policy` it tests the shipped rules). It names the line of a mistake and runs the tests the file holds. While the file cannot be used, every tool call asks you. `subcommand` works only for programs whose subcommands boundkeep knows (`git`, `docker`, `npm`, `pip`, `cargo` and others); a rule with `program: terraform` and `subcommand: apply` never matches, so name the program alone there, and confirm a new rule with `boundkeep explain` (below).
+
+If something is blocked by mistake, the message names the rule, as in `boundkeep (no-secret-read): ...`. Narrow that rule (take an entry out of its `path_glob`, say) or change its `deny` to `ask`; an extra `allow` rule does not help, because the strictest one wins. `boundkeep test` then reports the tests in the file that expected the `deny`: look whether they are the changes you wanted; failing tests do not stop the policy from working. For a one-off, run the command yourself: boundkeep only sees what the agent does. `boundkeep explain event.json` shows how one call is read and judged, without running it; the file holds the call:
+
+```json
+{"tool_name": "PowerShell", "tool_input": {"command": "docker ps"}, "cwd": "C:/work/my-app"}
+```
+
+Every field and shipped rule: `docs/policy-reference.md`. You can also have an LLM write the rule, see [below](#adding-rules-from-a-sentence).
 
 ## Platforms
 
@@ -97,6 +133,20 @@ Automated smoke runs with a real Claude Code use the CLI engine (`claude -p`, Wi
 ### Bring your own LLM
 
 The auditor is pluggable. The reference backend speaks the OpenAI-compatible chat API (DeepSeek is the first preset); an Anthropic backend is not implemented. You supply your own key through `BOUNDKEEP_LLM_API_KEY`. A backend is only listed as supported after it passes the backend contract tests and a real run. So far one has (2026-12-05): DeepSeek `deepseek-flash` with thinking disabled, see `docs/llm-backends.md`. Results are always reported per backend and model; they are not extrapolated across models.
+
+To turn it on, change `backend: none` to `backend: openai_compatible` under `llm_audit:` in `~/.boundkeep/policy.yaml`, and add this block there:
+
+```yaml
+  openai_compatible:
+    base_url: https://api.deepseek.com
+    model: deepseek-flash
+    api_key_env: BOUNDKEEP_LLM_API_KEY    # the name of the variable, never the key itself
+    transport: tool_call
+    extra_body:
+      thinking: { type: disabled }        # DeepSeek only: leave these two lines out for another service
+```
+
+The daemon makes the requests, so set the key in the terminal that runs `boundkeep serve` (in PowerShell, `$env:BOUNDKEEP_LLM_API_KEY = Read-Host "API key"` keeps it out of the command history). `boundkeep llm check`, run in the same terminal, sends one harmless request. Then run `boundkeep init` again with the same options, because one hook is registered differently with a backend. When the backend fails, is too slow or has no key, the call asks you. `backend: none` turns it off again.
 
 Your Claude Code subscription is for using Claude Code. boundkeep never uses it as an LLM backend.
 
@@ -168,6 +218,8 @@ The layered design, fail-closed behavior and "raise attacker cost" goal come fro
 - More LLM backends, each listed only after its contract tests and a real run.
 
 ## Docs
+
+The documents below are in Chinese, except the last three. A user guide in Chinese: [README.zh-CN.md](https://github.com/JiachengWu591/boundkeep/blob/main/README.zh-CN.md).
 
 - `PROJECT_SPEC.md`: full design, policy format and evaluation plan
 - `docs/architecture.md`: the hook-to-daemon path, protocol, degradation table
