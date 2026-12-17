@@ -635,6 +635,20 @@ def _summary(record: dict[str, object]) -> str:
     return head + (f"({_printable(str(verdict))})" if isinstance(verdict, str) else "")
 
 
+def _shown_decision(record: dict[str, object]) -> str:
+    """The decision column: what Claude Code was answered. In audit-only mode a finished review
+    answers ``none``, so say what ``enforce`` would have answered instead (spec revision 74).
+
+    ``would ask``, never plain ``ask``: an ``ask`` in this mode is one the user really got (the
+    daemon gave up on the review).
+    """
+    decision = record.get("decision", record.get("action", ""))
+    would = record.get("would_be")
+    if decision == "none" and isinstance(would, str) and would:
+        return "would " + _printable(would)
+    return _printable(str(decision))
+
+
 def _purge_task_intents() -> str:
     """Delete the stored task intents (the user's prompt excerpts); taint marks stay."""
     from boundkeep.session.store import SessionStore, SessionStoreError
@@ -660,15 +674,18 @@ def cmd_log(args: argparse.Namespace) -> int:
     if args.purge:
         console.out(f"removed {log.purge()} log file(s); {_purge_task_intents()}")
         return EXIT_OK
-    for record in log.tail(args.tail):
+    records = log.tail(args.tail)
+    # "would allow" needs a wider column; output without any "would" keeps its old width
+    width = 11 if any(_shown_decision(r).startswith("would ") for r in records) else 5
+    for record in records:
         if args.json:
             console.out(json.dumps(record, ensure_ascii=False))
             continue
         stamp = _printable(str(record.get("ts", ""))[:23])
         event = _printable(str(record.get("event", "")))
-        decision = _printable(str(record.get("decision", record.get("action", ""))))
+        decision = _shown_decision(record)
         tool = _printable(str(record.get("tool_name", "")))
-        console.out(f"{stamp}  {event:<6} {decision:<5} {tool:<12} {_summary(record)}")
+        console.out(f"{stamp}  {event:<6} {decision:<{width}} {tool:<12} {_summary(record)}")
     if log.last_error:
         console.err(f"boundkeep: warning: {log.last_error}")
     return EXIT_OK

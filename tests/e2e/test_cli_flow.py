@@ -362,6 +362,7 @@ def test_audit_only_mode_records_but_does_not_block_and_takes_effect_live(
     last = machine.log_records()[-1]
     assert last["mode"] == "audit-only"
     assert last["would_be"] == "deny"
+    assert "would deny" in machine.cli("log", "--tail", "1").stdout  # spec revision 74
     assert machine.cli("mode", "enforce").returncode == 0
     assert (
         decision_of(machine.hook("PreToolUse", machine.pre_event(f"echo {CANARY}")))[
