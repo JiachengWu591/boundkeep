@@ -2,6 +2,39 @@
 
 All notable changes to boundkeep are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the policy format or the defaults; the entry says so when it does.
 
+## [Unreleased]
+
+Planned as 0.3.0: an icon that opens everything, a home page that says whether the protection works, and Chinese as a second language of the page. The policy format and the decisions are those of 0.2.1, but for what is listed under "Changed".
+
+### Upgrading from 0.2.1
+
+1. Close your Claude Code sessions and stop `boundkeep serve` and `boundkeep web` (Ctrl+C) **first**. From 0.3.0 on there is also `boundkeep stop`.
+2. `pip install -U "boundkeep[web]"` (or without `[web]` if you do not use the page).
+3. Run `boundkeep init` again wherever you ran it, with the same options; until you do, `boundkeep doctor` and the home page report the hook client's files as changed.
+4. On Windows: `boundkeep app --shortcut` once, then double-click the icon. Elsewhere, or if you prefer a terminal: `boundkeep serve` as before.
+
+Your policy file is left as it is. It does not know the two new commands yet, so an agent that runs them is asked about, not denied, and the commands refuse to run inside Claude Code in any case. To get the new default rules, run `boundkeep init --reset-policy` or add `app` and `stop` to the `subcommand` list of `deny-boundkeep-state-commands`.
+
+### Added
+
+- **`boundkeep app`** (Windows): the first setup in the terminal, the daemon in the background without a window, and the web console in a window of its own. `boundkeep app --shortcut` puts an icon for it on the desktop and into the start menu. Closing the page leaves the protection on. See `docs/web.md` section 6.
+- **`boundkeep stop`** ends the daemon, also one in the background. Until one runs again every tool call asks.
+- **A home page**: whether the protection works, when it last checked a call, what it stopped today, and the command that helps when something is wrong. It says "Protected" only when every check was made and passed.
+- The page and what the console says in the terminal are in **English or Chinese**: by default the display language of Windows, `--lang en` or `--lang zh` to choose. This applies to `boundkeep web` too.
+- A built-in rule, `protect-guard-shortcut`: a tool call cannot write to boundkeep's icon, or to a file that can pass for it.
+- `boundkeep doctor` warns when the managed settings in the registry cannot be read; they can switch hooks off, and it used to say nothing.
+
+### Changed
+
+- The log viewer and the console are one page with tabs (home, questions, rules, log). Looking at the log no longer costs the unlock. Questions of one session stand under one heading; each is still answered by itself. The address `/control` leads to the page.
+- The default and the strict policy deny the agent `boundkeep app` and `boundkeep stop`.
+- A console that was locked for good counts as open until its window is closed, so the LLM audit stays paused until then; it used to come back after ten seconds.
+
+### Fixed
+
+- The web console no longer becomes useless when the computer sleeps for more than ten seconds (in 0.2.0 and 0.2.1 it had to be started again).
+- One Ctrl+C ends `boundkeep web` while its page is open; it used to wait for the page.
+
 ## [0.2.1] - 2026-12-17
 
 A small release: a log that is readable in `audit-only` mode, a `doctor` that no longer hangs on a wrapped `claude` or `git`, and a user guide in Chinese. The shipped policies, the policy format and every decision are those of 0.2.0.

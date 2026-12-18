@@ -7,7 +7,7 @@
 > 状态：0.2.1，alpha 阶段（[PyPI](https://pypi.org/project/boundkeep/)、[GitHub Releases](https://github.com/JiachengWu591/boundkeep/releases)）。在 Windows 11 的 Claude Code（VS Code 扩展和 CLI）里实测过，见[支持的平台](#支持的平台)。
 
 - [它做什么](#它做什么)
-- [安装](#安装)
+- [安装](#安装)：[双击图标就能用](#windows-上双击图标就能用)，或者[在终端里一步步来](#在终端里一步步来)
 - [日常使用](#日常使用)
 - [改规则](#改规则)
 - [接上 LLM（可选）](#接上-llm可选)
@@ -52,15 +52,39 @@ git status                                                       → 放行
 
 ## 安装
 
-需要 Python 3.11 或更新的版本，以及已经装好的 Claude Code。目前只有 Windows 11 实测过，其他系统见[支持的平台](#支持的平台)。
+需要 Python 3.11 或更新的版本，以及已经装好的 Claude Code。目前只有 Windows 11 实测过，其他系统见[支持的平台](#支持的平台)。下面的命令都在自己的终端里运行，不要让 Claude Code 去运行。
+
+### Windows 上：双击图标就能用
+
+（从 0.3.0 起。）敲两条命令，只要一次：
+
+```powershell
+pip install "boundkeep[web]"
+boundkeep app --shortcut     # 在桌面和开始菜单各放一个图标
+```
+
+之后**双击图标**。第一次会在终端里问三个问题，直接按回车就是推荐的那个；最后列出会写哪些文件，打 `yes` 才写。然后出现两个窗口：
+
+- **页面窗口**：第一屏就写着保护有没有生效，今天拦了什么，有没有询问在等你回答。
+- **小的终端窗口**：请留着。要在页面上批准操作，得把页面显示的码打在这里。
+
+![首页](docs/images/home-zh.png)
+
+- **关掉页面窗口，保护继续**，那个小终端窗口过半分钟也会自己关掉。
+- **重启电脑之后要再双击一次**。在那之前，Claude Code 的每一步操作都会问你，不会悄悄放行。
+- 要停掉保护，运行 `boundkeep stop`。
+
+页面上每一处写的是什么意思、LLM 的密钥怎么给它，见 [docs/web.md](docs/web.md#6-从图标打开)。
+
+### 在终端里一步步来
+
+不想装网页组件，或者只想保护一个项目，可以自己一步步做：
 
 ```powershell
 pip install boundkeep
 ```
 
 也可以用 `pipx install boundkeep`。镜像源还没有同步到最新版时，加上 `--index-url https://pypi.org/simple`。
-
-然后在自己的终端里（不是让 Claude Code 去运行）做下面几步：
 
 ```powershell
 cd 你的项目目录
@@ -86,10 +110,10 @@ boundkeep init --scope user
 
 ## 日常使用
 
-**每次用 Claude Code 之前，先启动常驻进程。** 它没有开机自启，重启电脑或关掉那个终端之后要重新运行：
+**每次用 Claude Code 之前，先启动保护。** 它没有开机自启，重启电脑之后要再启动一次：双击图标；没有图标的，在终端里运行：
 
 ```powershell
-boundkeep serve
+boundkeep serve              # 这个终端窗口要一直开着
 ```
 
 常驻进程没开时，Claude Code 的每一步操作都会弹确认框，`audit-only` 模式下也一样。这是有意的：判断不了的时候宁可问，不悄悄放行。
@@ -100,7 +124,7 @@ boundkeep serve
 boundkeep log --json --tail 200 | ConvertFrom-Json | Where-Object { $_.would_be -in 'ask', 'deny' } | Format-Table would_be, tool_name, command
 ```
 
-`would_be` 就是"本来会怎样"：`ask` 是问，`deny` 是拦。直接用 `boundkeep log` 也能看：决定一栏写着 `would ask`（本来会问）或 `would deny`（本来会拦），`none` 是本来也不会管。0.2.0 和更早的版本在这一栏都写 `none`，看不出来，请用上面那条命令。用[网页查看器](#网页查看器和控制台可选)看也可以，那里写着 `would be …`。
+`would_be` 就是"本来会怎样"：`ask` 是问，`deny` 是拦。直接用 `boundkeep log` 也能看：决定一栏写着 `would ask`（本来会问）或 `would deny`（本来会拦），`none` 是本来也不会管。0.2.0 和更早的版本在这一栏都写 `none`，看不出来，请用上面那条命令。用[网页查看器](#网页查看器和控制台可选)看也可以，那里写着"本来会询问""本来会拒绝"。
 
 **觉得合适了，打开拦截：**
 
@@ -114,7 +138,7 @@ boundkeep mode enforce       # 想退回只记录：boundkeep mode audit-only
 boundkeep log --tail 20
 ```
 
-boundkeep 只管 Claude Code 发起的操作，你自己在终端里敲的命令不受影响。`init`、`mode`、`trust`、`taint`、`policy`、`web` 这几个命令请自己在终端里运行，默认规则不让 agent 运行它们。
+boundkeep 只管 Claude Code 发起的操作，你自己在终端里敲的命令不受影响。`init`、`mode`、`trust`、`taint`、`policy`、`web`、`app`、`stop` 这几个命令请自己在终端里运行，默认规则不让 agent 运行它们。
 
 ## 改规则
 
@@ -219,23 +243,31 @@ boundkeep serve
 
 3. 再运行一次 `boundkeep init`（参数和第一次一样）：配置 LLM 之后，要装的 hook 稍有不同。
 
+**用图标启动的**，后台拿不到终端里临时设的密钥，首页会提醒。先运行 `boundkeep stop`，再在设好密钥的终端里运行 `boundkeep app`。也可以把它设成账户的环境变量，但那样密钥明文存在注册表里，agent 运行的命令也读得到，不推荐。另外，页面窗口开着的时候 LLM 审计是停的，关掉窗口就恢复。
+
 想关掉，把 `backend` 改回 `none`。LLM 出错、超时或没有密钥时，默认改为问你，不会放行。
 
 ## 网页查看器和控制台（可选）
 
+双击图标打开的就是完整的页面，有首页、询问、规则、日志四个标签。在"询问"里可以回答 Claude Code 的确认框：
+
+![询问](docs/images/questions-zh.png)
+
+没有用图标的，也可以在终端里分别打开：
+
 ```powershell
 pip install "boundkeep[web]"
-boundkeep web --open             # 在浏览器里看日志、会话时间线和统计，只读
+boundkeep web --open             # 只读：首页、日志、会话时间线和统计
 ```
 
-想在网页上回答 Claude Code 的确认框、编辑规则，用控制台：
+想在网页上回答确认框、新增规则，用控制台：
 
 ```powershell
 boundkeep init --web-approval    # 只要一次；当初用了 --scope user 的，这里也要加上
 boundkeep web --control --open
 ```
 
-页面上先点"Unlock…"，把显示的 8 位数字打进运行这条命令的终端，才能操作。agent 正在操作你的浏览器时不要开控制台。网页只在本机能打开，用法和安全设计见 [docs/web.md](docs/web.md)。
+页面上先点"解锁…"，把显示的 8 位数字打进终端，才能操作。agent 正在操作你的浏览器时不要开控制台。网页只在本机能打开，用法和安全设计见 [docs/web.md](docs/web.md)。
 
 ## 命令一览
 
@@ -243,8 +275,10 @@ boundkeep web --control --open
 
 | 命令 | 作用 |
 |---|---|
+| `boundkeep app` | 打开保护和页面（Windows）；`--shortcut` 建图标，`--lang zh\|en` 选语言 |
+| `boundkeep stop` | 停掉后台的常驻进程 |
 | `boundkeep init` | 安装 hook；`--scope user` 管所有项目，`--dry-run` 只看不改，`--reset-policy` 换回默认规则（旧的留备份） |
-| `boundkeep serve` | 启动常驻进程，Ctrl+C 停止 |
+| `boundkeep serve` | 在终端里启动常驻进程，Ctrl+C 停止 |
 | `boundkeep doctor` | 检查有没有装好、有没有被悄悄关掉 |
 | `boundkeep mode [enforce\|audit-only]` | 查看或切换模式 |
 | `boundkeep log [--tail N] [--json]` | 看审计日志；`--purge` 删除日志和存下的任务摘要 |
@@ -260,43 +294,44 @@ boundkeep web --control --open
 ## 常见问题
 
 **每一步都弹确认框，写着 `boundkeep daemon is not running`。**
-常驻进程没开。在终端里运行 `boundkeep serve`，并让那个窗口开着。
+常驻进程没开。双击图标；没有图标的，在终端里运行 `boundkeep serve`，并让那个窗口开着。
 
 **每一步都弹确认框，写着 `the policy file is not usable`。**
 规则文件写错了，提示里有行号。改好保存即可；改不好就运行 `boundkeep init --reset-policy` 换回默认规则，旧文件会留一份备份。
 
 **好像完全没有起作用。**
-运行 `boundkeep doctor`。最常见的两个原因：会话是在别的文件夹里打开的（见[安装](#安装)里的说明），或者还在 `audit-only` 模式。
+看首页上写的是什么，或者运行 `boundkeep doctor`。最常见的两个原因：会话是在别的文件夹里打开的（见[安装](#安装)里的说明），或者还在 `audit-only` 模式。
 
 **提示找不到 `boundkeep` 命令。**
-Python 的脚本目录不在 PATH 里。用 `python -m boundkeep` 代替 `boundkeep`，后面的参数一样；或者改用 `pipx` 安装。
+Python 的脚本目录不在 PATH 里。用 `python -P -m boundkeep` 代替 `boundkeep`，后面的参数一样；或者改用 `pipx` 安装。`-P` 不要省：不带它时，当前目录里要是有一个叫 `json.py` 之类的文件，Python 会把它当成自己的模块运行，而那个文件可能是 agent 写的。
 
 **能删掉装了 boundkeep 的 Python 或虚拟环境吗？**
-先运行 `boundkeep uninstall`。hook 用的就是那个 Python，直接删掉之后 hook 启动不了，Claude Code 只会报个错，操作照常执行，等于没有保护。换了 Python 或移动了环境，重新运行 `boundkeep init`。
+先运行 `boundkeep uninstall`。hook 用的就是那个 Python，直接删掉之后 hook 启动不了，Claude Code 只会报个错，操作照常执行，等于没有保护。换了 Python 或移动了环境，重新运行 `boundkeep init`，有图标的再运行一次 `boundkeep app --shortcut`。
 
 **会让 Claude Code 变慢吗？**
 每次操作之前要多等一次判断。实测数字见英文 README 的 [Results](README.md#results)。
 
 ## 升级和卸载
 
-**升级**：先关掉所有 Claude Code 会话，在 `serve` 的终端里按 Ctrl+C，再运行：
+**升级**：先关掉所有 Claude Code 会话和 boundkeep 的页面，**停掉常驻进程**，再升级：
 
 ```powershell
-pip install -U boundkeep
+boundkeep stop               # 0.2.1 和更早的版本没有这条：在 serve 的终端里按 Ctrl+C
+pip install -U boundkeep     # 用页面或图标的：pip install -U "boundkeep[web]"
 boundkeep init               # 参数和第一次安装时一样
-boundkeep serve
 ```
 
-Windows 上常驻进程开着时升级会中途失败，之后每一步操作都会被拦住；停掉它再装一次就恢复。规则文件不会被升级改动，各版本要注意的事写在 [CHANGELOG.md](CHANGELOG.md)。
+然后双击图标，或者运行 `boundkeep serve`。Windows 上常驻进程开着时升级可能中途失败，之后每一步操作都会被拦住；停掉它再装一次就恢复。规则文件不会被升级改动，各版本要注意的事写在 [CHANGELOG.md](CHANGELOG.md)。
 
 **卸载**：顺序不要反。先 `pip uninstall` 的话，hook 还留在设置里却启动不了，每一步操作都会被拦住。
 
 ```powershell
 boundkeep uninstall          # 在装过的每个项目里各运行一次；装在用户级的加 --scope user
-pip uninstall boundkeep      # 先停掉 serve
+boundkeep stop
+pip uninstall boundkeep
 ```
 
-`uninstall` 只移除 `init` 加的内容。规则、日志和备份留在 `~/.boundkeep/`，不需要了可以手动删掉这个文件夹。
+`uninstall` 只移除 `init` 加的内容；卸掉最后一处时，图标也一起删掉。规则、日志和备份留在 `~/.boundkeep/`，不需要了可以手动删掉这个文件夹。
 
 ## 支持的平台
 

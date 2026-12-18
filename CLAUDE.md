@@ -61,6 +61,8 @@ uv run boundkeep mode [enforce|audit-only] ; uv run boundkeep log --tail 20
 uv run python scripts/bench_hook.py        # hook 客户端延迟（真实进程，约 1 分钟）
 uv run python scripts/smoke_claude.py      # 真实 Claude Code 冒烟（claude -p，haiku，几美分；手工运行）
 uv run python scripts/smoke_web_console.py  # 网页控制台端到端（M6，21 项）：真的控制台窗口、常驻进程、hook 与 Edge；不启动 Claude Code，约半分钟，只在 Windows 上
+uv run python scripts/smoke_app.py          # 图标打开的程序端到端（M7，27 项）：首次设置、后台常驻进程、页面窗口；不启动 Claude Code，约一分钟，只在 Windows 上
+uv run python scripts/web_demo.py           # 编造数据的页面；--shots 目录 出截图（README 里的图）
 uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork、项目标记、询问计数，修订 10 到 16 的读法；全部约 0.4 到 0.5 美元；手工运行；--only readings --dry 不调用 Claude）
 # 以下从 M1 起才有：boundkeep test、boundkeep llm check、eval/run_eval.py
 ```
@@ -1199,6 +1201,25 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 等 CI 的后台命令随会话一起停了，CI 跑完近三个小时没有告诉使用者，使用者以为测试出错。**教训：请使用者等长时间的 CI 时，同时给出运行的链接和"绿了就说一声"，不要只说"我会通知你"：后台命令活不过会话重启。**
   - 同一天按使用者的话把 `E:\bk-*` 24 个测试文件夹移进了回收站（含 `E:\bk-lab-m6`、`E:\bk-lab-r`）。
   - **教训：`uv` 建的虚拟环境里的文件是缓存的硬链接，使用者别的项目正在运行时，同一个 `.pyd` 删不掉、整个文件夹也移不进回收站（报"system call level is not correct"）。用 `fsutil hardlink list` 查，把那一个文件挪开，不要动别人的进程。**
+- **M7 开工，规格修订 75**（2026-12-18，使用者看过网页后说"想做得更完整"，看过计划后说"按推荐定"，看过设计后说"按这版定，开工"；同一天说"提交并推送"，代码 `3d6243c`，文档在其后一个提交，未打标签）：计划 `docs/m7-plan.md`，设计在规格 §7 的 `protect-guard-shortcut`、§10、§11"一键启动与首页"，威胁在 `docs/web-threat-model.md` 第 10 节，实施提示词在 `IMPLEMENTATION_PROMPTS.md` 的 M7 一节。
+  - 内容：`boundkeep app`（首次设置、后台常驻进程、控制台、独立的页面窗口）、`app --shortcut`、`stop`；首页；一个页面四个标签；中英文。只在 Windows 上做，计划随 0.3.0 发布。
+  - 写之前量过（计划第 5 节，一次性目录）：新的 Edge 资料目录会自动登录微软账户、带进一个扩展，并把登录令牌写进历史记录，所以用隐私窗口；`DETACHED_PROCESS` 会弹出终端窗口，用 `CREATE_NO_WINDOW`；经 `explorer.exe` 启动的程序没有 Claude Code 的标记；`python -m boundkeep` 会执行当前目录或 `PYTHONPATH` 里的 `json.py`，要带 `-E -P`。
+  - 设计审查（子代理，只拿文档和代码）报 13 条，没有一条能让 agent 自己批准或改策略；处理见威胁模型第 10.4 节。其中一条是 M6 就有的毛病，0.2.0、0.2.1 都这样：电脑睡眠超过 10 秒，醒来之后控制台作废，要重新启动（`webconsole._expire` 用的时钟把睡眠算进去）。放在 M7 的第一批修。
+  - **写好了，使用者看过页面说"可以，往下做"**（2026-12-18；还没做：手工验收 `docs/manual-acceptance-m7.md`；X1 审查使用者已经另开会话在做；报告 `docs/reports/M7.md`）：
+    - 启动：`src/boundkeep/app.py`（首次设置、页面窗口、什么时候结束）、`background.py`（没有窗口的常驻进程、`serve.log`、`stop`）、`shortcut.py`（图标，用 ctypes 调系统的 `IShellLink`）、`apptext.py`（终端里的中英文）；`webconsole.py` 的报到改成数节拍；内置规则 `protect-guard-shortcut`；两份策略加 `app`、`stop`。
+    - 页面：`web/home.py`（首页的结论）、`web/static/` 重写成一个页面（`index.html`、`page.js`、`home.js`、`control.js`、`log.js`、`text.js`、`text.json`）；`doctor` 的检查带代号，托管设置读不了时会警告。
+    - 脚本：`scripts/smoke_app.py`（真的终端窗口、常驻进程、Edge，27 项，约一分钟，只在 Windows 上）、`scripts/web_demo.py`（编造数据的页面，`--shots 目录` 出截图）、`scripts/make_icon.py`。
+    - 顺带修的：开着页面时按一次 Ctrl+C 停不掉 `boundkeep web`（服务在等页面那个一直开着的请求）；`scripts/release_check.py` 的 wheel 清单还列着删掉的 `app.js`、`control.html`，现在有测试核对清单和文件夹一致。
+    - 使用说明：两份 README（图标的写法、截图 `docs/images/`）、`docs/web.md`（第 6 节是图标）、`CHANGELOG.md` 的 Unreleased（计划 0.3.0；版本号还是 0.2.1）。
+    - 从 PyPI 的 0.2.1 升级（一次性目录，报告第 4 节）：常驻进程用 `boundkeep.exe` 开着时 `pip` 中途失败，之后每个调用都被拦住；用 `python -m boundkeep` 开着时（后台启动的就是这种）升级成功而旧的常驻进程还在跑，首页写"不确定"并提醒；没有一种变成放行。升级步骤的第一步是停掉常驻进程。
+    - 验证：新测试 378 条；全量 35056 条分六份同时跑（34 分钟）：34881 通过、173 跳过、2 失败，失败的两条写死了内置规则的条数，改了期望后那两个文件 630 passed，产品代码没有再动；故意改坏 97 处，93 处抓到，4 处等价；`smoke_app.py` 27 / 0、`smoke_web_console.py` 21 / 0、评测 0 处不同、`boundkeep test` 1168 / 0 与 346 / 0、三个 Python 版本的全新安装都通过。
+  - **教训：页面出错时的显示要单独测：上一次的"生效"还留着，出错之后标题变成"不确定"而图标仍是绿的，是新测试查到的。**
+  - **教训：只记录模式下，"最近拦下的"是假话：同一个词在不同模式下说的事不一样，写完要按每种模式各看一遍页面。**
+  - **教训：在别人的主目录里跑真的 Edge 时，输入法的程序会往假的用户目录写日志并占着文件，临时目录当时删不掉，过后再删。**
+  - **教训：状态页上的"正常"不能是"别的都不成立时"的默认值：漏掉一种坏法就会写成正常。要反过来，每一项都查过、都通过才写。**
+  - **教训：新写的测试先在没改坏的代码上跑一遍，再拿去查变异：有一条测试自己写错了，在正常代码上就失败，却"抓到"了五处和它无关的改动。看到同一条测试抓到几处不相干的，就先怀疑它。**
+  - **教训：删掉或改名打进包里的文件时，搜一遍 `scripts/`：发布检查和性能脚本里写死了文件名，平时的测试碰不到，要到发布那一步才报错。**
+  - **教训："新的资料目录是干净的"是猜的，量出来不是。写进威胁模型的每一句"里面没有"都要量，并且带一个应当量得出来的对照。**
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。

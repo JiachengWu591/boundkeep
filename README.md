@@ -52,7 +52,22 @@ Run it yourself with `uv run python scripts/demo.py` (add `--cast demo.cast` for
 
 ## Install and quick start (no LLM needed)
 
-You need Python 3.11 or newer and Claude Code. Run these yourself in a terminal, not through the agent:
+You need Python 3.11 or newer and Claude Code. Run the commands yourself in a terminal, not through the agent.
+
+### On Windows: an icon (since 0.3.0)
+
+```
+pip install "boundkeep[web]"
+boundkeep app --shortcut           # once: an icon on the desktop and in the start menu
+```
+
+Then double-click the icon. The first time it asks three questions in the terminal (press Enter for the recommended answer), lists the files it will write, and writes them only after you type `yes`. After that two windows open: the page, which says first whether the protection works, what was stopped today and what waits for your answer; and a small terminal window to leave open, because approving on the page needs a code typed there.
+
+![The home page](https://raw.githubusercontent.com/JiachengWu591/boundkeep/main/docs/images/home-en.png)
+
+Close the page and the protection goes on in the background; the terminal window closes by itself. `boundkeep stop` ends it. After a reboot double-click the icon again: until then every tool call asks you. The page is in English or Chinese, whichever Windows uses, with a button to change it. What each state means, and where the LLM key comes from with the icon, is in `docs/web.md` section 6.
+
+### Step by step, in a terminal
 
 ```
 pip install boundkeep              # or: pipx install boundkeep
@@ -63,13 +78,13 @@ boundkeep serve                    # the daemon; keep this terminal open while y
 boundkeep doctor                   # in another terminal: is the gate installed and reachable?
 ```
 
-**Upgrading:** close your Claude Code sessions and stop `boundkeep serve` first, then `pip install -U boundkeep`, then run `boundkeep init` again with the same options. On Windows an upgrade while the daemon runs stops half-way, and every tool call is blocked until you stop the daemon and install again. `CHANGELOG.md` has the steps for each version.
+**Upgrading:** close your Claude Code sessions and the page, stop the daemon first (`boundkeep stop`, or Ctrl+C in the terminal of `boundkeep serve`), then `pip install -U boundkeep` (with `[web]` if you use the page), then run `boundkeep init` again with the same options. On Windows an upgrade while the daemon runs can stop half-way, and every tool call is blocked until you stop the daemon and install again. `CHANGELOG.md` has the steps for each version.
 
 Releases are uploaded to PyPI by the release workflow (`.github/workflows/release.yml`, trusted publishing, no stored token). Before an upload it installs the wheel on Windows with Python 3.11, 3.12 and 3.13 and runs the first steps above in a throwaway profile: `init`, the shipped policy's tests, a hook event reading `.env` (denied), `uninstall`. The same wheel and sdist are attached to the [GitHub release](https://github.com/JiachengWu591/boundkeep/releases), with `eval/report.md`. If your pip uses a mirror that has not caught up yet, add `--index-url https://pypi.org/simple`.
 
 A plain `boundkeep init` protects only Claude Code sessions opened in that project folder (or below it). A session opened in any other folder, the parent folder included, runs with no boundkeep hooks at all, and Claude Code does not warn you. To cover every folder, use `boundkeep init --scope user`.
 
-**Start the daemon every time.** It does not start by itself: after a reboot, or after you closed its terminal, run `boundkeep serve` again. While it is not running every tool call asks you, in `audit-only` mode too: the gate fails closed, it never fails open.
+**Start the daemon every time.** It does not start by itself: after a reboot, or after you closed its terminal, double-click the icon or run `boundkeep serve` again. While it is not running every tool call asks you, in `audit-only` mode too: the gate fails closed, it never fails open.
 
 Then open a new Claude Code session in that project and use it as usual. In `audit-only` mode `boundkeep log` shows `would ask` or `would deny` where `enforce` would have asked or blocked, and `none` where it would have said nothing. (Up to version 0.2.0 it shows `none` for all of them; the command below works in every version.) To list only the calls it would have asked about or blocked, in PowerShell:
 
@@ -81,7 +96,7 @@ When that looks right, `boundkeep mode enforce` turns blocking on, and `boundkee
 
 No API key is needed for any of this. Your Claude Code subscription is for using Claude Code; boundkeep never uses it as an LLM backend.
 
-Run `init`, `mode`, `trust`, `taint`, `policy` and `web` yourself in a terminal: the default policy does not let the agent run them.
+Run `init`, `mode`, `trust`, `taint`, `policy`, `web`, `app` and `stop` yourself in a terminal: the default policy does not let the agent run them. If the `boundkeep` command is not found, use `python -P -m boundkeep`; keep the `-P`, without it Python runs a file such as `json.py` from the current folder as its own module, and an agent may have written one.
 
 ## Changing the rules
 
@@ -146,7 +161,7 @@ To turn it on, change `backend: none` to `backend: openai_compatible` under `llm
       thinking: { type: disabled }        # DeepSeek only: leave these two lines out for another service
 ```
 
-The daemon makes the requests, so set the key in the terminal that runs `boundkeep serve` (in PowerShell, `$env:BOUNDKEEP_LLM_API_KEY = Read-Host "API key"` keeps it out of the command history). `boundkeep llm check`, run in the same terminal, sends one harmless request. Then run `boundkeep init` again with the same options, because one hook is registered differently with a backend. When the backend fails, is too slow or has no key, the call asks you. `backend: none` turns it off again.
+The daemon makes the requests, so set the key in the terminal that runs `boundkeep serve` or `boundkeep app` (in PowerShell, `$env:BOUNDKEEP_LLM_API_KEY = Read-Host "API key"` keeps it out of the command history). A daemon started by the icon does not see it, and the home page says so: run `boundkeep stop`, then `boundkeep app` in that terminal. While the page's window is open the LLM audit is paused. `boundkeep llm check`, run in the same terminal, sends one harmless request. Then run `boundkeep init` again with the same options, because one hook is registered differently with a backend. When the backend fails, is too slow or has no key, the call asks you. `backend: none` turns it off again.
 
 Your Claude Code subscription is for using Claude Code. boundkeep never uses it as an LLM backend.
 
@@ -164,13 +179,15 @@ Only do this for repositories you wrote or audited, and know what it leaves open
 
 `boundkeep policy prompt "ask before docker push"` prints a prompt you can paste into any LLM tool; `boundkeep policy check <answer.yaml>` then checks what came back. With an LLM backend configured, `boundkeep policy add "..."` does both steps in one. A proposal can only add rules and tests. Before you are asked to type `yes`, deterministic code checks it, runs its tests and replays it against past calls. `boundkeep policy undo` restores the previous policy. Run these commands yourself in a terminal; the agent is not allowed to. See `docs/policy-nl.md`. The online mode was tried once with DeepSeek `deepseek-flash` (`docs/reports/M4-online.md`): the checks held, but most of that model's proposals could not be used as written.
 
-### Web log viewer
+### The page without the icon: the log viewer
 
-`boundkeep web` serves a read-only page on `127.0.0.1` with the live event stream, each session's timeline (taint windows marked), the full record of any event and counts over your tool calls. It needs the optional dependencies (`pip install "boundkeep[web]"`; in a checkout, `uv sync --extra web`). It prints a login link that works once; open it in your browser. The page cannot change anything, loads nothing from the internet, and checks every request against DNS rebinding and cross-site reads; strings from the log are shown as text, never as HTML. Security design and limits: `docs/web.md`.
+`boundkeep web` serves a read-only page on `127.0.0.1` with the state of the protection (since 0.3.0), the live event stream, each session's timeline (taint windows marked), the full record of any event and counts over your tool calls. It needs the optional dependencies (`pip install "boundkeep[web]"`; in a checkout, `uv sync --extra web`). It prints a login link that works once; open it in your browser. The page cannot change anything, loads nothing from the internet, and checks every request against DNS rebinding and cross-site reads; strings from the log are shown as text, never as HTML. Security design and limits: `docs/web.md`.
 
 ### Web console (since 0.2.0)
 
-`boundkeep web --control` adds two things to that page, both off by default: you can answer Claude Code's confirmation dialogs there, and add policy rules. Install the hook it needs once with `boundkeep init --web-approval`. The dialog in Claude Code stays usable; whichever you answer first counts, and every failure leaves the question where it was. The page is unlocked, and every policy change confirmed, with a code you type into the terminal that runs the command.
+`boundkeep web --control` adds two things to that page, both off by default: you can answer Claude Code's confirmation dialogs there, and add policy rules. The icon opens the same console; without it, install the hook it needs once with `boundkeep init --web-approval`. The dialog in Claude Code stays usable; whichever you answer first counts, and every failure leaves the question where it was. The page is unlocked, and every policy change confirmed, with a code you type into the terminal that runs the command.
+
+![A question on the page](https://raw.githubusercontent.com/JiachengWu591/boundkeep/main/docs/images/questions-en.png)
 
 Do not run it while an agent drives your browser. A browser or desktop tool used in any session that has boundkeep's hooks locks the console until you restart it, but a session in a folder without the hooks cannot lock it. It does not help with `claude -p`, which has no dialog. Usage and limits: `docs/web.md` section 5; threat model: `docs/web-threat-model.md`.
 
@@ -231,7 +248,7 @@ The documents below are in Chinese, except the last three. A user guide in Chine
 - `docs/llm-backends.md`: measured LLM backends
 - `docs/eval-methodology.md`: how the evaluation numbers are computed
 - `docs/policy-nl.md`: adding rules from a sentence (`boundkeep policy`)
-- `docs/web.md`: the read-only web log viewer (`boundkeep web`), the console (`--control`) and their security design
+- `docs/web.md`: the page: the icon (`boundkeep app`), the log viewer (`boundkeep web`), the console (`--control`) and their security design
 - `docs/web-threat-model.md`: the threat model of the console
 - `docs/design-origin.md`: where the design comes from
 - `CHANGELOG.md`, `SECURITY.md` (reporting vulnerabilities), `CONTRIBUTING.md` (development setup and rules)
