@@ -101,8 +101,9 @@ rules:
     # and `add` replay the audit log, which holds other sessions' commands, and `add` sends a
     # request to the LLM backend; spec revision 44), `web` serves the audit log on a local port
     # and prints a one-time login link (run by the agent, the link is in the model's context
-    # and the agent can log in first: spec revision 66), and `--reset-policy`, `--purge`,
-    # `--rotate-endpoint` and `--home` replace the
+    # and the agent can log in first: spec revision 66), `app` starts the daemon, the web console
+    # and, the first time, the setup, `stop` ends the daemon, after which every call asks (spec
+    # revision 75), and `--reset-policy`, `--purge`, `--rotate-endpoint` and `--home` replace the
     # policy, delete the audit log, change the endpoint or point it all somewhere else. The
     # path rules above cannot see any of that because boundkeep itself writes the files. These
     # are for the user's own terminal, never for the agent. The subcommand rule needs the
@@ -110,9 +111,9 @@ rules:
     tool: [Bash, PowerShell]
     match:
       program: [boundkeep, boundkeep-hook]
-      subcommand: [mode, uninstall, init, serve, trust, taint, policy, web]
+      subcommand: [mode, uninstall, init, serve, trust, taint, policy, web, app, stop]
     action: deny
-    reason: "boundkeep's own mode, uninstall, init, serve, trust, taint, policy and web commands change the gate or open the log, and are not allowed for the agent"
+    reason: "boundkeep's own mode, uninstall, init, serve, trust, taint, policy, web, app and stop commands change the gate or open the log, and are not allowed for the agent"
   - id: deny-boundkeep-state-flags
     # The flag half of deny-boundkeep-state-commands: these options only exist on commands that
     # replace the policy, delete the audit log, rewrite the hook registration or relocate the
@@ -2735,6 +2736,13 @@ tests:
   - { tool: Bash, input: { command: "uv run boundkeep web --port 8765 --open" }, expect: deny }
   - { tool: Bash, input: { command: "python -m boundkeep web --log /tmp/audit.jsonl" }, expect: deny }
   - { tool: PowerShell, platform: [windows], input: { command: "boundkeep.exe web --unsafe-bind 0.0.0.0" }, expect: deny }
+  # `boundkeep app` and `boundkeep stop` (spec revision 75): the user's icon and how to end the daemon.
+  - { tool: Bash, input: { command: "boundkeep app" }, expect: deny }
+  - { tool: Bash, input: { command: "boundkeep app --shortcut" }, expect: deny }
+  - { tool: Bash, input: { command: "uv run boundkeep stop" }, expect: deny }
+  - { tool: Bash, input: { command: "python -E -P -m boundkeep stop" }, expect: deny }
+  - { tool: PowerShell, platform: [windows], input: { command: "boundkeep.exe app" }, expect: deny }
+  - { tool: PowerShell, platform: [windows], input: { command: "python -E -P -m boundkeep stop" }, expect: deny }
   # Configuration files of the dev tools that load code named in them.
   - { tool: Write, input: { file_path: "mypy.ini", content: "x" }, expect: ask }
   - { tool: Write, input: { file_path: ".mypy.ini", content: "x" }, expect: ask }

@@ -63,6 +63,9 @@ class Check:
     status: str
     detail: str
     fix: str = ""
+    # What did not pass, in one word, for the home page of the web viewer (``web.home``, spec §11,
+    # revision 75). Not printed. A failure without one counts as "not sure" there.
+    code: str = ""
 
 
 @dataclass(frozen=True)
@@ -91,7 +94,7 @@ def _problems_to_checks(name: str, what: str, problems: list[fsperm.PermProblem]
     checks: list[Check] = []
     for problem in problems:
         status = FAIL if problem.severity == "error" else WARN
-        checks.append(Check(name, status, f"{what}: {problem.message}"))
+        checks.append(Check(name, status, f"{what}: {problem.message}", code="not-private"))
     return checks
 
 
@@ -115,7 +118,7 @@ def check_endpoint(home: str) -> tuple[list[Check], Endpoint | None]:
     try:
         endpoint = read_endpoint(paths.endpoint_file(home))
     except EndpointError as exc:
-        return [Check("endpoint", FAIL, str(exc), "run 'boundkeep init'")], None
+        return [Check("endpoint", FAIL, str(exc), "run 'boundkeep init'", "endpoint")], None
     return [Check("endpoint", OK, f"{endpoint.transport} {endpoint.address}")], endpoint
 
 
@@ -125,7 +128,13 @@ def check_policy(home: str) -> list[Check]:
         policy = load_policy(path, home=os.path.expanduser("~"))
     except PolicyError as exc:
         return [
-            Check("policy", FAIL, str(exc), f"fix {path} or delete it and run 'boundkeep init'")
+            Check(
+                "policy",
+                FAIL,
+                str(exc),
+                f"fix {path} or delete it and run 'boundkeep init'",
+                "policy-unreadable",
+            )
         ]
     detail = f"{path} (mode: {policy.mode}, {len(policy.rules)} rules)"
     checks: list[Check] = []
@@ -166,8 +175,13 @@ def check_policy(home: str) -> list[Check]:
 
 
 def check_daemon(endpoint: Endpoint | None) -> list[Check]:
+    return ask_daemon(endpoint)[0]
+
+
+def ask_daemon(endpoint: Endpoint | None) -> tuple[list[Check], str]:
+    """The checks, and what the daemon says of itself ("" when it does not answer)."""
     if endpoint is None:
-        return [Check("daemon", FAIL, "no endpoint to connect to")]
+        return [Check("daemon", FAIL, "no endpoint to connect to", code="endpoint")], ""
     started = time.monotonic()
     try:
         request_id = protocol.new_request_id()
@@ -181,10 +195,12 @@ def check_daemon(endpoint: Endpoint | None) -> list[Check]:
                 FAIL,
                 f"not reachable ({exc}); every tool call asks for confirmation meanwhile",
                 "run 'boundkeep serve' in a terminal",
+                "daemon-unreachable",
             )
-        ]
+        ], ""
     except (ipc_client.IpcError, protocol.ProtocolError) as exc:
-        return [Check("daemon", FAIL, f"unhealthy ({type(exc).__name__}: {exc})")]
+        why = f"unhealthy ({type(exc).__name__}: {exc})"
+        return [Check("daemon", FAIL, why, code="daemon-unhealthy")], ""
     elapsed_ms = (time.monotonic() - started) * 1000
     status = WARN if "policy error" in response.reason else OK
     checks = [Check("daemon", status, f"running ({response.reason}); ping {elapsed_ms:.1f} ms")]
@@ -193,7 +209,7 @@ def check_daemon(endpoint: Endpoint | None) -> list[Check]:
     checks += check_session_state(response.reason)
     if endpoint.transport == TRANSPORT_NAMED_PIPE and sys.platform == "win32":
         checks += _check_pipe_acl(endpoint)
-    return checks
+    return checks, response.reason
 
 
 _STATUS_SESSION = re.compile(r"(?:^|; )session=(\w+)")
@@ -363,7 +379,8 @@ def _judge_pipe_acl(acl: Any, me: str) -> list[Check]:
     from boundkeep.ipc import winsec
 
     if not acl.dacl_present:
-        return [Check("pipe-acl", FAIL, "the pipe has no DACL: every user can connect")]
+        why = "the pipe has no DACL: every user can connect"
+        return [Check("pipe-acl", FAIL, why, code="not-private")]
     others = sorted(
         {
             a.sid
@@ -380,6 +397,7 @@ def _judge_pipe_acl(acl: Any, me: str) -> list[Check]:
                 FAIL,
                 f"the pipe grants access to other principals: {', '.join(others)}",
                 "stop the daemon and start it again with this version of boundkeep",
+                "not-private",
             )
         ]
     return [Check("pipe-acl", OK, "only the current user can connect to the pipe")]
@@ -392,13 +410,14 @@ def load_layers(project_dir: str) -> list[Layer]:
         ("project", project),
         ("local", os.path.join(os.path.dirname(project), "settings.local.json")),
     ]
-    result: list[Layer] = []
-    for name, path in layers:
-        try:
-            result.append(Layer(name, path, settings_io.load_settings(path), None))
-        except settings_io.SettingsError as exc:
-            result.append(Layer(name, path, None, str(exc)))
-    return result
+    return [load_layer(name, path) for name, path in layers]
+
+
+def load_layer(name: str, path: str) -> Layer:
+    try:
+        return Layer(name, path, settings_io.load_settings(path), None)
+    except settings_io.SettingsError as exc:
+        return Layer(name, path, None, str(exc))
 
 
 _LEVEL_STATUS = {"block": FAIL, "warn": WARN, "info": INFO}
@@ -443,7 +462,8 @@ def _concern_checks(
             level = "warn"  # a file without our hooks: its key typos cannot break our entries
         status = _LEVEL_STATUS[level]
         fix = _concern_fix(concern) if status in (FAIL, WARN) else ""
-        checks.append(Check(name, status, f"{layer.path}: {concern.message}", fix))
+        code = "hooks-disabled" if concern.key == "disableAllHooks" else "settings-concern"
+        checks.append(Check(name, status, f"{layer.path}: {concern.message}", fix, code))
     if (
         record is not None
         and record.watched is None
@@ -477,7 +497,8 @@ def check_record_integrity(name: str, path: str, record: install.InstallRecord) 
     problems = install.hook_file_problems(record.hook_files)
     if problems:
         return [
-            Check(name, FAIL, f"{path}: {problem}", install.INTEGRITY_FIX) for problem in problems
+            Check(name, FAIL, f"{path}: {problem}", install.INTEGRITY_FIX, "hook-files-changed")
+            for problem in problems
         ]
     uncovered = install.unrecorded_runtime_files(record)
     if uncovered:
@@ -519,11 +540,13 @@ def check_layer(layer: Layer, record: install.InstallRecord | None) -> list[Chec
                 FAIL,
                 f"{layer.error}",
                 "a settings file Claude Code cannot read may switch every hook off; fix it",
+                "settings-unreadable",
             )
         ]
     if not layer.doc.exists:
         if record is not None:
-            return [Check(name, FAIL, f"{layer.path} is gone but init installed hooks there")]
+            why = f"{layer.path} is gone but init installed hooks there"
+            return [Check(name, FAIL, why, code="settings-gone")]
         return [Check(name, INFO, f"{layer.path} does not exist")]
     checks: list[Check] = []
     data = layer.doc.data
@@ -538,6 +561,7 @@ def check_layer(layer: Layer, record: install.InstallRecord | None) -> list[Chec
                 f"{layer.path} starts with a UTF-8 BOM (some readers ignore such files, and then "
                 "the hooks in it do not load)",
                 "re-save it without BOM, or run 'boundkeep init' which rewrites it without one",
+                "settings-bom",
             )
         )
     checks += _concern_checks(name, layer, data, record, has_own=bool(own))
@@ -549,6 +573,7 @@ def check_layer(layer: Layer, record: install.InstallRecord | None) -> list[Chec
                     FAIL,
                     f"{layer.path} no longer contains boundkeep's hooks",
                     "run 'boundkeep init' again",
+                    "hooks-missing",
                 )
             )
         else:
@@ -577,6 +602,7 @@ def _check_own_hooks(
                 FAIL,
                 f"{path}: no boundkeep hook for {', '.join(missing)}",
                 "run 'boundkeep init' again",
+                "hook-event-missing",
             )
         )
     if "SessionStart" not in present:
@@ -606,6 +632,7 @@ def _check_own_hooks(
                     f"{path}: the {event} entry runs the {last!r} handler, so the event is not "
                     "handled as it should be",
                     "run 'boundkeep init' again",
+                    "hook-altered",
                 )
             )
             continue
@@ -618,6 +645,7 @@ def _check_own_hooks(
                     f"{hook_main.MIN_ENTRY_TIMEOUT_S[sub]:g}-{hook_main.MAX_ENTRY_TIMEOUT_S:g} s "
                     f"(found {hook.get('timeout')!r}); Claude Code could skip or cut off the hook",
                     "run 'boundkeep init' again",
+                    "hook-altered",
                 )
             )
         if event != "PostToolUse" and not hook_main.matcher_acceptable(event, matcher, None):
@@ -627,6 +655,7 @@ def _check_own_hooks(
                     FAIL,
                     f"{path}: the {event} matcher is {matcher!r}, so some events skip the hook",
                     "run 'boundkeep init' again",
+                    "hook-matcher",
                 )
             )
     if record is not None:
@@ -646,6 +675,7 @@ def _check_own_hooks(
                     FAIL,
                     f"{path}: {problem}",
                     "run 'boundkeep init' again, or investigate who changed it",
+                    "hook-altered",
                 )
             )
 
@@ -657,7 +687,11 @@ def _check_own_hooks(
         for problem in problems:
             checks.append(
                 Check(
-                    name, FAIL, f"{path}: hook command {command}: {problem}", "run 'boundkeep init'"
+                    name,
+                    FAIL,
+                    f"{path}: hook command {command}: {problem}",
+                    "run 'boundkeep init'",
+                    "hook-command",
                 )
             )
     checks += _check_pinned_home(name, path, own)
@@ -686,6 +720,7 @@ def _check_pinned_home(
                     f"{path}: the hook is pinned to {pinned} but boundkeep uses {current}: the "
                     "hook would talk to a daemon (or none) that is not the one you run",
                     "run 'boundkeep init' again with the home you want",
+                    "hook-other-home",
                 )
             )
             break
@@ -996,6 +1031,19 @@ def check_hook_command_self_test(layers: list[Layer]) -> list[Check]:
     return checks
 
 
+def _managed_registry_value() -> Any:
+    """The managed settings in the registry as they are stored; None when there are none."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\ClaudeCode") as key:
+            return winreg.QueryValueEx(key, "Settings")[0]
+    except FileNotFoundError:
+        return None
+
+
 def check_managed_settings() -> list[Check]:
     if sys.platform != "win32":
         return [
@@ -1017,20 +1065,22 @@ def check_managed_settings() -> list[Check]:
     except FileNotFoundError:
         pass
     except (OSError, ValueError) as exc:
-        return [Check("managed-settings", WARN, f"{file_path} could not be read ({exc})")]
-    try:
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\ClaudeCode") as key:
-            value, _kind = winreg.QueryValueEx(key, "Settings")
-        parsed_reg = json.loads(value)
-        if isinstance(parsed_reg, dict):
-            found.append(("HKLM\\SOFTWARE\\Policies\\ClaudeCode", parsed_reg))
-    except (OSError, ValueError, TypeError):
-        pass
-    if not found:
-        return [Check("managed-settings", OK, "no managed settings found")]
+        why = f"{file_path} could not be read ({exc})"
+        return [Check("managed-settings", WARN, why, code="managed-unreadable")]
     checks: list[Check] = []
+    where = "HKLM\\SOFTWARE\\Policies\\ClaudeCode"
+    try:
+        value = _managed_registry_value()
+        if value is not None:
+            parsed_reg = json.loads(value)
+            if isinstance(parsed_reg, dict):
+                found.append((where, parsed_reg))
+    except (OSError, ValueError, TypeError) as exc:
+        # revision 75: it used to count as "no managed settings", and those can drop every hook
+        why = f"{where} could not be read ({type(exc).__name__}); managed settings can drop hooks"
+        checks.append(Check("managed-settings", WARN, why, code="managed-unreadable"))
+    if not found and not checks:
+        return [Check("managed-settings", OK, "no managed settings found")]
     for where, settings in found:
         if ownhook.disables_hooks(settings):
             checks.append(
@@ -1039,6 +1089,7 @@ def check_managed_settings() -> list[Check]:
                     FAIL,
                     f"{where} sets disableAllHooks: every hook is off",
                     "ask whoever manages this machine to remove it",
+                    "managed-disables",
                 )
             )
         elif settings.get("allowManagedHooksOnly"):
@@ -1048,6 +1099,7 @@ def check_managed_settings() -> list[Check]:
                     FAIL,
                     f"{where} sets allowManagedHooksOnly: user and project hooks are dropped",
                     "ask whoever manages this machine to allow boundkeep's hooks",
+                    "managed-only",
                 )
             )
         else:
@@ -1476,7 +1528,8 @@ def _guard(name: str, fn: Callable[[], list[Check]]) -> list[Check]:
     try:
         return fn()
     except Exception as exc:  # noqa: BLE001 - a crashing check must show up as a failure
-        return [Check(name, FAIL, f"the check itself crashed ({type(exc).__name__}: {exc})")]
+        why = f"the check itself crashed ({type(exc).__name__}: {exc})"
+        return [Check(name, FAIL, why, code="crashed")]
 
 
 def run_checks(project_dir: str, home: str | None = None, *, dir_given: bool = True) -> list[Check]:
@@ -1546,7 +1599,8 @@ def _guard_endpoint(home: str) -> tuple[list[Check], Endpoint | None]:
     try:
         return check_endpoint(home)
     except Exception as exc:  # noqa: BLE001
-        return [Check("endpoint", FAIL, f"the check itself crashed ({type(exc).__name__})")], None
+        why = f"the check itself crashed ({type(exc).__name__})"
+        return [Check("endpoint", FAIL, why, code="crashed")], None
 
 
 _TAGS = {OK: "[ OK ]", WARN: "[WARN]", FAIL: "[FAIL]", INFO: "[info]"}
@@ -1556,7 +1610,8 @@ def run(args: argparse.Namespace) -> int:
     project_dir = os.path.abspath(args.project_dir or os.getcwd())
     checks = run_checks(project_dir, dir_given=bool(args.project_dir))
     if args.json:
-        console.out(json.dumps([asdict(c) for c in checks], ensure_ascii=False, indent=2))
+        shown = [{k: v for k, v in asdict(c).items() if k != "code"} for c in checks]
+        console.out(json.dumps(shown, ensure_ascii=False, indent=2))
     else:
         for check in checks:
             console.out(f"{_TAGS[check.status]} {check.name}: {check.detail}")

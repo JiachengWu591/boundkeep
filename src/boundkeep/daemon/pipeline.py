@@ -224,6 +224,8 @@ LINK_RULE_IDS = frozenset(
         f"{LINK_RULE_PREFIX}copy-protect-guard-config-dir",
         f"{LINK_RULE_PREFIX}protect-guard-code",
         f"{LINK_RULE_PREFIX}copy-protect-guard-code",
+        f"{LINK_RULE_PREFIX}protect-guard-shortcut",
+        f"{LINK_RULE_PREFIX}copy-protect-guard-shortcut",
     }
 )
 _LINK_REASON = "a link to a protected file would let a later write change it"
@@ -309,6 +311,7 @@ def _config_dir_rules(env: Mapping[str, str], home: str | None) -> tuple[Rule, .
 
 _GUARD_CODE_RULE_ID = "protect-guard-code"
 _GUARD_DIRS_RULE_ID = "protect-guard-dirs"
+_SHORTCUT_RULE_ID = "protect-guard-shortcut"
 # The key with which the web console speaks to this process (spec §11, revision 70). Named by
 # itself: ``no-secret-read`` denies it only for its ``.key`` ending, and only in a policy that
 # still has that rule.
@@ -379,6 +382,28 @@ def _installed_paths() -> tuple[list[str], list[str], list[str]]:
     return trees, files, homes
 
 
+def _shortcut_rule() -> Rule:
+    """``protect-guard-shortcut`` (spec §7, revision 75): no write to a file that can pass for
+    boundkeep's icon, which the user starts with a double click: ``boundkeep*.lnk`` and ``.url``
+    anywhere, and ``boundkeep*.*`` on the desktop and in the start menu."""
+    from boundkeep import shortcut
+
+    globs: dict[str, None] = {"**/boundkeep*.lnk": None, "**/boundkeep*.url": None}
+    for folder in shortcut.guarded_folders():
+        key = _guard_key(folder)
+        base = _guard_globs(key, tree=True) if key else None
+        if base is not None and len(base) + 16 <= MAX_PATTERN_LENGTH:
+            globs[f"{base}/boundkeep*.*"] = None
+    return Rule.model_validate(
+        {
+            "id": _SHORTCUT_RULE_ID,
+            "match": {"path_glob": list(globs), "access": "write"},
+            "action": "deny",
+            "reason": "do not touch boundkeep's icon: the user starts boundkeep with it",
+        }
+    )
+
+
 def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, ...], list[str]]:
     """The rules that protect what the gate itself runs from, and problems that left holes.
 
@@ -391,6 +416,7 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
       on ``.claude/settings*.json`` guard the files, but renaming, moving or deleting the
       directory (``Rename-Item ~\\.claude x``, ``robocopy <empty> .claude /mir``) removes them
       all at once.
+    * ``protect-guard-shortcut``: no write to what can pass for boundkeep's icon (revision 75).
     """
     problems: list[str] = []
     trees, files, homes = _installed_paths()
@@ -460,6 +486,7 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
             }
         )
     )
+    rules.append(_shortcut_rule())
     return tuple(rules), problems
 
 
@@ -500,7 +527,7 @@ def runtime_policy_checked(
             f"({_clean(type(exc).__name__, 40)})"
         )
     for rule in tuple(built):
-        if rule.id in (_CONFIG_DIR_RULE_ID, _GUARD_CODE_RULE_ID):
+        if rule.id in (_CONFIG_DIR_RULE_ID, _GUARD_CODE_RULE_ID, _SHORTCUT_RULE_ID):
             built.extend(_link_twins(rule))
     # Spec §7, revision 70: a rule of the policy with the same NAME does not replace a built-in
     # one (an unrelated rule called ``protect-guard-code`` used to turn the protection off); only

@@ -623,7 +623,7 @@ def test_r9_the_runtime_twins_are_in_the_exact_set(tmp_path: Path) -> None:
     )
     twins = {r.id for r in runtime.rules if r.id.startswith(pipeline.LINK_RULE_PREFIX)}
     assert twins <= pipeline.LINK_RULE_IDS
-    assert len(twins) == 6
+    assert len(twins) == 8  # two each, for guard-files, -config-dir, -code and -shortcut
 
 
 # R-14: more directories of keys and application data

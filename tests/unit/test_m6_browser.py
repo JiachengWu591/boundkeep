@@ -129,7 +129,7 @@ def wait_until(check: Callable[[], bool], seconds: float = 15) -> None:
 
 def test_unlock_read_and_approve(console: Console, page: Any) -> None:
     unlock(console, page)
-    assert page.url == f"http://127.0.0.1:{console.rig.port}/control"  # the token left the bar
+    assert page.url == f"http://127.0.0.1:{console.rig.port}/"  # the token left the bar
     assert console.rig.control.page_token not in page.content()
     hook = ask(console, {"command": "npm test -- --ci", "description": "Run the tests"})
     card = page.locator(".card")
@@ -491,10 +491,9 @@ def test_what_is_pinned_neither_hides_the_page_nor_is_hidden_by_it(
     second.wait_for()
     page.evaluate("scrollTo(0, document.querySelector('.card.over').offsetTop + 50)")
     assert page.evaluate(SEEN, "lock-state")
-    assert page.evaluate(  # and what scrolls under it does not show through
-        "getComputedStyle(document.querySelector('.pinned')).backgroundColor "
-        "=== getComputedStyle(document.body).backgroundColor"
-    )
+    # and what scrolls under it does not show through
+    behind = "getComputedStyle(document.querySelector('.pinned')).backgroundColor"
+    assert page.evaluate(behind).startswith("rgb(")  # rgba(...) would let it through
     page.evaluate("document.querySelector('.card:not(.over) .approve').scrollIntoView(false)")
     second.and_(page.locator(":enabled")).wait_for()
     # It stays part of the page's flow: when it grows, the cards' second starts over (G16).
@@ -511,11 +510,18 @@ def test_what_is_pinned_neither_hides_the_page_nor_is_hidden_by_it(
     )
 
 
-def test_the_viewer_is_still_there(console: Console, page: Any) -> None:
-    page.goto(console.login)
-    with page.context.expect_page() as opened:
-        page.get_by_role("link", name="Audit log").click()
-    log = opened.value
-    log.wait_for_selector("#stream-rows tr")
-    assert "audit log (read-only)" in log.inner_text("h1")
-    assert log.evaluate("sessionStorage.getItem('bk-page')") is None
+def test_the_log_is_a_tab_and_costs_neither_the_lock_nor_the_question(
+    console: Console, page: Any
+) -> None:
+    """Revision 75: it used to be another page, and going there lost the write token."""
+    unlock(console, page)
+    hook = ask(console, {"command": "npm test"})
+    page.locator(".card").wait_for()
+    page.locator("#tab-log").click()
+    page.wait_for_selector("#stream-rows tr")
+    assert page.locator("#lock-state").is_visible()
+    assert page.locator("#badge").inner_text() == "1"
+    page.locator("#tab-questions").click()
+    assert page.locator(".approve").is_disabled()  # the cards were not there a moment ago
+    page.locator(".approve:enabled").click()
+    assert hook.result() == "allow"

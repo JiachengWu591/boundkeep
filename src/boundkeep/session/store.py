@@ -583,6 +583,15 @@ class SessionStore:
             self._failed("read marks", exc)
             return None
 
+    def mark_count(self) -> int | None:
+        """How many project marks there are (``ping``); None when unreadable."""
+        try:
+            with self._transaction() as conn:
+                return int(conn.execute("SELECT COUNT(*) FROM project_marks").fetchone()[0])
+        except Exception as exc:  # noqa: BLE001 - reported through last_error
+            self._failed("count marks", exc)
+            return None
+
     def clear_marks(self, directory: str | None) -> list[str] | None:
         """Remove the marks at or below ``directory`` (a canonical key), or every mark (None);
         the locations removed, None on failure. The user's ``boundkeep taint clear``."""
@@ -916,6 +925,9 @@ class UnavailableStore:
         return False
 
     def marks(self) -> list[Mark] | None:
+        return None
+
+    def mark_count(self) -> int | None:
         return None
 
     def clear_marks(self, directory: str | None) -> list[str] | None:

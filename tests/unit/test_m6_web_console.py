@@ -792,19 +792,20 @@ def test_an_unlock_is_logged_or_refused(world: World) -> None:
 def test_a_silent_web_process_closes_the_console(world: World) -> None:
     world.ready()
     hook = world.waiting(call())
-    for _ in range(5):
-        world.t += 2.1
+    for _ in range(wc.WEB_SILENT_TICKS):
+        world.t += wc.TICK_S
+        world.web.tick()
         answer = world.web.poll(hook)
     assert answer == "none"
     assert world.web.view() is None
-    assert world.web.state(world.ident) == {"gone": True}
+    assert world.web.state(world.ident) == {"gone": True, "why": "silent"}
     assert world.results() == ["closed"]
 
 
 def test_upkeep_alone_notices_a_silent_web_process(world: World) -> None:
     world.ready()
-    world.t += 10.5
-    world.web.tick()
+    for _ in range(wc.WEB_SILENT_TICKS):
+        world.web.tick()
     assert [r["action"] for r in world.events("console")] == ["open", "unlock", "close"]
 
 
@@ -819,8 +820,9 @@ def test_a_second_console_closes_the_first(world: World) -> None:
     assert world.results() == ["closed"]
     assert [r["action"] for r in world.events("console")][-2:] == ["close", "open"]
     assert world.web.pending(world.ident)["items"] == []
-    assert world.web.decide(first, epoch, ref, "allow") == {"gone": True}
-    assert world.web.check(first, epoch) == {"gone": True}
+    over = {"gone": True, "why": "replaced"}
+    assert world.web.decide(first, epoch, ref, "allow") == over
+    assert world.web.check(first, epoch) == over
     assert world.web.poll(hook) == "none"
     view = world.web.view()
     assert view is not None
@@ -831,7 +833,7 @@ def test_a_second_console_closes_the_first(world: World) -> None:
 def test_every_operation_needs_the_consoles_id(world: World, ident: Any) -> None:
     world.ready()
     epoch = world.web.state(world.ident)["epoch"]
-    gone = {"gone": True}
+    gone = {"gone": True, "why": "unknown"}
     assert world.web.state(ident) == gone
     assert world.web.pending(ident) == gone
     assert world.web.item(ident, "r") == gone

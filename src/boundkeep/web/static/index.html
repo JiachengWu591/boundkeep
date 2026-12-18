@@ -4,104 +4,242 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>boundkeep — audit log</title>
+  <title>boundkeep</title>
+  <link rel="icon" href="/static/boundkeep.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/shown.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <script src="/static/text.js" defer></script>
+  <script src="/static/home.js" defer></script>
+  <script src="/static/control.js" defer></script>
+  <script src="/static/log.js" defer></script>
+  <script src="/static/page.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#main">Skip to content</a>
+  <a class="skip" href="#main" data-t="skip"></a>
   <header class="bar">
-    <h1>boundkeep <span class="sub">audit log (read-only)</span></h1>
-    <nav aria-label="Views">
+    <h1><img src="/static/boundkeep.svg" alt="" width="22" height="22"> boundkeep</h1>
+    <nav data-t-label="views">
       <div role="tablist" id="tabs">
-        <button role="tab" id="tab-stream" aria-controls="view-stream" aria-selected="true">Live stream</button>
-        <button role="tab" id="tab-sessions" aria-controls="view-sessions" aria-selected="false">Sessions</button>
-        <button role="tab" id="tab-stats" aria-controls="view-stats" aria-selected="false">Statistics</button>
+        <button role="tab" id="tab-home" aria-controls="view-home" hidden data-t="tab-home"></button>
+        <button role="tab" id="tab-questions" aria-controls="view-questions" hidden><span data-t="tab-questions"></span> <span id="badge" class="badge" hidden></span></button>
+        <button role="tab" id="tab-policy" aria-controls="view-policy" hidden data-t="tab-policy"></button>
+        <button role="tab" id="tab-log" aria-controls="view-log" hidden data-t="tab-log"></button>
       </div>
     </nav>
-    <button id="theme" type="button" aria-pressed="false" title="Switch light and dark">Dark mode</button>
+    <div class="corner">
+      <button id="lang" type="button" class="quiet"></button>
+      <button id="theme" type="button" class="quiet" aria-pressed="false" data-t-title="theme-title"></button>
+    </div>
   </header>
 
   <main id="main">
-    <form id="filters" class="filters" aria-label="Filters">
-      <label>Text <input id="f-q" type="search" maxlength="200" autocomplete="off"></label>
-      <label>Session <input id="f-session" maxlength="200" autocomplete="off"></label>
-      <label>Tool <input id="f-tool" maxlength="200" autocomplete="off"></label>
-      <label>Event
-        <select id="f-event">
-          <option value="">any</option><option>pre</option><option>post</option>
-          <option>prompt</option><option>session</option><option>config</option><option>daemon</option>
-        </select>
-      </label>
-      <label>Decision
-        <select id="f-decision">
-          <option value="">any</option><option>deny</option><option>ask</option>
-          <option>allow</option><option>none</option>
-        </select>
-      </label>
-      <label>Decided by
-        <select id="f-layer">
-          <option value="">any</option><option>rules</option><option>gray</option><option>llm</option>
-          <option>taint</option><option>daemon</option><option>mode</option><option>other</option>
-        </select>
-      </label>
-      <label>Rule <input id="f-rule" maxlength="200" autocomplete="off"></label>
-      <label>From <input id="f-since" type="datetime-local"></label>
-      <label>To <input id="f-until" type="datetime-local"></label>
-      <button type="submit">Apply</button>
-      <button type="button" id="f-clear">Clear</button>
-    </form>
-    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <div class="pinned" id="pinned" hidden>
+      <section class="lockbar" data-t-label="lock-label">
+        <p id="lock-state" class="status" role="status" aria-live="polite" data-t="connecting"></p>
+        <button type="button" id="unlock" class="primary" disabled data-t="unlock"></button>
+        <button type="button" id="lock" disabled data-t="lock"></button>
+      </section>
 
-    <section id="view-stream" role="tabpanel" aria-labelledby="tab-stream">
-      <div class="toolbar">
-        <label><input type="checkbox" id="live" checked> Follow new events</label>
-        <span id="count" class="muted"></span>
+      <section id="code-box" class="code-box" aria-labelledby="code-title" hidden>
+        <h2 id="code-title" data-t="code-title"></h2>
+        <p id="code" class="code" aria-live="polite"></p>
+        <p><span data-t="code-where"></span> <span id="code-left" class="muted"></span></p>
+      </section>
+      <p id="message" class="status" role="status" aria-live="polite"></p>
+    </div>
+
+    <section id="view-home" role="tabpanel" aria-labelledby="tab-home" hidden>
+      <div id="hero" class="hero">
+        <svg class="shield" viewBox="0 0 48 48" aria-hidden="true">
+          <path class="body" d="M24 3 6 9v13c0 11 7.5 19.4 18 23 10.500-3.600 18-12 18-23V9z"/>
+          <path class="mark yes" d="m15.500 24.500 6 6 11.500-12.500"/>
+          <path class="mark no" d="m17 17.500 14 14m0-14-14 14"/>
+          <path class="mark ask" d="M24 14v12m0 6.500v.1"/>
+        </svg>
+        <div>
+          <h2 id="state-title" role="status" aria-live="polite" data-t="home-checking"></h2>
+          <p id="state-text"></p>
+          <p id="state-scope" class="muted"></p>
+          <ul id="state-reasons" class="reasons"></ul>
+        </div>
       </div>
+
+      <div class="tiles">
+        <section class="tile" id="tile-waiting" aria-labelledby="waiting-title" hidden>
+          <h3 id="waiting-title" data-t="waiting-title"></h3>
+          <p id="waiting-text" class="big"></p>
+          <p id="waiting-note" class="muted"></p>
+          <button type="button" id="waiting-go" class="primary" hidden data-t="waiting-go"></button>
+        </section>
+        <section class="tile" aria-labelledby="last-title">
+          <h3 id="last-title" data-t="last-title"></h3>
+          <p id="last-text" class="big"></p>
+        </section>
+        <section class="tile" aria-labelledby="today-title">
+          <h3 id="today-title" data-t="today-title"></h3>
+          <dl id="today" class="numbers"></dl>
+          <p id="today-note" class="muted"></p>
+        </section>
+      </div>
+
+      <section id="reminders" aria-labelledby="reminders-title" hidden>
+        <h3 id="reminders-title" data-t="reminders-title"></h3>
+        <ul id="notes" class="reasons"></ul>
+      </section>
+
+      <section aria-labelledby="recent-title">
+        <h3 id="recent-title"></h3>
+        <ul id="recent" class="recent"></ul>
+      </section>
+
+      <section id="others" aria-labelledby="others-title" hidden>
+        <h3 id="others-title" data-t="other-installs"></h3>
+        <ul id="installs" class="reasons"></ul>
+      </section>
+      <section id="old" aria-labelledby="old-title" hidden>
+        <h3 id="old-title" data-t="stale-installs"></h3>
+        <ul id="stale" class="reasons"></ul>
+      </section>
+      <p class="muted small"><span data-t="home-blind"></span> <span data-t="home-doctor"></span></p>
+    </section>
+
+    <section id="view-questions" role="tabpanel" aria-labelledby="tab-questions" hidden>
+      <h2 data-t="questions-title"></h2>
+      <p class="muted" data-t="questions-help"></p>
+      <ol id="cards" class="cards"></ol>
+      <p id="no-cards" class="empty" data-t="questions-none"></p>
+      <button type="button" id="clear" hidden data-t="questions-clear"></button>
+      <h3 data-t="terminal-only-title"></h3>
+      <ul id="terminal-only" class="plain"></ul>
+    </section>
+
+    <section id="view-policy" role="tabpanel" aria-labelledby="tab-policy" hidden>
+      <h2 data-t="policy-add"></h2>
+      <p class="muted" data-t="policy-add-help"></p>
+      <div class="editor">
+        <label><span data-t="policy-sentence"></span>
+          <input id="sentence" maxlength="4000" autocomplete="off">
+        </label>
+        <button type="button" id="preview" disabled data-t="policy-preview"></button>
+        <div id="to-send" hidden>
+          <p id="to-send-where"></p>
+          <pre id="to-send-text"></pre>
+          <button type="button" id="send" data-t="policy-send"></button>
+        </div>
+        <label><span data-t="policy-proposal"></span>
+          <textarea id="proposal" rows="12" spellcheck="false" autocomplete="off"></textarea>
+        </label>
+        <button type="button" id="check" class="primary" disabled data-t="policy-check"></button>
+      </div>
+      <div id="report" hidden>
+        <h3 id="report-title"></h3>
+        <div id="report-body"></div>
+        <button type="button" id="write" class="primary" hidden data-t="policy-write"></button>
+      </div>
+
+      <h2 data-t="policy-now"></h2>
+      <p id="policy-where" class="muted"></p>
+      <p id="undo-text"></p>
+      <button type="button" id="undo" disabled hidden data-t="policy-undo"></button>
       <div class="scroll">
-        <table class="events" aria-describedby="stream-help">
-          <caption id="stream-help" class="muted">Newest first. Press Enter on a row for its details.</caption>
-          <thead><tr><th scope="col">Time</th><th scope="col">Session</th><th scope="col">Event</th><th scope="col">Tool</th><th scope="col">Action</th><th scope="col">Verdict</th><th scope="col">Decided by / rules</th><th scope="col">Latency</th></tr></thead>
-          <tbody id="stream-rows"></tbody>
+        <table class="rules">
+          <caption class="muted" data-t="policy-table"></caption>
+          <thead><tr><th scope="col" data-t="col-rule"></th><th scope="col" data-t="col-action"></th><th scope="col" data-t="col-for"></th><th scope="col" data-t="col-matches"></th><th scope="col" data-t="col-reason"></th></tr></thead>
+          <tbody id="rules"></tbody>
         </table>
       </div>
-      <button type="button" id="more">Older events</button>
     </section>
 
-    <section id="view-sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
-      <div class="split">
-        <div>
-          <h2>Sessions</h2>
-          <ul id="session-list" class="sessions"></ul>
-        </div>
-        <div>
-          <h2 id="timeline-title">Timeline</h2>
-          <p class="muted">A shaded bar marks a taint window: calls made while the session had just read untrusted content.</p>
-          <p id="timeline-note" class="muted"></p>
-          <ol id="timeline" class="timeline"></ol>
-        </div>
+    <section id="view-log" role="tabpanel" aria-labelledby="tab-log" hidden>
+      <div role="tablist" id="log-tabs" class="subtabs" data-t-label="log-views">
+        <button role="tab" id="tab-stream" aria-controls="view-stream" aria-selected="true" data-t="tab-stream"></button>
+        <button role="tab" id="tab-sessions" aria-controls="view-sessions" aria-selected="false" data-t="tab-sessions"></button>
+        <button role="tab" id="tab-stats" aria-controls="view-stats" aria-selected="false" data-t="tab-stats"></button>
       </div>
-    </section>
+      <form id="filters" class="filters" data-t-label="filters">
+        <label><span data-t="f-text"></span> <input id="f-q" type="search" maxlength="200" autocomplete="off"></label>
+        <label><span data-t="f-session"></span> <input id="f-session" maxlength="200" autocomplete="off"></label>
+        <label><span data-t="f-tool"></span> <input id="f-tool" maxlength="200" autocomplete="off"></label>
+        <label><span data-t="f-event"></span>
+          <select id="f-event">
+            <option value="" data-t="any"></option><option value="pre" data-t="e-pre"></option>
+            <option value="post" data-t="e-post"></option><option value="prompt" data-t="e-prompt"></option>
+            <option value="session" data-t="e-session"></option><option value="config" data-t="e-config"></option>
+            <option value="daemon" data-t="e-daemon"></option>
+          </select>
+        </label>
+        <label><span data-t="f-decision"></span>
+          <select id="f-decision">
+            <option value="" data-t="any"></option><option value="deny" data-t="v-deny"></option>
+            <option value="ask" data-t="v-ask"></option><option value="allow" data-t="v-allow"></option>
+            <option value="none" data-t="v-none"></option>
+          </select>
+        </label>
+        <label><span data-t="f-layer"></span>
+          <select id="f-layer">
+            <option value="" data-t="any"></option><option value="rules" data-t="l-rules"></option>
+            <option value="gray" data-t="l-gray"></option><option value="llm" data-t="l-llm"></option>
+            <option value="taint" data-t="l-taint"></option><option value="daemon" data-t="l-daemon"></option>
+            <option value="mode" data-t="l-mode"></option><option value="other" data-t="l-other"></option>
+          </select>
+        </label>
+        <label><span data-t="f-rule"></span> <input id="f-rule" maxlength="200" autocomplete="off"></label>
+        <label><span data-t="f-since"></span> <input id="f-since" type="datetime-local"></label>
+        <label><span data-t="f-until"></span> <input id="f-until" type="datetime-local"></label>
+        <button type="submit" class="primary" data-t="f-apply"></button>
+        <button type="button" id="f-clear" data-t="f-clear"></button>
+      </form>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
 
-    <section id="view-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
-      <h2>Tool calls</h2>
-      <p class="muted">Counts over tool calls (PreToolUse) that match the filters. A real log has no labels saying what should have been stopped, so there are no block or false-positive rates here; those come from the evaluation.</p>
-      <dl id="stats" class="stats"></dl>
-      <h3>Latency (ms, in the daemon)</h3>
-      <div id="latency" class="bars" role="img" aria-label="Latency distribution"></div>
-      <h3>Decided by</h3>
-      <div id="layers" class="bars"></div>
-      <h3>Tools</h3>
-      <div id="tools" class="bars"></div>
-    </section>
+      <section id="view-stream" role="tabpanel" aria-labelledby="tab-stream">
+        <div class="toolbar">
+          <label><input type="checkbox" id="live" checked> <span data-t="follow"></span></label>
+          <span id="count" class="muted"></span>
+        </div>
+        <div class="scroll">
+          <table class="events" aria-describedby="stream-help">
+            <caption id="stream-help" class="muted" data-t="stream-help"></caption>
+            <thead><tr><th scope="col" data-t="col-time"></th><th scope="col" data-t="col-session"></th><th scope="col" data-t="col-event"></th><th scope="col" data-t="col-tool"></th><th scope="col" data-t="col-what"></th><th scope="col" data-t="col-verdict"></th><th scope="col" data-t="col-by"></th><th scope="col" data-t="col-latency"></th></tr></thead>
+            <tbody id="stream-rows"></tbody>
+          </table>
+        </div>
+        <button type="button" id="more" data-t="older"></button>
+      </section>
 
-    <section id="detail" class="detail" aria-labelledby="detail-title" hidden>
-      <h2 id="detail-title">Record</h2>
-      <button type="button" id="detail-close">Close</button>
-      <dl id="detail-fields"></dl>
-      <h3>Whole record (redacted)</h3>
-      <pre id="detail-json"></pre>
+      <section id="view-sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
+        <div class="split">
+          <div>
+            <h2 data-t="tab-sessions"></h2>
+            <ul id="session-list" class="sessions"></ul>
+          </div>
+          <div>
+            <h2 id="timeline-title" data-t="timeline"></h2>
+            <p class="muted" data-t="timeline-help"></p>
+            <p id="timeline-note" class="muted"></p>
+            <ol id="timeline" class="timeline"></ol>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
+        <h2 data-t="stats-title"></h2>
+        <p class="muted" data-t="stats-help"></p>
+        <dl id="stats" class="stats"></dl>
+        <h3 data-t="stats-latency"></h3>
+        <div id="latency" class="bars" role="img" data-t-label="stats-latency-label"></div>
+        <h3 data-t="stats-layers"></h3>
+        <div id="layers" class="bars"></div>
+        <h3 data-t="stats-tools"></h3>
+        <div id="tools" class="bars"></div>
+      </section>
+
+      <section id="detail" class="detail" aria-labelledby="detail-title" hidden>
+        <h2 id="detail-title" data-t="record"></h2>
+        <button type="button" id="detail-close" data-t="close"></button>
+        <dl id="detail-fields"></dl>
+        <h3 data-t="record-whole"></h3>
+        <pre id="detail-json"></pre>
+      </section>
     </section>
   </main>
 </body>

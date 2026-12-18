@@ -1,20 +1,22 @@
-// boundkeep web: the read-only audit log viewer (spec §11 "Web 日志查看器", revision 65).
+// The audit log (spec §11 "Web 日志查看器", revision 65): events, sessions, statistics. Read-only.
 // Every string from the log reaches the page through text nodes, never as HTML, and with the
 // characters that are invisible or reorder the text spelled out (revision 66, see shown.js).
 "use strict";
 
-(function () {
+const bkLog = (function () {
   const $ = (id) => document.getElementById(id);
+  const { textNodes, asText, el } = bkShown;
+  const { t } = bkText;
+  const VIEWS = ["stream", "sessions", "stats"];
   const state = {
-    view: "stream", before: null, lastSeq: 0, source: null, session: null,
-    matching: null, shown: 0, skipped: 0, opener: null,
+    view: "stream", visible: false, before: null, lastSeq: 0, source: null, session: null,
+    matching: null, shown: 0, skipped: 0, opener: null, status: null, detail: null,
   };
 
-  const { textNodes, asText, el, startTheme } = bkShown;
-
-  function setStatus(text, error) {
+  function setStatus(key, values, error) {
+    state.status = [key, values, error];
     const status = $("status");
-    status.replaceChildren(textNodes(text || ""));
+    status.replaceChildren(textNodes(key ? t(key, values) : ""));
     status.classList.toggle("error", Boolean(error));
   }
 
@@ -40,12 +42,12 @@
     const url = params && [...params].length ? path + "?" + params.toString() : path;
     const response = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
     if (response.status === 401) {
-      setStatus("Not logged in (or the viewer restarted): open the link boundkeep web printed in your terminal.", true);
+      setStatus("not-logged-in", null, true);
       throw new Error("unauthorized");
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      setStatus("Error: " + (data.error || response.status), true);
+      setStatus("error", { why: data.error || response.status }, true);
       throw new Error(String(data.error || response.status));
     }
     return data;
@@ -54,13 +56,18 @@
   function when(ts) {
     if (!ts) return "";
     const moment = new Date(ts);
-    return Number.isNaN(moment.getTime()) ? String(ts) : moment.toLocaleString();
+    return Number.isNaN(moment.getTime()) ? String(ts) : moment.toLocaleString(bkText.locale());
   }
+
+  // The codes of the log in the language of the page. Two columns show them; the details show the
+  // record as it is.
+  const verdict = (value) => (typeof value === "string" && value ? bkText.code("v", value) : "");
+  const event = (value) => (typeof value === "string" && value ? bkText.code("e", value) : "");
 
   function verdictCell(r) {
     const decision = r.decision || "";
-    const cell = el("td", null, el("span", { className: "verdict-" + decision.replace(/[^a-z]/g, ""), text: decision }));
-    if (r.would_be) cell.append(el("div", { className: "muted", text: "would be " + r.would_be }));
+    const cell = el("td", null, el("span", { className: "verdict-" + decision.replace(/[^a-z]/g, ""), text: verdict(decision) }));
+    if (r.would_be) cell.append(el("div", { className: "muted", text: t("would-be", { verdict: verdict(r.would_be) }) }));
     return cell;
   }
 
@@ -68,19 +75,19 @@
     const cell = el("td", { text: r.decided_by || "" });
     if (Array.isArray(r.rules) && r.rules.length) cell.append(el("div", { className: "muted", text: asText(r.rules, ", ") }));
     if (r.llm && r.llm.sent) {
-      const parts = ["LLM: " + (r.llm.outcome || "")];
+      const parts = [t("llm-line", { outcome: r.llm.outcome || "" })];
       if (r.llm.model_verdict) parts.push(r.llm.model_verdict);
-      if (r.llm.risk !== undefined && r.llm.risk !== null) parts.push("risk " + r.llm.risk);
+      if (r.llm.risk !== undefined && r.llm.risk !== null) parts.push(t("risk", { risk: r.llm.risk }));
       cell.append(el("div", { className: "muted", text: parts.join(" · ") }));
     }
     return cell;
   }
 
   function streamRow(r) {
-    const row = el("tr", { tabIndex: 0, className: r.tainted ? "tainted" : "", title: r.tainted ? "in a taint window" : null },
+    const row = el("tr", { tabIndex: 0, className: r.tainted ? "tainted" : "", title: r.tainted ? t("in-taint") : null },
       el("td", { text: when(r.ts) }),
       el("td", { text: (r.session || "").slice(0, 8), title: r.session || "" }),
-      el("td", { text: r.event || "" }),
+      el("td", { text: event(r.event) }),
       el("td", { text: r.tool || "" }),
       el("td", null, el("span", { className: "summary", text: r.summary || "" })),
       verdictCell(r),
@@ -89,7 +96,7 @@
     );
     const open = () => showDetail(r.seq);
     row.addEventListener("click", open);
-    row.addEventListener("keydown", (event) => { if (event.key === "Enter") open(); });
+    row.addEventListener("keydown", (pressed) => { if (pressed.key === "Enter") open(); });
     return row;
   }
 
@@ -116,13 +123,12 @@
       state.skipped = data.skipped_lines;
       renderCount();
     }
-    setStatus(data.partial ? "The search stopped after a while; \"More\" searches on from where it got to." : "");
+    setStatus(data.partial ? "search-stopped" : null);
   }
 
   function renderCount() {
-    const skipped = state.skipped ? "; " + state.skipped + " unreadable line(s) skipped" : "";
-    const matching = state.matching === null ? "more than " + state.shown : String(state.matching);
-    $("count").textContent = matching + " matching" + skipped;
+    const matching = state.matching === null ? t("count-more", { count: state.shown }) : t("count", { count: state.matching });
+    $("count").textContent = matching + (state.skipped ? t("count-skipped", { count: state.skipped }) : "");
   }
 
   function follow() {
@@ -130,13 +136,13 @@
       state.source.close();
       state.source = null;
     }
-    if (!$("live").checked || state.view !== "stream") return;
+    if (!state.visible || !$("live").checked || state.view !== "stream") return;
     const params = filters();
     params.set("after", String(state.lastSeq));
     const source = new EventSource("/api/stream?" + params.toString());
-    source.addEventListener("rows", (event) => {
+    source.addEventListener("rows", (message) => {
       let rows;
-      try { rows = JSON.parse(event.data); } catch (e) { return; }
+      try { rows = JSON.parse(message.data); } catch (e) { return; }
       const body = $("stream-rows");
       for (const r of rows) {
         body.prepend(streamRow(r));
@@ -147,7 +153,7 @@
       else state.matching += rows.length;
       renderCount();
     });
-    source.addEventListener("error", () => setStatus("Live stream interrupted; it reconnects by itself.", false));
+    source.addEventListener("error", () => setStatus("stream-interrupted"));
     state.source = source;
   }
 
@@ -156,41 +162,42 @@
     const list = $("session-list");
     list.replaceChildren();
     for (const s of data.sessions) {
-      const label = [s.session.slice(0, 12), s.calls + " calls"];
-      if (s.decisions.deny) label.push(s.decisions.deny + " denied");
-      if (s.decisions.ask) label.push(s.decisions.ask + " asked");
-      if (s.tainted) label.push("tainted");
+      const label = [s.session.slice(0, 12), t("session-calls", { count: s.calls })];
+      if (s.decisions.deny) label.push(t("session-denied", { count: s.decisions.deny }));
+      if (s.decisions.ask) label.push(t("session-asked", { count: s.decisions.ask }));
+      if (s.tainted) label.push(t("session-tainted"));
       const button = el("button", { type: "button", text: label.join(" · "), title: s.session });
       button.addEventListener("click", () => loadTimeline(s.session));
       list.append(el("li", null, button));
     }
-    if (!data.sessions.length) list.append(el("li", { className: "muted", text: "No sessions in the log." }));
+    if (!data.sessions.length) list.append(el("li", { className: "muted", text: t("sessions-none") }));
   }
 
   async function loadTimeline(session) {
     state.session = session;
     const data = await api("/api/timeline", new URLSearchParams({ session }));
-    $("timeline-title").replaceChildren("Timeline of ", textNodes(session));
+    if (state.session !== session) return;  // another one was chosen meanwhile
+    $("timeline-title").replaceChildren(t("timeline-of") + " ", textNodes(session));
     const list = $("timeline");
     list.replaceChildren();
-    if (data.shown < data.events) list.append(el("li", { className: "muted", text: "Showing the last " + data.shown + " of " + data.events + " events." }));
+    if (data.shown < data.events) list.append(el("li", { className: "muted", text: t("timeline-shown", data) }));
     // a window runs from its first to its last tainted call: tool results in between are in it too
     const inWindow = (seq) => data.taint_windows.some(([first, last]) => seq >= first && seq <= last);
     for (const r of data.rows) {
       const shaded = inWindow(r.seq);
-      const item = el("li", { tabIndex: 0, className: shaded ? "tainted" : "", title: shaded ? "in a taint window" : null },
+      const item = el("li", { tabIndex: 0, className: shaded ? "tainted" : "", title: shaded ? t("in-taint") : null },
         el("span", { className: "muted", text: when(r.ts) + " " }),
-        el("strong", { text: (r.event || "") + " " + (r.tool || "") + " " }),
-        el("span", { className: "verdict-" + (r.decision || "").replace(/[^a-z]/g, ""), text: r.decision || "" }),
+        el("strong", { text: event(r.event) + " " + (r.tool || "") + " " }),
+        el("span", { className: "verdict-" + (r.decision || "").replace(/[^a-z]/g, ""), text: verdict(r.decision) }),
         el("div", { className: "summary", text: r.summary || "" }),
       );
       const open = () => showDetail(r.seq);
       item.addEventListener("click", open);
-      item.addEventListener("keydown", (event) => { if (event.key === "Enter") open(); });
+      item.addEventListener("keydown", (pressed) => { if (pressed.key === "Enter") open(); });
       list.append(item);
     }
     const windows = data.taint_windows.length;
-    $("timeline-note").textContent = windows ? windows + " taint window(s) in this session." : "No taint window in this session.";
+    $("timeline-note").textContent = windows ? t("taint-windows", { count: windows }) : t("taint-none");
   }
 
   function bars(container, entries, unit) {
@@ -210,25 +217,33 @@
     const share = data.llm_call_share === null ? "—" : (100 * data.llm_call_share).toFixed(1) + "%";
     const lat = data.latency_ms;
     const items = [
-      ["Tool calls", data.calls],
-      ["Blocked (deny)", data.denied],
-      ["Asked", data.asked],
-      ["Asks per 100 calls", data.asks_per_100 === null ? "—" : data.asks_per_100],
-      ["In audit-only mode, would have been", Object.entries(data.would_be).map(([k, v]) => k + " " + v).join(", ") || "—"],
-      ["Sent to the LLM audit", data.llm_calls + " (" + share + " of calls)"],
-      ["Latency p50 / p95", lat.n ? lat.p50.toFixed(1) + " / " + lat.p95.toFixed(1) + " ms" : "—"],
-      ["Calls in a taint window", data.tainted_calls],
-      ["Records in the log", data.events],
-      ["Unreadable lines skipped", data.skipped_lines],
+      ["calls", data.calls],
+      ["denied", data.denied],
+      ["asked", data.asked],
+      ["per-100", data.asks_per_100 === null ? "—" : data.asks_per_100],
+      ["would", Object.entries(data.would_be).map(([k, v]) => verdict(k) + " " + v).join(", ") || "—"],
+      ["llm", t("s-llm-value", { count: data.llm_calls, share })],
+      ["latency", lat.n ? lat.p50.toFixed(1) + " / " + lat.p95.toFixed(1) + " ms" : "—"],
+      ["tainted", data.tainted_calls],
+      ["events", data.events],
+      ["skipped", data.skipped_lines],
     ];
-    for (const [term, value] of items) list.append(el("dt", { text: term }), el("dd", { text: value }));
+    for (const [term, value] of items) list.append(el("dt", { text: t("s-" + term) }), el("dd", { text: value }));
     bars($("latency"), lat.buckets.map((b) => [b.le === null ? "> 5000" : "≤ " + b.le, b.n]));
-    bars($("layers"), Object.entries(data.layers));
+    bars($("layers"), Object.entries(data.layers).map(([name, n]) => [bkText.code("l", name), n]));
     bars($("tools"), Object.entries(data.tools));
   }
 
   async function showDetail(seq) {
-    const data = await api("/api/events/" + encodeURIComponent(String(seq)));
+    state.detail = await api("/api/events/" + encodeURIComponent(String(seq)));
+    renderDetail();
+    if ($("detail").hidden) state.opener = document.activeElement;  // where focus goes back to
+    $("detail").hidden = false;
+    $("detail-close").focus();
+  }
+
+  function renderDetail() {
+    const data = state.detail;
     const record = data.record || {};
     const fields = $("detail-fields");
     fields.replaceChildren();
@@ -236,25 +251,22 @@
     const target = record.target && typeof record.target === "object"
       ? Object.entries(record.target).map(([k, v]) => k + "=" + asText(v, ", ")).join("\n") : asText(record.target);
     const rows = [
-      ["Time", when(record.ts)], ["Session", record.session_id], ["Event", record.event],
-      ["Tool", record.tool_name], ["Command", record.command], ["Target", target],
-      ["Decision", record.decision], ["Would be", record.would_be], ["Decided by", record.decided_by],
-      ["Layer", data.layer], ["Rules", asText(record.rules, ", ")], ["Reason", record.reason],
-      ["Gray reasons", asText(record.gray_reasons, "\n")],
-      ["Taint", record.taint ? JSON.stringify(record.taint) : null],
-      ["LLM outcome", llm.outcome], ["LLM verdict", llm.model_verdict],
-      ["LLM risk", llm.risk], ["LLM reasoning", llm.reasoning], ["LLM reason for the user", llm.reason_for_user],
-      ["Latency", record.latency_ms === undefined ? null : record.latency_ms + " ms"],
+      ["time", when(record.ts)], ["session", record.session_id], ["event", record.event],
+      ["tool", record.tool_name], ["command", record.command], ["target", target],
+      ["decision", record.decision], ["would", record.would_be], ["by", record.decided_by],
+      ["layer", data.layer], ["rules", asText(record.rules, ", ")], ["reason", record.reason],
+      ["gray", asText(record.gray_reasons, "\n")],
+      ["taint", record.taint ? JSON.stringify(record.taint) : null],
+      ["llm-outcome", llm.outcome], ["llm-verdict", llm.model_verdict],
+      ["llm-risk", llm.risk], ["llm-reasoning", llm.reasoning], ["llm-user", llm.reason_for_user],
+      ["latency", record.latency_ms === undefined ? null : record.latency_ms + " ms"],
     ];
     for (const [term, value] of rows) {
       if (value === undefined || value === null || value === "") continue;
-      fields.append(el("dt", { text: term }), el("dd", { text: asText(value, ", ") }));
+      fields.append(el("dt", { text: t("d-" + term) }), el("dd", { text: asText(value, ", ") }));
     }
     // JSON.stringify leaves the hidden characters as they are: spell them out here too
     $("detail-json").replaceChildren(textNodes(JSON.stringify(record, null, 2)));
-    if ($("detail").hidden) state.opener = document.activeElement;  // where focus goes back to
-    $("detail").hidden = false;
-    $("detail-close").focus();
   }
 
   function closeDetail() {
@@ -267,8 +279,8 @@
 
   function show(view) {
     state.view = view;
-    setStatus("");  // a message belongs to the view that wrote it
-    for (const name of ["stream", "sessions", "stats"]) {
+    setStatus(null);  // a message belongs to the view that wrote it
+    for (const name of VIEWS) {
       const selected = name === view;
       $("tab-" + name).setAttribute("aria-selected", String(selected));
       $("tab-" + name).tabIndex = selected ? 0 : -1;
@@ -282,28 +294,41 @@
     if (state.view === "stream") done(loadStream(true).then(follow));
     else {
       follow();
-      if (state.view === "sessions") done(loadSessions());
-      else done(loadStats());
+      if (state.view === "sessions") {
+        done(loadSessions());
+        // its title went back to the plain word if the language was changed meanwhile
+        if (state.session !== null) done(loadTimeline(state.session));
+      } else done(loadStats());
     }
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
-    startTheme();
-    const tabs = ["stream", "sessions", "stats"];
-    for (const name of tabs) $("tab-" + name).addEventListener("click", () => show(name));
-    $("tabs").addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-      const step = event.key === "ArrowRight" ? 1 : -1;
-      const next = tabs[(tabs.indexOf(state.view) + step + tabs.length) % tabs.length];
+  function relabel() {
+    if (!state.visible) return;  // it is loaded again when it is shown
+    if (state.detail !== null && !$("detail").hidden) renderDetail();
+    refresh();
+  }
+
+  function start() {
+    for (const name of VIEWS) $("tab-" + name).addEventListener("click", () => show(name));
+    $("log-tabs").addEventListener("keydown", (pressed) => {
+      if (pressed.key !== "ArrowRight" && pressed.key !== "ArrowLeft") return;
+      const step = pressed.key === "ArrowRight" ? 1 : -1;
+      const next = VIEWS[(VIEWS.indexOf(state.view) + step + VIEWS.length) % VIEWS.length];
       show(next);
       $("tab-" + next).focus();
     });
-    $("filters").addEventListener("submit", (event) => { event.preventDefault(); refresh(); });
+    $("filters").addEventListener("submit", (sent) => { sent.preventDefault(); refresh(); });
     $("f-clear").addEventListener("click", () => { $("filters").reset(); refresh(); });
     $("live").addEventListener("change", follow);
     $("more").addEventListener("click", () => loadStream(false).catch(() => {}));
     $("detail-close").addEventListener("click", closeDetail);
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeDetail(); });
-    show("stream");
-  });
+    document.addEventListener("keydown", (pressed) => { if (pressed.key === "Escape") closeDetail(); });
+    bkText.onChange(relabel);
+  }
+
+  return {
+    start,
+    shown: () => { state.visible = true; show(state.view); },
+    left: () => { state.visible = false; closeDetail(); follow(); },
+  };
 })();

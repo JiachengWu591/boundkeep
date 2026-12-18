@@ -19,8 +19,10 @@ API (all ``GET``; filters: ``since``, ``until`` as ISO times, ``session``, ``too
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -141,9 +143,20 @@ def create_app(
     stream_limit_s: float | None = None,
     control: Control | None = None,
     editor: PolicyEditor | None = None,
+    closing: threading.Event | None = None,
+    home: Callable[[], dict[str, Any]] | None = None,
+    lang: str = "en",
 ) -> Guard:
     """The viewer as an ASGI application, wrapped in its guard. ``stream_limit_s`` ends a live
-    stream after that long (tests; None keeps it open until the browser goes)."""
+    stream after that long (tests; None keeps it open until the browser goes). Once ``closing``
+    (by default the console's own) is set the streams end: the server waits for them. ``home`` gives
+    what the home page shows (``web.home``); without it there is no such page. ``lang``: the
+    language the page starts with."""
+    if home is not None and extra_host is not None:
+        raise ValueError("the home page is only for 127.0.0.1")
+    if closing is None:
+        closing = control.closing if control is not None else threading.Event()
+    stopping = closing.is_set
 
     async def refreshed() -> None:
         await anyio.to_thread.run_sync(index.refresh)
@@ -204,7 +217,7 @@ def create_app(
             quiet = 0.0
             spent = 0.0
             yield b": boundkeep stream\n\n"
-            while not await request.is_disconnected():
+            while not stopping() and not await request.is_disconnected():
                 await refreshed()
                 rows, last, more = await anyio.to_thread.run_sync(index.follow, query, last)
                 if rows:
@@ -223,12 +236,26 @@ def create_app(
                 await anyio.sleep(poll_s)
                 spent += poll_s
 
+        async def seen() -> AsyncIterator[bytes]:
+            # an open log page is an open page too (``Control.pages``)
+            with control.page_here() if control is not None else contextlib.nullcontext():
+                async for chunk in body():
+                    yield chunk
+
         return StreamingResponse(
-            body(), media_type="text/event-stream", headers={"x-accel-buffering": "no"}
+            seen(), media_type="text/event-stream", headers={"x-accel-buffering": "no"}
         )
 
     async def page(_request: Request) -> Response:
         return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
+
+    async def about(_request: Request) -> Response:
+        """What this page has: the tabs and the language."""
+        return _json({"home": home is not None, "control": control is not None, "lang": lang})
+
+    async def at_home(_request: Request) -> Response:
+        assert home is not None
+        return _json(await anyio.to_thread.run_sync(home))
 
     extra: list[Route] = []
     if control is not None:
@@ -236,10 +263,13 @@ def create_app(
 
         assert editor is not None
         extra = control_routes(control, editor)
+    if home is not None:
+        extra.append(Route("/api/home", at_home))
     app = Starlette(
         routes=[
             *extra,
             Route("/", page),
+            Route("/api/page", about),
             Route("/api/events", api(events)),
             Route("/api/events/{seq}", api(event)),
             Route("/api/sessions", api(sessions)),

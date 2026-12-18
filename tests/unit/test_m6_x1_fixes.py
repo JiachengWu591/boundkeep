@@ -669,7 +669,7 @@ def test_the_start_asks_for_another_browser(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any, answer: str, starts: bool
 ) -> None:
     rig = Rig(tmp_path / "home", monkeypatch)
-    monkeypatch.setattr(web_command, "install_notes", lambda: (None, None))
+    monkeypatch.setattr(web_command, "install_notes", lambda _say: (None, None))
     payload = rig.call(CLICK, {})
     rig.send("pre", payload)
     rig.send("post", payload)
@@ -698,12 +698,14 @@ def test_open_leaves_a_browser_alone_that_an_agent_has_driven(
     rig.start()
     rig.control.browser_driven = driven
     monkeypatch.setattr(web_command, "control_refused", lambda _args: None)
-    monkeypatch.setattr(web_command, "start_control", lambda *_args: rig.control)
+    monkeypatch.setattr(web_command, "start_control", lambda *_args, **_more: rig.control)
     monkeypatch.setattr(web_command, "read_terminal", lambda *_args: None)
     monkeypatch.setattr(uvicorn.Server, "run", lambda _self, sockets=None: None)
     links: list[str] = []
     monkeypatch.setattr("webbrowser.open", links.append)
-    args = argparse.Namespace(port=0, open=True, unsafe_bind=None, control=True, log=None)
+    args = argparse.Namespace(
+        port=0, open=True, unsafe_bind=None, control=True, log=None, lang=None
+    )
     assert web_command.cmd_web(args) == 0
     assert len(links) == (0 if driven else 1)
 
@@ -718,7 +720,7 @@ def test_the_yes_of_a_running_terminal_tool_does_not_count(
 ) -> None:
     """F3: it was started before the console was, typed, and ended."""
     rig = Rig(tmp_path / "home", monkeypatch)
-    monkeypatch.setattr(web_command, "install_notes", lambda: ("a risk", None))
+    monkeypatch.setattr(web_command, "install_notes", lambda _say: ("a risk", None))
     typing = rig.call("mcp__terminal__write", {})
     rig.send("pre", typing)
 

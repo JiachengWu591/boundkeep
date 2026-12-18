@@ -38,6 +38,15 @@ _TEXT_CHARS: Final = 300
 _SECRET_NAME = re.compile(r"key|token|secret|passw|credential|auth(?!or)|cookie", re.I)
 
 
+def key_is_set(llm: LlmAudit, env: Mapping[str, str]) -> bool:
+    """Can the key variable that ``llm``'s backend names be used as ``env`` has it? (The adapter's
+    own check before every call.) True for a backend that names none."""
+    from boundkeep.audit.backends.openai_compatible import key_problem
+
+    name = getattr(getattr(llm, llm.backend, None), "api_key_env", None)
+    return not isinstance(name, str) or key_problem(name, env.get(name)) is None
+
+
 def secret_values(env: Mapping[str, str], api_key_env: str | None = None) -> tuple[str, ...]:
     """The values of the environment variables whose names look like they hold a secret, the API
     key's variable among them: the send gate refuses a request that carries one (a path such as

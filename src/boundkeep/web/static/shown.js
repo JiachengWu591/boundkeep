@@ -1,5 +1,5 @@
 // How the pages of boundkeep web show text that somebody else wrote: the agent, a web page, a log
-// that was edited by hand. Shared by the log viewer (app.js) and the console (control.js), so there
+// that was edited by hand. Shared by every part of the page, so there
 // is one answer to "is what I see what will run?".
 "use strict";
 
@@ -96,7 +96,7 @@ const bkShown = (function () {
     return node;
   }
 
-  function theme(initial) {
+  function theme(initial, names) {
     const $ = (id) => document.getElementById(id);
     const root = document.documentElement;
     let mode = initial;
@@ -107,18 +107,19 @@ const bkShown = (function () {
     root.classList.toggle("light", mode === "light");
     const dark = mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
     $("theme").setAttribute("aria-pressed", String(dark));
-    $("theme").textContent = dark ? "Light mode" : "Dark mode";
+    $("theme").textContent = dark ? names.light : names.dark;
     return dark;
   }
 
-  // the theme button, and the theme picked last time
-  function startTheme() {
-    let dark = theme();
+  // the theme button, and the theme picked last time; ``names``: what the button says
+  function startTheme(names, onLanguage) {
+    let dark = theme(undefined, names());
     document.getElementById("theme").addEventListener("click", () => {
       const next = dark ? "light" : "dark";
       try { localStorage.setItem("bk-theme", next); } catch (e) { /* private mode */ }
-      dark = theme(next);
+      dark = theme(next, names());
     });
+    onLanguage(() => { dark = theme(undefined, names()); });
   }
 
   return { plain, textNodes, asText, el, lookalikes, startTheme };

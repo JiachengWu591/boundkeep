@@ -9,11 +9,14 @@ Layout under the home directory (all private to the current user, see ``fsperm``
     <home>/policy.yaml       the active policy (M0: version, mode, emit_allow, taint.sources)
     <home>/installs.json     settings files ``init`` modified and the entries it owns
     <home>/logs/audit.jsonl  audit log (rotated: audit.jsonl.1, audit.jsonl.2, ...)
+    <home>/logs/serve.log    what a daemon without a window reports (serve.log.1: the one before)
     <home>/serve.lock, serve.pid  single-instance lock and pid of the running daemon
     <home>/backups/          copies of settings files taken before ``init`` modifies them
     <home>/session.sqlite    session state (taint marks, task intent), with -wal / -shm (M3a)
     <home>/console.key       the key of the web console's channel to the daemon, new at every
                              start of the daemon (M6)
+    <home>/shortcuts.json    the icons ``app --shortcut`` made, with their hashes (M7)
+    <home>/browser/          throwaway browser profiles of ``boundkeep app`` (M7)
 
 ``BOUNDKEEP_HOME`` overrides the home directory; tests always set it to a temporary directory so
 they never touch the real one.
@@ -85,6 +88,10 @@ def audit_log_file(home: str | None = None) -> str:
     return os.path.join(log_dir(home), "audit.jsonl")
 
 
+def serve_log_file(home: str | None = None) -> str:
+    return os.path.join(log_dir(home), "serve.log")
+
+
 def lock_file(home: str | None = None) -> str:
     return _under("serve.lock", home)
 
@@ -99,6 +106,14 @@ def backups_dir(home: str | None = None) -> str:
 
 def session_db_file(home: str | None = None) -> str:
     return _under("session.sqlite", home)
+
+
+def shortcuts_file(home: str | None = None) -> str:
+    return _under("shortcuts.json", home)
+
+
+def browser_dir(home: str | None = None) -> str:
+    return _under("browser", home)
 
 
 def console_key_file(home: str | None = None) -> str:

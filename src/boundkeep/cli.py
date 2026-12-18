@@ -20,6 +20,8 @@ from collections.abc import Sequence
 
 from boundkeep import (
     __version__,
+    app,
+    background,
     claude_settings,
     console,
     evalcli,
@@ -28,10 +30,16 @@ from boundkeep import (
     install,
     paths,
     settings_io,
+    shortcut,
     taintcmd,
     trust,
 )
-from boundkeep.daemon.lifecycle import AlreadyRunning, SingleInstance, install_stop_handlers
+from boundkeep.daemon.lifecycle import (
+    AlreadyRunning,
+    SingleInstance,
+    install_stop_handlers,
+    lock_held,
+)
 from boundkeep.daemon.server import Daemon
 from boundkeep.ipc.base import ServerStartError
 from boundkeep.ipc.endpoint import EndpointError, new_endpoint, read_endpoint, write_endpoint
@@ -363,6 +371,8 @@ def _apply_init(
 
     endpoint = read_endpoint(endpoint_path)
     console.out(f"ipc endpoint : {endpoint.address}")
+    if not getattr(args, "next_steps", True):  # 'boundkeep app' goes on by itself
+        return EXIT_OK
     console.out("")
     console.out("Next: start the daemon with 'boundkeep serve', then run 'boundkeep doctor'.")
     for line in _epilogue(policy_path):
@@ -456,11 +466,12 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     except (SettingsError, ValueError) as exc:
         return _fail(str(exc))
     manifest_path = paths.manifest_file(home)
+    readable = True
     try:
         records = install.load_manifest(manifest_path)
     except SettingsError as exc:
         console.err(f"boundkeep: warning: {exc}; removing entries by shape instead")
-        records = []
+        records, readable = [], False
     record = install.find_record(records, settings_path)
 
     if not doc.exists:
@@ -514,7 +525,31 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         "Open Claude Code sessions stop running these hooks within seconds, without a restart: "
         "they are no longer protected by boundkeep."
     )
+    if readable and not install.drop_record(records, settings_path):
+        for line in _after_the_last_install(home):
+            console.out(line)
     return EXIT_OK
+
+
+def _after_the_last_install(home: str) -> list[str]:
+    """No install is left (spec §11, revision 75): the icons that are still what ``app --shortcut``
+    made go too; a daemon that runs is only mentioned, since an open session may still have the
+    hooks, and without a daemon each of its calls asks."""
+    lines: list[str] = []
+    try:
+        gone, left = shortcut.remove(home)
+    except shortcut.ShortcutError as exc:
+        gone, left = [], []
+        lines.append(f"the icons, if there are any, were left: {exc}")
+    lines += [f"removed the icon {path}" for path in gone]
+    lines += [
+        f"left {path}: it was changed since boundkeep made it (or is in use); look where it leads "
+        "before you open it, and delete it yourself"
+        for path in left
+    ]
+    if lock_held(paths.lock_file(home)):
+        lines.append("The daemon is still running; 'boundkeep stop' ends it.")
+    return lines
 
 
 # --------------------------------------------------------------------------------------------
@@ -524,6 +559,8 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     home = paths.home_dir()
+    # first: what goes wrong below has to end up in serve.log within its bounds
+    report = background.background_report() if args.background else console.BackgroundErr()
     try:
         endpoint = read_endpoint(paths.endpoint_file(home))
     except EndpointError as exc:
@@ -538,10 +575,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     except OSError as exc:
         return _fail(f"cannot take the daemon lock in {home} ({exc})")
     try:
-        daemon = Daemon(
-            endpoint, home=home, instances=args.instances, report=console.BackgroundErr()
-        )
-        asyncio.run(_serve(daemon))
+        daemon = Daemon(endpoint, home=home, instances=args.instances, report=report)
+        asyncio.run(_serve(daemon, background=args.background))
     except ServerStartError as exc:
         return _fail(str(exc))
     except KeyboardInterrupt:
@@ -551,10 +586,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-async def _serve(daemon: Daemon) -> None:
+async def _serve(daemon: Daemon, *, background: bool = False) -> None:
     stop = asyncio.Event()
     restore = install_stop_handlers(asyncio.get_running_loop(), stop)
-    console.out("boundkeep daemon: press Ctrl+C to stop")
+    if not background:
+        console.out("boundkeep daemon: press Ctrl+C to stop")
     try:
         await daemon.serve(stop)
     finally:
@@ -780,7 +816,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("serve", help="run the resident daemon in this terminal")
     p.add_argument("--instances", type=int, default=8, help="pipe instances (Windows), default 8")
+    # what 'boundkeep app' passes: the standard streams are logs/serve.log (spec revision 75)
+    p.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_serve)
+
+    background.add_parser(sub)
+    app.add_parser(sub)
 
     p = sub.add_parser("mode", help="show or set the mode: enforce or audit-only")
     p.add_argument("value", nargs="?", choices=("enforce", "audit-only"))

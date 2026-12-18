@@ -349,8 +349,8 @@ def test_the_page_and_its_files(logged_in: TestClient) -> None:
     page = logged_in.get("/")
     assert page.status_code == 200
     assert page.headers["content-type"].startswith("text/html")
-    assert b"/static/app.js" in page.content
-    assert logged_in.get("/static/app.js").status_code == 200
+    assert b"/static/log.js" in page.content
+    assert logged_in.get("/static/log.js").status_code == 200
     assert logged_in.get("/static/../security.py").status_code in (400, 404)
     for gone in ("/docs", "/redoc", "/openapi.json"):
         assert logged_in.get(gone).status_code == 404

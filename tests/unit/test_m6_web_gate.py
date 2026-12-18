@@ -34,7 +34,7 @@ class Page:
         answer = self.client.get(f"/login?token={rig.gate.token}")
         assert answer.status_code == 303
         place, _, self.token = answer.headers["location"].partition("#")
-        assert place == "/control"
+        assert place == "/"
         assert self.token == rig.control.page_token
         self.write = ""
 
@@ -190,7 +190,9 @@ def test_the_cookie_alone_reads_the_log_and_nothing_else(page: Page) -> None:
         answer = page.client.get(f"/api/control/{path}")
         assert answer.status_code == 403, path
         assert "something-private" not in answer.text
-    assert page.client.get("/control").status_code == 200  # an empty page without its token
+    moved = page.client.get("/control", follow_redirects=False)  # the page of 0.2.x
+    assert (moved.status_code, moved.headers["location"]) == (303, "/")
+    assert page.client.get("/").status_code == 200  # an empty page without its token
 
 
 def test_the_page_token_alone_reads_but_does_not_answer(page: Page) -> None:

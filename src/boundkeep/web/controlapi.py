@@ -5,9 +5,9 @@ host, the origin, the session cookie and the page token, and for a ``POST`` the 
 size of the body and the write token (except for asking for the unlock code). What remains is the
 daemon's word, asked by :class:`boundkeep.web.control.Control` on the spot for every write.
 
-``GET``  ``/control`` (the page), ``/api/control/state``, ``/api/control/stream`` (one JSON object
-per line; having it open is how the approval page counts as open), ``/api/control/items/<ref>``,
-``/api/control/codes/<id>``, ``/api/control/policy``.
+``GET``  ``/control`` (leads to ``/``, the one page since revision 75), ``/api/control/state``,
+``/api/control/stream`` (one JSON object per line; having it open is how the approval page counts as
+open), ``/api/control/items/<ref>``, ``/api/control/codes/<id>``, ``/api/control/policy``.
 
 ``POST`` ``/api/control/unlock``, ``lock``, ``decide``, ``policy/check``, ``policy/undo``,
 ``policy/write``, ``policy/preview``, ``policy/send``.
@@ -17,12 +17,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable
-from pathlib import Path
 from typing import Any, Final
 
 import anyio
 from starlette.requests import Request
-from starlette.responses import FileResponse, Response, StreamingResponse
+from starlette.responses import RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from boundkeep.web.confirm import Confirmation, Refused, Unreachable
@@ -31,7 +30,6 @@ from boundkeep.web.editor import EditorError, PolicyEditor, Stale
 
 __all__ = ["control_routes"]
 
-STATIC: Final = Path(__file__).resolve().parent / "static"
 STREAM_POLL_S: Final = 0.7
 STREAM_KEEPALIVE_S: Final = 5.0
 MAX_YAML_CHARS: Final = 128 * 1024
@@ -129,15 +127,16 @@ def control_routes(
         async def lines() -> AsyncIterator[bytes]:
             last: bytes | None = None
             quiet = 0.0
-            while not await request.is_disconnected():
-                snapshot = await anyio.to_thread.run_sync(control.snapshot)
-                # the ages change every time: the page gets them when something else did
-                said = _dumps(_without_ages(snapshot))
-                if said != last or quiet >= keepalive_s:
-                    last, quiet = said, 0.0
-                    yield _dumps(snapshot) + b"\n"
-                await anyio.sleep(poll_s)
-                quiet += poll_s
+            with control.page_here():
+                while not control.closing.is_set() and not await request.is_disconnected():
+                    snapshot = await anyio.to_thread.run_sync(control.snapshot)
+                    # the ages change every time: the page gets them when something else did
+                    said = _dumps(_without_ages(snapshot))
+                    if said != last or quiet >= keepalive_s:
+                        last, quiet = said, 0.0
+                        yield _dumps(snapshot) + b"\n"
+                    await anyio.sleep(poll_s)
+                    quiet += poll_s
 
         return StreamingResponse(
             lines(), media_type="application/x-ndjson", headers={"x-accel-buffering": "no"}
@@ -169,7 +168,8 @@ def control_routes(
         return editor.send(_text(body, "ident", 64))
 
     async def page(_request: Request) -> Response:
-        return FileResponse(STATIC / "control.html", media_type="text/html; charset=utf-8")
+        # no fragment in the address: the browser then keeps the one it came with
+        return RedirectResponse("/", status_code=303)
 
     return [
         Route("/control", page, methods=["GET"]),

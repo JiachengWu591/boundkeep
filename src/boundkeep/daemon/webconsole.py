@@ -64,7 +64,12 @@ KIND_BROWSER: Final = "browser"
 KIND_TERMINAL: Final = "terminal"
 KIND_UNKNOWN: Final = "unknown"  # an MCP tool none of this says anything about
 
-WEB_SILENT_S: Final = 10.0  # the web process reports at least this often, or the console closes
+TICK_S: Final = 0.5  # how often the daemon calls ``tick``
+# The console closes when the web process has not reported for this many ticks. Not measured with
+# the clock: that one goes on while the computer sleeps (``GetTickCount64``), and no process can
+# report then, so every console was over after a sleep of ten seconds (spec §11, revision 75).
+WEB_SILENT_TICKS: Final = 20
+ENDED_KEPT: Final = 20  # consoles that are over and can still be told why
 PAGE_SILENT_S: Final = 10.0  # the approval page too, or a question goes to the terminal only
 HOOK_SILENT_S: Final = 3.0  # a hook that has not polled for this long is gone, with its question
 MIN_SHOWN_S: Final = 1.0  # an answer sooner than this after the page got the content is refused
@@ -288,7 +293,7 @@ class _Console:
 
     ident: str
     port: int
-    last_beat: float
+    silent: int = 0  # ticks since the web process reported
     page_at: float | None = None
     unlocked: bool = False
     locked: str | None = None
@@ -314,6 +319,8 @@ class WebConsole:
         self._started = clock()
         self._turn = 0
         self._console: _Console | None = None
+        # consoles that are over, by id: ``replaced``, ``silent`` or ``closed``
+        self._ended: dict[str, str] = {}
         self._asks: dict[tuple[str, ...], Ask] = {}
         self._matched: set[tuple[str, ...]] = set()
         self._items: dict[str, Item] = {}  # by the hook process's id
@@ -357,18 +364,31 @@ class WebConsole:
                 return "locked"
             return "unlocked" if console.unlocked else "open"
 
+    def page(self) -> str:
+        """Is the approval page of the open console reporting: ``yes`` or ``no``; ``-`` without a
+        console."""
+        with self._mutex:
+            self._expire()
+            console = self._console
+            if console is None:
+                return "-"
+            at = console.page_at
+            return "yes" if at is not None and self._clock() - at <= PAGE_SILENT_S else "no"
+
     def _expire(self) -> None:
         console = self._console
-        if console is not None and self._clock() - console.last_beat > WEB_SILENT_S:
-            self._close("the web process stopped")
+        if console is not None and console.silent >= WEB_SILENT_TICKS:
+            self._close("the web process stopped", "silent")
 
     def _accepting(self) -> bool:
         console = self._console
         return console is not None and console.unlocked and console.locked is None
 
     def tick(self) -> None:
-        """Upkeep, twice a second: a silent web process, silent hooks, old records."""
+        """Upkeep, every ``TICK_S``: a silent web process, silent hooks, old records."""
         with self._mutex:
+            if self._console is not None:
+                self._console.silent += 1
             self._expire()
             self._sweep()
 
@@ -390,9 +410,9 @@ class WebConsole:
         """A console process started: it becomes THE console, an earlier one is closed."""
         with self._mutex:
             if self._console is not None:
-                self._close("another console was started")
+                self._close("another console was started", "replaced")
             self._turn += 1
-            self._console = _Console(secrets.token_hex(16), port, self._clock())
+            self._console = _Console(secrets.token_hex(16), port)
             self._log({"event": "console", "action": "open", "port": port})
             last = max((at for _count, at in self._browser_used.values()), default=None)
             return {
@@ -437,25 +457,36 @@ class WebConsole:
             return None
         if not secrets.compare_digest(ident.encode("utf-8", "replace"), console.ident.encode()):
             return None
-        console.last_beat = self._clock()
+        console.silent = 0
         return console
+
+    def _gone(self, ident: object) -> dict[str, Any]:
+        """The answer to a console that is not (or no longer) the open one, with the reason when
+        this process knows it; ``unknown``: most likely an earlier run of the daemon opened it."""
+        why = self._ended.get(ident) if isinstance(ident, str) else None
+        return {"gone": True, "why": why or "unknown"}
 
     def state(self, ident: object) -> dict[str, Any]:
         with self._mutex:
             if self._mine(ident) is None:
-                return {"gone": True}
+                return self._gone(ident)
             return self._state()
 
     def close(self, ident: object) -> dict[str, Any]:
         with self._mutex:
             if self._mine(ident) is None:
-                return {"gone": True}
-            self._close("stopped")
+                return self._gone(ident)
+            self._close("stopped", "closed")
             return {"closed": True}
 
-    def _close(self, why: str) -> None:
+    def _close(self, why: str, how: str) -> None:
+        """``why`` is for the audit log, ``how`` for the console itself (``_gone``)."""
         self._turn += 1
         self._end_all("closed")
+        if self._console is not None:
+            self._ended[self._console.ident] = how
+            while len(self._ended) > ENDED_KEPT:
+                del self._ended[next(iter(self._ended))]
         self._console = None
         self._log({"event": "console", "action": "close", "reason": why})
 
@@ -510,7 +541,7 @@ class WebConsole:
         with self._mutex:
             console = self._mine(ident)
             if console is None:
-                return {"gone": True}
+                return self._gone(ident)
             console.relocked = None
             if console.unlocked:
                 console.unlocked = False
@@ -530,7 +561,7 @@ class WebConsole:
         with self._mutex:
             console = self._mine(ident)
             if console is None:
-                return {"gone": True}
+                return self._gone(ident)
             why = self._stale(epoch) or self._terminal_used(terminal_seq)
             if why is None and self._unfinished_after(upto):
                 why = "browser-calls"
@@ -558,7 +589,7 @@ class WebConsole:
         with self._mutex:
             console = self._mine(ident)
             if console is None:
-                return {"gone": True}
+                return self._gone(ident)
             why = self._stale(epoch)
             if why is None and not console.unlocked:
                 why = "not-unlocked"
@@ -936,7 +967,7 @@ class WebConsole:
         with self._mutex:
             console = self._mine(ident)
             if console is None:
-                return {"gone": True}
+                return self._gone(ident)
             now = self._clock()
             console.page_at = now
             state = self._state()
@@ -967,7 +998,7 @@ class WebConsole:
         """One question in full. The first time also starts the second before it may be answered."""
         with self._mutex:
             if self._mine(ident) is None:
-                return {"gone": True}
+                return self._gone(ident)
             found = self._find(ref)
             if found is None:
                 return {"item": None}
@@ -986,7 +1017,7 @@ class WebConsole:
         with self._mutex:
             console = self._mine(ident)
             if console is None:
-                return {"gone": True}
+                return self._gone(ident)
             why = self._stale(epoch)
             if why is None and not console.unlocked:
                 why = "not-unlocked"

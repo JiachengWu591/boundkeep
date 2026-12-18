@@ -45,10 +45,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from boundkeep import console, fsperm, install, paths, protocol
-from boundkeep.audit.auditor import Auditor
+from boundkeep import __version__, console, fsperm, install, paths, protocol
+from boundkeep.audit.auditor import Auditor, key_is_set
 from boundkeep.daemon import pipeline
-from boundkeep.daemon.webconsole import Tools, WebConsole
+from boundkeep.daemon.webconsole import TICK_S, Tools, WebConsole
 from boundkeep.ipc.base import DEFAULT_INSTANCES, create_server
 from boundkeep.ipc.endpoint import Endpoint
 from boundkeep.logstore import AuditLog, shortened
@@ -69,13 +69,15 @@ LLM_SLACK_S = 0.5  # on top of the LLM budget: the auditor's own bookkeeping and
 REASON_TOO_SLOW = "boundkeep: review took too long"
 REASON_LLM_TOO_SLOW = "boundkeep: the review with the LLM audit took too long"
 REASON_BUSY = "boundkeep: daemon busy (earlier reviews are still stuck)"
+STOP_DELAY_S = 0.2  # ``boundkeep stop`` gets its answer before the pipe closes
+STOPPED_BY_COMMAND = "boundkeep stop"
 DECIDED_BY_TIMEOUT = "timeout"
 DECIDED_BY_LLM_TIMEOUT = "timeout-llm"  # abandoned while an LLM audit may have been running
 DECIDED_BY_BUSY = "busy"
 # For these the audit record carries the command's length, never its text: the review never
 # finished, so nothing is known about what the text is.
 _NO_COMMAND_LOG = frozenset({DECIDED_BY_TIMEOUT, DECIDED_BY_BUSY, DECIDED_BY_LLM_TIMEOUT})
-_PS_POLL_TICKS = 4  # the serve loop wakes every 0.5 s: poll the PowerShell helper every 2 s
+_PS_POLL_TICKS = 4  # the serve loop wakes every ``TICK_S``: poll the PowerShell helper every 2 s
 
 _LOG_FIELDS = (
     "session_id",
@@ -430,6 +432,9 @@ class Daemon:
         self._web = WebConsole(self._log_console, now=_now)
         self._console_key: str | None = None  # set while the key file exists
         self._console_refusals = 0
+        # while ``serve`` runs: how to end it, for ``boundkeep stop`` (revision 75)
+        self._serving: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+        self._stopped_by: str | None = None
 
     @property
     def requests_served(self) -> int:
@@ -591,7 +596,9 @@ class Daemon:
                 return protocol.encode_response(request.request_id)
             if request.event == protocol.EVENT_PING:
                 self._refresh_policy()
-                return protocol.encode_response(request.request_id, reason=self._status_text())
+                # a thread: the number of project marks comes from the session database
+                status = await asyncio.to_thread(self._status_text)
+                return protocol.encode_response(request.request_id, reason=status)
             if request.event == protocol.EVENT_CONSOLE:
                 return await self._console_request(request)
             if request.event == protocol.EVENT_APPROVAL:
@@ -719,7 +726,21 @@ class Daemon:
             return web.relock(ident)
         if op == "close":
             return web.close(ident)
+        if op == "stop":
+            return self._stop_serving()
         return {"error": "op"}
+
+    def _stop_serving(self) -> dict[str, Any]:
+        """``boundkeep stop``: answer first, then end as Ctrl+C does. An operation of the console
+        channel and not an event of its own: a daemon of before revision 75 locks its console over
+        an event it does not know, and answers an unknown operation with ``error``."""
+        serving = self._serving
+        if serving is None:
+            return {"stopping": False}
+        self._stopped_by = STOPPED_BY_COMMAND
+        loop, stop = serving
+        loop.call_soon_threadsafe(loop.call_later, STOP_DELAY_S, stop.set)
+        return {"stopping": True, "pid": os.getpid()}
 
     def _open_console_channel(self) -> None:
         """A new console key for this run, in a file only this user can read. Without it the web
@@ -965,12 +986,28 @@ class Daemon:
         text = (
             f"mode={state.mode}; requests={self._requests}; timeouts={self._timeouts}; "
             f"stuck={self._pool.stuck}; session={session}; llm={llm}; "
-            f"web_console={web.status() if web is not None else '-'}; {ps_text}; "
+            f"web_console={web.status() if web is not None else '-'}; "
+            f"web_page={web.page() if web is not None else '-'}; version={__version__}; "
+            f"llm_key={self._llm_key()}; project_marks={self._mark_count()}; {ps_text}; "
             f"config_dir={os.environ.get('CLAUDE_CONFIG_DIR') or '-'}"
         )
         if state.error is not None:
             text += f"; policy error: {state.error}"
         return text
+
+    def _llm_key(self) -> str:
+        """Is the key variable of the LLM backend usable in THIS process: ``set``, ``missing``, or
+        ``-`` without a backend. Never anything of the value."""
+        policy = self._state.policy
+        if policy is None or policy.llm_audit.backend == "none":
+            return "-"
+        return "set" if key_is_set(policy.llm_audit, os.environ) else "missing"
+
+    def _mark_count(self) -> str:
+        """How many projects carry a mark (``boundkeep taint list``); ``-`` when not known."""
+        store = getattr(self, "_session", None)
+        count = store.mark_count() if store is not None else None
+        return "-" if count is None else str(count)
 
     def _note_log_failure(self) -> None:
         self._log_failures += 1
@@ -987,6 +1024,8 @@ class Daemon:
             "mode": self._state.mode,
             "pid": os.getpid(),
         }
+        if action == "stop" and self._stopped_by is not None:
+            record["reason"] = self._stopped_by
         if not self._log.append(record):
             self._note_log_failure()
 
@@ -1044,6 +1083,7 @@ class Daemon:
         except BaseException:
             psparse.shutdown()
             raise
+        self._serving = (asyncio.get_running_loop(), stop)
         self._open_console_channel()
         self._log_lifecycle("start")
         self._report(
@@ -1056,7 +1096,7 @@ class Daemon:
             ticks = 0
             while not stop.is_set():
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), timeout=0.5)
+                    await asyncio.wait_for(stop.wait(), timeout=TICK_S)
                 ticks += 1
                 with contextlib.suppress(Exception):  # upkeep must not take the daemon down
                     self._web.tick()
@@ -1069,6 +1109,7 @@ class Daemon:
                     next_cleanup = time.monotonic() + SESSION_CLEANUP_EVERY_S
                     await asyncio.to_thread(self.clean_sessions)
         finally:
+            self._serving = None
             self._close_console_channel()
             await server.close()
             self._pool.close()  # stuck workers are daemon threads: they cannot hold us up

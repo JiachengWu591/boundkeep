@@ -18,6 +18,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from boundkeep.apptext import Say
+
 __all__ = ["Confirmation", "Confirmations", "NeedsYes", "Refused", "Unreachable"]
 
 CODE_DIGITS: Final = 8
@@ -58,9 +60,16 @@ class Confirmation:
 
 class Confirmations:
     def __init__(
-        self, out: Callable[[str], None], *, clock: Callable[[], float] = time.monotonic
+        self,
+        out: Callable[[str], None],
+        say: Say | None = None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """``say``: the language of the terminal. What the page is told (``detail``) stays in
+        English; the page translates it itself."""
         self._out = out
+        self._say = say or Say("en")
         self._clock = clock
         self._mutex = threading.RLock()
         self._active: Confirmation | None = None
@@ -81,10 +90,7 @@ class Confirmations:
                 del self._all[next(iter(self._all))]
             for line in lines:
                 self._out(line)
-            self._out(
-                f"To go on, type the {CODE_DIGITS}-digit code from the page here and press Enter "
-                f"(good for {CODE_S / 60:g} minutes). If you did not ask for this, do nothing."
-            )
+            self._out(self._say("code-ask", digits=CODE_DIGITS, minutes=f"{CODE_S / 60:g}"))
             return made, CODE_S
 
     def void(self, why: str) -> None:
@@ -98,7 +104,7 @@ class Confirmations:
         self._active = None
         active.state, active.detail = "void", why
         if not quiet:
-            self._out(f"The code is void: {why}.")
+            self._out(self._say("code-void", why=self._say.phrase(why)))
 
     def _expire(self) -> None:
         if self._active is not None and self._clock() > self._active.expires:
@@ -128,7 +134,7 @@ class Confirmations:
             self._expire()
             active = self._active
             if active is None:
-                self._out("No code is waiting to be typed.")
+                self._out(self._say("code-none"))
                 return
             token = None
             if active.ask is not None:
@@ -148,15 +154,16 @@ class Confirmations:
                 active.expires = self._clock() + CODE_S
                 for text_line in question.lines:
                     self._out(text_line)
-                self._out("Type yes to go on, anything else to stop.")
+                self._out(self._say("code-yes"))
                 return
             except Refused as exc:
                 self._finish(active, "failed", str(exc))
-                self._out(f"Not done: {exc}.")
+                self._out(self._say("code-not-done", why=self._say.phrase(str(exc))))
                 return
             except Exception as exc:  # noqa: BLE001 - the reader thread must go on
-                self._finish(active, "failed", f"internal error ({type(exc).__name__})")
-                self._out(f"Not done: internal error ({type(exc).__name__}).")
+                why = f"internal error ({type(exc).__name__})"
+                self._finish(active, "failed", why)
+                self._out(self._say("code-not-done", why=self._say.phrase(why)))
                 return
             active.result = result
             self._finish(active, "done", "")
@@ -170,7 +177,7 @@ class Confirmations:
         if left <= 0:
             self._void("it was typed wrong three times")
         else:
-            self._out(f"That is not the code ({left} more {'try' if left == 1 else 'tries'}).")
+            self._out(self._say("code-wrong-one" if left == 1 else "code-wrong", left=left))
         return False
 
     def _finish(self, active: Confirmation, state: str, detail: str) -> None:

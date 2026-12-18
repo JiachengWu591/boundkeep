@@ -152,7 +152,7 @@ def run(lines: int, work: Path) -> dict[str, Any]:
 
         def first_screen() -> None:
             assert client.get("/").status_code == 200
-            assert client.get("/static/app.js").status_code == 200
+            assert client.get("/static/log.js").status_code == 200
             assert client.get("/api/events?limit=100").status_code == 200
             assert client.get("/api/stats").status_code == 200
 

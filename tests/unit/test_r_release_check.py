@@ -288,6 +288,13 @@ def test_an_sdist_without_a_required_file_is_refused(name: str, tmp_path: Path) 
         rc.check_dist(_write(tmp_path / "dist", files, _wheel_files()), V)
 
 
+def test_the_list_for_the_wheel_names_every_file_of_the_page() -> None:
+    """Two names of files that were gone stood in it after the page was rewritten (M7)."""
+    named = {n.rsplit("/", 1)[1] for n in rc.WHEEL_REQUIRED if "/web/static/" in n}
+    folder = ROOT / "src" / "boundkeep" / "web" / "static"
+    assert named == {p.name for p in folder.iterdir() if p.is_file()}
+
+
 @pytest.mark.parametrize("name", list(_load().WHEEL_REQUIRED))
 def test_a_wheel_without_a_required_file_is_refused(name: str, tmp_path: Path) -> None:
     files = _wheel_files()

@@ -19,7 +19,7 @@ and its headers are on every response, errors included. In order, for each HTTP 
 With ``--control`` (spec §11 "Web 控制台的写操作", revision 70) the same gate is narrower and
 has one door more. Only ``127.0.0.1:<port>`` is this server (another user of the machine can
 listen on the same port of ``[::1]``, where ``localhost`` may lead). The login redirects to
-``/control#<page token>``: a browser sends the fragment to no server. Everything under
+``/#<page token>``: a browser sends the fragment to no server. Everything under
 ``/api/control/`` needs that token in ``X-Boundkeep-Page``. ``POST`` is accepted for the paths in
 ``WRITE_PATHS`` only, and then, in order: ``Origin`` must be there and be ours,
 ``Sec-Fetch-Site`` must be ``same-origin`` when sent, the cookie, the page token,
@@ -82,7 +82,10 @@ _LOGIN_PAGE = (
     b"<title>boundkeep</title></head><body><main><h1>boundkeep web</h1>"
     b"<p>Open the one-time link that <code>boundkeep web</code> printed in your terminal. "
     b"Each link works once; to get a new one, start <code>boundkeep web</code> again.</p>"
-    b"</main></body></html>"
+    b'<p lang="zh-CN">'
+    + "请打开 <code>boundkeep web</code> 在终端里打印的一次性链接。每个链接只能用一次；"  # noqa: RUF001
+    "要新的就重新运行 <code>boundkeep web</code>，或者重新打开 boundkeep。</p>".encode()  # noqa: RUF001
+    + b"</main></body></html>"
 )
 
 
@@ -162,6 +165,12 @@ class Gate:
         self._spent = False
         self._session: str | None = None
         self._lock = threading.Lock()
+
+    @property
+    def logged_in(self) -> bool:
+        """Somebody opened the link."""
+        with self._lock:
+            return self._session is not None
 
     def login(self, offered: str) -> str | None:
         """A new session id when ``offered`` is the unspent token, else None."""
@@ -322,7 +331,7 @@ class Guard:
         cookie = f"{self.gate.cookie}={session}; HttpOnly; SameSite=Strict; Path=/".encode("ascii")
         target = b"/"
         if self.control is not None:
-            target = b"/control#" + self.control.page_token.encode("ascii")
+            target = b"/#" + self.control.page_token.encode("ascii")
         await _respond(
             send, 303, b"", b"text/plain; charset=utf-8",
             extra=((b"location", target), (b"set-cookie", cookie)),

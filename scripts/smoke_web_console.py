@@ -211,7 +211,9 @@ def main() -> int:
         lab.start("serve", [py, "-m", "boundkeep", "serve"])
         lab.wait("serve", "listening on")
         lab.console = lab.start(
-            "web", [py, "-c", RUN_IN_CONSOLE, "web", "--control"], CREATE_NEW_CONSOLE
+            "web",
+            [py, "-c", RUN_IN_CONSOLE, "web", "--control", "--lang", "en"],
+            CREATE_NEW_CONSOLE,
         )
         lab.wait("web", "cannot lock this console")
         check("a project-level install is pointed out", True)
@@ -232,6 +234,7 @@ def main() -> int:
             lab.type(code)
             page.wait_for_selector("#lock:enabled")
             check("the right code unlocks", True)
+            page.locator("#tab-questions").click()
 
             verdict, thread, box = lab.ask("npm test", "toolu_1")
             check("boundkeep asks", verdict == "ask", verdict)

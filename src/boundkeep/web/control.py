@@ -16,12 +16,14 @@ browser-class tool, or unknown to the daemon, it stays so: start ``boundkeep web
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import secrets
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, Final
 
+from boundkeep.apptext import Say
 from boundkeep.cli import printable
 from boundkeep.web.confirm import Confirmation, Confirmations, NeedsYes, Refused, Unreachable
 from boundkeep.web.link import DaemonLink, LinkError
@@ -44,69 +46,80 @@ WHY: Final[dict[str, str]] = {
 GONE: Final = (
     "the daemon no longer knows this console (it was restarted, or another console was started)"
 )
+# The daemon's ``why`` of a console that is over (spec §11, revision 75); GONE when an older daemon
+# gives none.
+GONE_WHY: Final[dict[str, str]] = {
+    "replaced": "another console was started, so this one is over",
+    "silent": "the daemon had not heard from this console for ten seconds, so it is over",
+    "closed": "this console was closed",
+    "unknown": "the daemon does not know this console: it was restarted",
+}
 
 
-def describe_calls(state: dict[str, Any]) -> list[str]:
+_ENGLISH: Final = Say("en")
+
+
+def describe_calls(state: dict[str, Any], say: Say = _ENGLISH) -> list[str]:
     """The terminal's lines about calls that lock and have not been seen to finish."""
-    lines = [
-        "These calls of browser or desktop tools, or of MCP tools boundkeep does not know, have "
-        "not been seen to finish (one that failed, or that you refused, is listed too). One of "
-        "them may be a click that still waits for your approval in Claude Code:"
-    ]
+    lines = [say("calls-head")]
     for call in state.get("running", []):
-        where = f" in {printable(str(call.get('cwd')), 120)}" if call.get("cwd") else ""
-        lines.append(
-            f"  {printable(str(call.get('at')), 40)}  {printable(str(call.get('tool')), 100)}, "
-            f"session {printable(str(call.get('session')), 60)}{where}"
-        )
+        shown = {
+            "at": printable(str(call.get("at")), 40),
+            "tool": printable(str(call.get("tool")), 100),
+            "session": printable(str(call.get("session")), 60),
+        }
+        if call.get("cwd"):
+            lines.append(say("calls-one-in", cwd=printable(str(call.get("cwd")), 120), **shown))
+        else:
+            lines.append(say("calls-one", **shown))
     more = state.get("running_more")
     if more:
-        lines.append(f"  ... and {more} more")
+        lines.append(say("calls-more", count=more))
     if state.get("running_lost"):
-        lines.append("  ... and older ones that are not remembered")
-    lines.append("Only go on when those sessions are closed, or the calls are over.")
+        lines.append(say("calls-lost"))
+    lines.append(say("calls-foot"))
     return lines
 
 
-def describe_browser(state: dict[str, Any]) -> list[str]:
+def describe_browser(
+    state: dict[str, Any], say: Say = _ENGLISH, *, new_window: bool = False
+) -> list[str]:
     """The terminal's lines, at the start, about browser-class tools used before: what one of them
     left in the browser itself (a script for every new page) presses buttons on this console too,
-    whatever its port (spec §11 "锁", revision 71)."""
+    whatever its port (spec §11 "锁", revision 71). ``new_window``: the page opens in a browser
+    started for it, which such a script does not reach (measured, revision 75); what is left is a
+    program that still works the mouse."""
     tools = [printable(str(tool), 120) for tool in state.get("browser_used", [])]
     if not tools:
         return []
     last = printable(str(state.get("browser_used_at")), 40)
     return [
-        "Since the daemon was started, agents used tools that can act in a browser or on the "
-        f"desktop (last at {last}): {', '.join(tools)}.",
-        "What such a tool left in a browser can press the buttons of this console too. Open the "
-        "link in a browser that no agent has driven, for example another one than it used.",
+        say("browser-used", last=last, tools=", ".join(tools)),
+        say("browser-used-window" if new_window else "browser-used-link"),
     ]
 
 
-def running_for(state: dict[str, Any]) -> str:
+def running_for(state: dict[str, Any], say: Say = _ENGLISH) -> str:
     """How far back the daemon remembers."""
     minutes = int(float(state.get("uptime_s") or 0) // 60)
-    span = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
-    return f"The daemon has been running for {span}; it knows of no tool used before that."
+    if minutes < 60:
+        return say("running-for-min", minutes=minutes)
+    return say("running-for-hours", hours=minutes // 60, minutes=minutes % 60)
 
 
-def describe_unknown(state: dict[str, Any]) -> list[str]:
+def describe_unknown(state: dict[str, Any], say: Say = _ENGLISH) -> list[str]:
     """The terminal's lines about MCP tools nobody vouched for, before a code is typed: one that
     can work a page may have left something in this one, and the same page will be unlocked (spec
     §11 "锁", revision 71)."""
     tools = [printable(str(tool), 100) for tool in state.get("unknown_tools", [])]
     if not tools:
         return []
-    more = state.get("unknown_more")
+    more, named = state.get("unknown_more"), ", ".join(tools)
     return [
-        "Agents used MCP tools that boundkeep does not know or that can use a terminal: "
-        + ", ".join(tools)
-        + (f" and {more} more" if more else "")
-        + ".",
-        "If one of them can use your browser or desktop, do not type the code: stop this with "
-        "Ctrl+C, start it again, and add the tool to web_console.lock_tools in the policy. If it "
-        "cannot, web_console.no_lock_tools keeps it from locking the console.",
+        say("unknown-used-more", tools=named, more=more)
+        if more
+        else say("unknown-used", tools=named),
+        say("unknown-advice"),
     ]
 
 
@@ -123,10 +136,11 @@ def _same(offered: str | None, expected: str | None) -> bool:
 
 
 class Control:
-    def __init__(self, link: DaemonLink, out: Callable[[str], None]) -> None:
+    def __init__(self, link: DaemonLink, out: Callable[[str], None], say: Say = _ENGLISH) -> None:
         self.link = link
         self.out = out
-        self.confirmations = Confirmations(out)
+        self.say = say  # the language of the terminal
+        self.confirmations = Confirmations(out, say)
         self.page_token = secrets.token_urlsafe(32)
         self.dismissed = 0  # the last browser call the user said yes to at the start
         self.browser_driven = False  # by an agent, since the daemon was started
@@ -134,8 +148,32 @@ class Control:
         self._write_token: str | None = None
         self._epoch: str | None = None
         self._dead: str | None = None
+        self.over: str | None = None  # why the daemon does not know it any more (``GONE_WHY``)
+        self.ended = threading.Event()  # set with ``over``
+        self.tell_over = True  # ``boundkeep app`` says it in its own words
         self._told = 0  # the last lock by an unknown tool that was reported (its epoch's number)
         self._unreachable: str | None = None
+        self._pages = 0
+        self.closing = threading.Event()  # the server stops: the streams end by themselves
+
+    # -- the pages ---------------------------------------------------------------------------
+
+    @property
+    def pages(self) -> int:
+        """How many requests that stay open as long as their page does are open right now."""
+        with self._mutex:
+            return self._pages
+
+    @contextlib.contextmanager
+    def page_here(self) -> Iterator[None]:
+        """Around such a request (``boundkeep app`` ends when there has been none for a while)."""
+        with self._mutex:
+            self._pages += 1
+        try:
+            yield
+        finally:
+            with self._mutex:
+                self._pages -= 1
 
     # -- credentials -------------------------------------------------------------------------
 
@@ -159,8 +197,24 @@ class Control:
             self._dead = why
             self._write_token = self._epoch = None
         self.confirmations.void(why)
-        self.out(f"LOCKED: {printable(why, 300)}.")
-        self.out("This console stays locked. Stop it with Ctrl+C and start it again to use it.")
+        self.out(self.say("locked-for-good", why=self.say.phrase(printable(why, 300))))
+
+    def _finish(self, answer: dict[str, Any]) -> str:
+        """The daemon does not know this console any more: nothing brings it back. Returns the
+        text; said once, also when the console was locked before."""
+        said = answer.get("why")
+        why = GONE_WHY.get(said, GONE) if isinstance(said, str) else GONE
+        with self._mutex:
+            if self.over is not None:
+                return self._dead or why
+            self.over = said if isinstance(said, str) and said in GONE_WHY else "unknown"
+            self._dead = why
+            self._write_token = self._epoch = None
+        self.confirmations.void(why)
+        if self.tell_over:
+            self.out(self.say("over", why=self.say.phrase(why)))
+        self.ended.set()
+        return why
 
     def _forget(self) -> None:
         with self._mutex:
@@ -182,8 +236,7 @@ class Control:
         with self._mutex:
             self._unreachable = None
         if answer.get("gone"):
-            self._die(GONE)
-            raise Refused(GONE)
+            raise Refused(self._finish(answer))
         locked = answer.get("locked")
         if isinstance(locked, str):
             self._die(locked)
@@ -203,10 +256,18 @@ class Control:
                 return
             self._told = turn
         self.confirmations.void(why)
-        self.out(f"Locked: {printable(why, 300)}. A new code unlocks it again.")
+        self.out(self.say("locked-again", why=self.say.phrase(printable(why, 300))))
 
     def beat(self) -> None:
-        """Tell the daemon this process is alive, and hear whether the console is locked."""
+        """Tell the daemon this process is alive, and hear whether the console is locked. A locked
+        one goes on asking, only to hear that another one took its place (revision 75)."""
+        if self.dead is not None:
+            if self.over is None:
+                with contextlib.suppress(LinkError):
+                    answer = self.link.call("state")
+                    if answer.get("gone"):
+                        self._finish(answer)
+            return
         try:
             self._ask("state")
         except Refused:
@@ -239,7 +300,7 @@ class Control:
         self._ask("relock")
         self._forget()
         self.confirmations.void("the console was locked from the page")
-        self.out("Locked from the page. A new code unlocks it again.")
+        self.out(self.say("locked-from-page"))
 
     def check(self, *, epoch: str | None = None, terminal_seq: int | None = None) -> dict[str, Any]:
         """The daemon's word, now, that a write may go on. Raises ``Refused``."""
@@ -262,10 +323,8 @@ class Control:
         return self.confirmations.ask(
             [
                 "",
-                "The approval page in your browser asks to be unlocked. Until it is locked again, "
-                "you can answer Claude Code's questions there and change the policy (each change "
-                "with a code of its own).",
-                *describe_unknown(state),
+                self.say("unlock-asked"),
+                *describe_unknown(state, self.say),
             ],
             lambda upto: self._unlock(epoch, seq, upto),
         )
@@ -276,15 +335,12 @@ class Control:
         if not answer.get("ok"):
             why = str(answer.get("why"))
             if why == "browser-calls":
-                raise NeedsYes(describe_calls(answer), answer["running_upto"])
+                raise NeedsYes(describe_calls(answer, self.say), answer["running_upto"])
             raise Refused(WHY.get(why, why))
         token = secrets.token_urlsafe(32)
         with self._mutex:
             self._write_token, self._epoch = token, str(answer["epoch"])
-        self.out(
-            "Unlocked. Browser and desktop tools of any session, and MCP tools that the policy "
-            "does not vouch for, lock it again."
-        )
+        self.out(self.say("unlock-done"))
         return {"write_token": token}
 
     def ask_write(

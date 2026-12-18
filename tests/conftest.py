@@ -131,6 +131,15 @@ def hook_env(boundkeep_home: Path) -> dict[str, str]:
 
 
 @pytest.fixture(autouse=True)
+def _english(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The web console speaks the display language of Windows (spec revision 75), so the same test
+    would read Chinese on one machine and English on another."""
+    from boundkeep import apptext
+
+    monkeypatch.setattr(apptext, "system_language", lambda: "en")
+
+
+@pytest.fixture(autouse=True)
 def _never_the_users_own_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hook client reports a tool call it cannot read (spec revision 71), so a test that hands
     it one without a home of its own would reach the daemon that guards the person running the

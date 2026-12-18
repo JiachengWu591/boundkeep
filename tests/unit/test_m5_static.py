@@ -15,12 +15,13 @@ from boundkeep.web.app import STATIC
 FILES = sorted(p for p in STATIC.iterdir() if p.is_file())
 
 
-SCRIPTS = ["app.js", "control.js", "shown.js"]
-PAGES = ["control.html", "index.html"]
+SCRIPTS = ["control.js", "home.js", "log.js", "page.js", "shown.js", "text.js"]
+PAGES = ["index.html"]
+OTHERS = ["app.css", "boundkeep.ico", "boundkeep.svg", "text.json"]
 
 
 def test_the_static_files_are_the_expected_ones() -> None:
-    assert [p.name for p in FILES] == ["app.css", *sorted(SCRIPTS + PAGES)]
+    assert [p.name for p in FILES] == sorted(OTHERS + SCRIPTS + PAGES)
 
 
 @pytest.mark.parametrize(
@@ -47,7 +48,8 @@ def test_the_scripts_never_turn_text_into_html_or_code(pattern: str) -> None:
 
 def test_nothing_is_loaded_from_outside() -> None:
     for path in FILES:
-        text = path.read_text("utf-8")
+        text = path.read_bytes().decode("utf-8", "replace")
+        text = text.replace('xmlns="http://www.w3.org/2000/svg"', "")  # a name, not an address
         assert re.search(r"(?i)https?://", text) is None, path.name
         assert re.search(r"(?i)\burl\(\s*['\"]?(?!/static/)", text) is None or path.suffix != ".css"
         assert "//cdn" not in text

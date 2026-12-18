@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from boundkeep.apptext import Say
 from boundkeep.audit import send_gate
 from boundkeep.audit.backends import build_proposer
 from boundkeep.audit.backends.base import BackendError
@@ -94,8 +95,11 @@ class PolicyEditor:
         dataset_root: Path = dataset.DEFAULT_DIR,
         log_limit: int = replay.DEFAULT_LOG_LIMIT,
         clock: Callable[[], float] = time.monotonic,
+        words: Say | None = None,
     ) -> None:
+        """``say`` prints a line in the terminal; ``words``: the language of those lines."""
         self.path = policy_path
+        self._words = words or Say("en")
         self._say = say
         self._dataset_root = dataset_root
         self._log_limit = log_limit
@@ -220,25 +224,19 @@ class PolicyEditor:
     ) -> _Plan:
         tests = len(report.tests_to_write)
         warned = sum(1 for f in report.findings if f.level == "warn")
-        lines = [
-            "",
-            f"The policy editor in your browser asks to add {len(prop.rules)} rule(s) and {tests} "
-            f"test(s) to {printable(self.path, 300)}:",
-        ]
+        words, path = self._words, printable(self.path, 300)
+        lines = ["", words("write-add", rules=len(prop.rules), tests=tests, path=path)]
         lines.extend(report.added_rules_text.splitlines())
         for rule in prop.rules:
             if _is_allow(rule):
-                lines.append(f"  {rule.get('id')}: ALLOWED from now on, without a question")
+                lines.append(words("write-allows", rule=rule.get("id")))
         odd = proposal.look_twice(prop.rules, prop.tests)
         if odd is not None:
             lines.append(f"  {odd}")
         if report.expect_updates:
-            lines.append(
-                f"  and to rewrite the expected verdict of {len(report.expect_updates)} existing "
-                "test(s), which the new rules make stricter"
-            )
+            lines.append(words("write-rewrites", count=len(report.expect_updates)))
         if warned:
-            lines.append(f"  The checks gave {warned} warning(s); they are on the page.")
+            lines.append(words("write-warned", count=warned))
 
         def write(allowed: Callable[[], None]) -> dict[str, Any]:
             if not command.log_intent("apply", source, prop.rule_ids, tests, before):
@@ -334,16 +332,14 @@ class PolicyEditor:
         target = plan.target
         replayed = sum(len(s.looser) for s in sections)
         rules_text, guards = command.rules_going(text, target.rules)
+        words, had = self._words, "undo-had-rules" if target.rules else "undo-had"
         lines = [
             "",
-            f"The policy editor in your browser asks to take back the write of {target.ts} "
-            f"({printable(target.source, 120)}):",
-            f"  it added {len(target.rules)} rule(s) and {target.tests} test(s)"
-            + ("; these rules go away:" if target.rules else ""),
+            words("undo-back", ts=target.ts, source=printable(target.source, 120)),
+            words(had, rules=len(target.rules), tests=target.tests),
             *rules_text.splitlines(),
-            *(f"  {name}: stopped or asked about something until now" for name in guards),
-            f"  without it, {len(looser)} of the policy's tests and {replayed} past call(s) get a "
-            "looser verdict",
+            *(words("undo-guard", rule=name) for name in guards),
+            words("undo-looser", tests=len(looser), calls=replayed),
         ]
 
         def write(allowed: Callable[[], None]) -> dict[str, Any]:

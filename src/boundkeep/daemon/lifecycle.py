@@ -65,6 +65,33 @@ def process_alive(pid: int) -> bool:
     return True
 
 
+def lock_held(lock_path: str) -> bool:
+    """Does a daemon hold the lock right now? Takes it for a moment when nobody does, so this is
+    for a command the user runs, not for anything that asks again and again."""
+    try:
+        fd = os.open(lock_path, os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # cannot be told: do not call the daemon stopped
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
 class SingleInstance:
     """An exclusive, advisory lock on a file held for the life of the daemon.
 
