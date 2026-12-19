@@ -604,8 +604,11 @@ def test_runtime_policy_is_idempotent_and_never_loses_a_deny(
     twice, error = pipeline.runtime_policy_checked(once, os.environ, WIN["home"])
     assert (twice, error) == (once, None)
     # protect-guard-code, protect-guard-dirs, no-console-key-read, protect-guard-shortcut and the
-    # two link rules each that twin protect-guard-code and protect-guard-shortcut
-    assert len(once.rules) == len(win_policy.rules) + 8
+    # two link rules each that twin protect-guard-code and protect-guard-shortcut; where the
+    # system says where the desktop is, ask-desktop-launchers
+    launchers = sum(rule.id == "ask-desktop-launchers" for rule in once.rules)
+    assert launchers == (os.name == "nt")
+    assert len(once.rules) == len(win_policy.rules) + 8 + launchers
     for command in ("rm -rf /", "cat ~/.ssh/id_rsa"):
         assert decide(WIN, once, "Bash", sh(command)) == "deny"
 

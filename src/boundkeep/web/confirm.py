@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from boundkeep.apptext import Say
+from boundkeep.cli import printable
 
 __all__ = ["Confirmation", "Confirmations", "NeedsYes", "Refused", "Unreachable"]
 
@@ -104,7 +105,8 @@ class Confirmations:
         self._active = None
         active.state, active.detail = "void", why
         if not quiet:
-            self._out(self._say("code-void", why=self._say.phrase(why)))
+            # the reason can name a tool (review MH-10)
+            self._out(self._say("code-void", why=self._say.phrase(printable(why, 300))))
 
     def _expire(self) -> None:
         if self._active is not None and self._clock() > self._active.expires:

@@ -34,15 +34,17 @@ State = Literal["off", "unsure", "asks", "audit-only", "on"]
 OFF: Final = frozenset({
     "hooks-disabled", "managed-disables", "managed-only", "settings-gone", "hooks-missing",
     "hook-event-missing", "hook-altered", "hook-matcher", "hook-command", "hook-other-home",
+    "config-dir-unprotected",
 })  # fmt: skip
 ASKS: Final = frozenset({"daemon-unreachable", "daemon-unhealthy", "endpoint", "policy-unreadable"})
 # a warning of doctor's that leaves open whether the hooks run at all
-OPEN_WARNINGS: Final = frozenset({"managed-unreadable"})
+OPEN_WARNINGS: Final = frozenset({"managed-unreadable", "managed-unclear"})
 # what another settings file of the same folder can do to the hooks of this one
 FROM_OTHER_LAYERS: Final = frozenset({"hooks-disabled", "settings-unreadable", "settings-concern"})
 NEEDED: Final = frozenset({"home", "endpoint", "policy", "daemon", "managed-settings", "settings"})
 ORDER: Final[tuple[State, ...]] = ("off", "unsure", "asks", "audit-only", "on")
 CACHE_S: Final = 2.0
+_PS_QUOTES: Final = "'\u2018\u2019\u201a\u201b"
 
 
 def judge(checks: Iterable[Check], mode: str | None) -> tuple[State, list[str]]:
@@ -74,11 +76,15 @@ def judge(checks: Iterable[Check], mode: str | None) -> tuple[State, list[str]]:
 
 
 def _quoted(path: str) -> str:
-    """``path`` for PowerShell and for a POSIX shell: in single quotes, unless it is plain."""
+    """``path`` for PowerShell and for a POSIX shell: in single quotes, unless it is plain.
+
+    PowerShell takes four curly characters for a single quote too, and any two of the five in a row
+    for the second of them (measured, spec revision 55): each is written twice (review MH-7)."""
     if path and all(ch.isascii() and (ch.isalnum() or ch in "\\/:._-") for ch in path):
         return path
-    inner = path.replace("'", "''" if os.name == "nt" else "'\\''")
-    return f"'{inner}'"
+    if os.name == "nt":
+        return "'" + "".join(ch * 2 if ch in _PS_QUOTES else ch for ch in path) + "'"
+    return "'" + path.replace("'", "'\\''") + "'"
 
 
 def project_folder(record: install.InstallRecord) -> str:
@@ -106,7 +112,7 @@ def _command_for(code: str, record: install.InstallRecord | None) -> str | None:
         return "boundkeep app" if os.name == "nt" else "boundkeep serve"
     if record is not None and (
         code in OFF - {"hooks-disabled", "managed-disables", "managed-only"}
-        or code in ("hook-files-changed", "settings-bom", "endpoint")
+        or code in ("hook-files-changed", "settings-bom", "endpoint", "config-dir-elsewhere")
     ):
         return init_command(record)
     return None
@@ -140,14 +146,27 @@ def _common_checks(home: str) -> tuple[list[Check], dict[str, str]]:
 
 
 def _install_checks(
-    record: install.InstallRecord, records: list[install.InstallRecord], user_path: str
+    record: install.InstallRecord,
+    records: list[install.InstallRecord],
+    user_path: str,
+    elsewhere: bool,
 ) -> list[Check]:
-    """The settings files that decide whether the hooks of ``record`` run."""
+    """The settings files that decide whether the hooks of ``record`` run. ``user_path``: the
+    user's settings file that a Claude Code started from here reads; ``elsewhere``: no user-level
+    install is in it."""
     layers = [doctor.load_layer(record.scope, record.settings_path)]
+    checks: list[Check] = []
     if record.scope != "user":
         local = os.path.join(os.path.dirname(record.settings_path), "settings.local.json")
         layers += [doctor.load_layer("user", user_path), doctor.load_layer("local", local)]
-    checks: list[Check] = []
+    elif elsewhere:
+        # Claude Code reads another file than the one the hooks are in (review MH-1). With the
+        # variable set that is certain for whatever starts like this process; without it, a
+        # terminal that sets the variable is protected and everything else is not.
+        told = bool(_usable(os.environ).get("CLAUDE_CONFIG_DIR"))
+        code = "config-dir-unprotected" if told else "config-dir-elsewhere"
+        why = f"Claude Code reads {user_path}, not the file the hooks are in"
+        checks.append(Check("settings:user", FAIL, why, code=code))
     for layer in layers:
         own = layer.path == record.settings_path
         known = record if own else install.find_record(records, layer.path)
@@ -187,24 +206,31 @@ def read_home(home: str) -> dict[str, Any]:
         records = install.load_manifest(paths.manifest_file(home))
     except (SettingsError, OSError):
         problem = "manifest-unreadable"
+    # what Claude Code reads when it is started with the environment of this process
+    user_path = install.resolve_settings_path("user", cwd=home, env=_usable(os.environ))
+    current = [r for r in records if r.scope == "user" and _same(r.settings_path, user_path)]
     for record in records:
         if record.scope != "user" and not os.path.isdir(project_folder(record)):
             command = f"boundkeep uninstall --project-dir {_quoted(project_folder(record))}"
             stale.append({**_shown(record), "command": command})
             continue
         if record.scope == "user":
-            user = record
-        user_path = next(
-            (r.settings_path for r in records if r.scope == "user"),
-            install.resolve_settings_path("user", cwd=home, env=_usable(os.environ)),
-        )
-        checks = _install_checks(record, records, user_path)
+            user = current[0] if current else record
+        checks = _install_checks(record, records, user_path, not current)
         warnings += sum(check.status == WARN for check in checks)
         state, codes = judge([*common, *checks], mode)
         reasons = [{"code": code, "command": _command_for(code, record)} for code in codes]
         installs.append({**_shown(record), "state": state, "reasons": reasons})
-    # the user-level install speaks for everything; without one, the worst of the others
-    installs.sort(key=lambda i: (i["scope"] != "user", ORDER.index(i["state"]), i["path"]))
+    # the user-level install speaks for everything, the one Claude Code reads before another;
+    # without one, the worst of the others
+    installs.sort(
+        key=lambda i: (
+            i["scope"] != "user",
+            i["scope"] == "user" and not _same(i["path"], user_path),
+            ORDER.index(i["state"]),
+            i["path"],
+        )
+    )
     if installs:
         first = installs[0]
         state, reasons = first["state"], first["reasons"]
@@ -227,6 +253,10 @@ def read_home(home: str) -> dict[str, Any]:
         "mode": mode,
         "version": __version__,
     }
+
+
+def _same(a: str, b: str) -> bool:
+    return paths.same_file(a, b)
 
 
 def _usable(env: Mapping[str, str]) -> dict[str, str]:
@@ -273,6 +303,8 @@ def _notes(
         for path, state in shortcut.states(home):
             if state == "changed":
                 notes.append({"code": "icon-changed", "path": path, "command": None})
+        for path in shortcut.twins(home)[:5]:
+            notes.append({"code": "icon-twin", "path": path, "command": None})
     except shortcut.ShortcutError:
         notes.append({"code": "icons-unreadable", "command": None})
     return notes

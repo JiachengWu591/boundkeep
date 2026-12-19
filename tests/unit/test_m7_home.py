@@ -5,8 +5,11 @@ way to break it per row of the spec's table, each made for real in a throwaway p
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
+import shutil
+import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -84,10 +87,11 @@ class Machine:
 def _only_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
     """The pipe, the registry and the programs of the computer the tests run on stay out of it."""
     monkeypatch.setattr(doctor, "_check_pipe_acl", lambda _endpoint: [])
-    monkeypatch.setattr(doctor, "_managed_registry_value", lambda: None)
+    monkeypatch.setattr(doctor, "_managed_registry_value", lambda hive="HKLM": None)
     monkeypatch.setattr(doctor, "check_hook_command_self_test", lambda _layers: [])
     monkeypatch.setattr(doctor, "check_claude_code", list)
     monkeypatch.setattr(doctor, "check_git_bare_repository", list)
+    monkeypatch.setattr(shortcut, "icon_folders", list)
 
 
 def _restoring(root: Path, scope: str) -> Iterator[Machine]:
@@ -271,8 +275,12 @@ def test_broken_hooks_are_off(
         ("{", "unsure", "managed-unreadable"),
         (5, "unsure", "managed-unreadable"),
         (PermissionError("no"), "unsure", "managed-unreadable"),
+        ("[]", "unsure", "managed-unreadable"),
         ("{}", "on", None),
-        ("[]", "on", None),
+        ('{"model": "x"}', "on", None),
+        ('{"strictPluginOnlyCustomization": true}', "off", "managed-only"),
+        ('{"strictPluginOnlyCustomization": ["skills", "hooks"]}', "off", "managed-only"),
+        ('{"strictPluginOnlyCustomization": ["skills"]}', "on", None),
     ],
 )
 @pytest.mark.parametrize("place", ["registry", "file"])
@@ -287,7 +295,9 @@ def test_the_administrators_settings(
 ) -> None:
     if place == "registry":
 
-        def read() -> Any:
+        def read(hive: str = "HKLM") -> Any:
+            if hive != "HKLM":
+                return None
             if isinstance(value, Exception):
                 raise value
             return value
@@ -310,6 +320,209 @@ def test_the_administrators_settings(
     finally:
         if place == "file":
             (os.rmdir if request_end.is_dir() else os.unlink)(request_end)
+
+
+class Managed:
+    """The places of an administrator's settings on a throwaway machine (review MH-2)."""
+
+    def __init__(self, user: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.registry: dict[str, str] = {}
+        monkeypatch.setattr(
+            doctor, "_managed_registry_value", lambda hive="HKLM": self.registry.get(hive)
+        )
+        self.folder = user.root / "pf" / "ClaudeCode"
+        self.files = {
+            "cache": user.user / ".claude" / "remote-settings.json",
+            "file": self.folder / "managed-settings.json",
+            "10": self.folder / "managed-settings.d" / "10-a.json",
+            "20": self.folder / "managed-settings.d" / "20-b.json",
+            "hidden": self.folder / "managed-settings.d" / ".30.json",
+            "other": self.folder / "managed-settings.d" / "40.json.bak",
+        }
+
+    def put(self, place: str, **settings: Any) -> None:
+        text = json.dumps(settings)
+        if place in ("HKLM", "HKCU"):
+            self.registry[place] = text
+            return
+        self.files[place].parent.mkdir(parents=True, exist_ok=True)
+        self.files[place].write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def managed(user: Machine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Managed]:
+    made = Managed(user, monkeypatch)
+    yield made
+    made.files["cache"].unlink(missing_ok=True)
+    shutil.rmtree(made.folder, ignore_errors=True)
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("key", ["disableAllHooks", "allowManagedHooksOnly"])
+@pytest.mark.parametrize("place", ["cache", "HKLM", "file", "10", "20", "HKCU"])
+def test_every_place_of_the_administrator_is_looked_at(
+    user: Machine, managed: Managed, place: str, key: str
+) -> None:
+    managed.put(place, **{key: True})
+    found = user.look()
+    code = "managed-disables" if key == "disableAllHooks" else "managed-only"
+    assert (found["state"], found["reasons"][0]["code"]) == ("off", code)
+    assert user.doctor_fails()
+
+
+@pytest.mark.windows
+def test_what_claude_code_does_not_read_does_not_count(user: Machine, managed: Managed) -> None:
+    for place in ("hidden", "other"):
+        managed.put(place, disableAllHooks=True)
+    assert user.look()["state"] == "on"
+
+
+@pytest.mark.windows
+def test_a_later_file_replaces_what_an_earlier_one_says(user: Machine, managed: Managed) -> None:
+    managed.put("file", allowManagedHooksOnly=True)
+    managed.put("10", allowManagedHooksOnly=False)
+    assert user.look()["state"] == "on"
+    managed.put("20", allowManagedHooksOnly=True)
+    assert user.look()["state"] == "off"
+
+
+@pytest.mark.windows
+def test_the_names_of_the_files_give_their_order(
+    user: Machine, managed: Managed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not the order in which the folder happens to list them."""
+    managed.put("10", allowManagedHooksOnly=True)
+    managed.put("20", allowManagedHooksOnly=False)
+    real = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path=".": sorted(real(path), reverse=True))
+    assert user.look()["state"] == "on"
+
+
+@pytest.mark.windows
+def test_lists_of_the_files_are_joined(user: Machine, managed: Managed) -> None:
+    managed.put("10", strictPluginOnlyCustomization=["hooks"])
+    managed.put("20", strictPluginOnlyCustomization=["skills"])
+    assert user.look()["state"] == "off"
+
+
+@pytest.mark.windows
+def test_a_place_that_counts_less_leaves_it_open(user: Machine, managed: Managed) -> None:
+    """By default Claude Code takes the first place that says anything, but it can be told to join
+    them: neither "works" nor "does not" would be true."""
+    managed.put("HKLM", model="x")
+    managed.put("10", allowManagedHooksOnly=True)
+    found = user.look()
+    assert (found["state"], found["reasons"][0]["code"]) == ("unsure", "managed-unclear")
+    managed.put("HKLM", allowManagedHooksOnly=True)
+    assert user.look()["state"] == "off"
+    managed.registry["HKLM"] = "{}"  # says nothing, so the files are the first
+    assert user.look()["reasons"][0]["code"] == "managed-only"
+
+
+@pytest.mark.windows
+def test_the_copy_of_the_server_may_hold_them_deeper(user: Machine, managed: Managed) -> None:
+    managed.put("cache", settings={"disableAllHooks": True}, uuid="x")
+    assert user.look()["state"] == "off"
+
+
+@pytest.mark.windows
+def test_the_copy_next_to_the_configuration_counts_too(
+    user: Machine, managed: Managed, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "remote-settings.json").write_text('{"disableAllHooks": true}', encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    codes = [check.code for check in doctor.check_managed_settings()]
+    assert codes == ["managed-disables"]
+
+
+# ------------------------------------------------------------- which settings file is the user's
+
+
+def test_another_configuration_folder_without_hooks_is_off(
+    user: Machine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review MH-1: the page looked at the file of the install, Claude Code reads the other one."""
+    (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    found = user.look()
+    assert found["state"] == "off"
+    (reason,) = [r for r in found["reasons"] if r["code"] == "config-dir-unprotected"]
+    assert reason["command"] == "boundkeep init --scope user --web-approval"
+    assert user.doctor_fails()
+
+
+def test_with_hooks_in_both_folders_the_one_in_use_speaks(
+    user: Machine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(other))
+    assert cli.main(["init", "--scope", "user", "--web-approval"]) == 0
+    found = user.look()
+    assert (found["state"], found["installs"][0]["path"]) == ("on", str(other / "settings.json"))
+    user.settings.write_text("{}", encoding="utf-8")  # the hooks of the other one are gone
+    assert user.look()["state"] == "on"
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    found = user.look()
+    assert (found["state"], found["installs"][0]["path"]) == ("off", str(user.settings))
+
+
+@pytest.mark.parametrize("scope", ["user", "project"])
+@pytest.mark.parametrize("variable", [None, "empty", "no-folder", "relative", "switched-off"])
+def test_what_doctor_fails_is_never_called_protected(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    scope: str,
+    variable: str | None,
+) -> None:
+    """The promise the review found broken, over the environments the page can be started in."""
+    machine: Machine = request.getfixturevalue(scope)
+    if variable is not None:
+        where = {"relative": "some/where", "no-folder": str(tmp_path / "no")}
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", where.get(variable, str(tmp_path)))
+    if variable == "switched-off":
+        (tmp_path / "settings.json").write_text('{"disableAllHooks": true}', encoding="utf-8")
+    if machine.doctor_fails():
+        assert machine.look()["state"] != "on"
+
+
+def test_an_install_elsewhere_is_unsure_where_the_variable_is_not_set(
+    user: Machine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Only a terminal that sets the variable is protected then; the page cannot see which."""
+    other = tmp_path / "other"
+    manifest = Path(paths.manifest_file(str(user.home)))
+    with monkeypatch.context() as patch:
+        patch.setenv("CLAUDE_CONFIG_DIR", str(other))
+        assert cli.main(["init", "--scope", "user"]) == 0
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["installs"] = [i for i in data["installs"] if i["settings_path"].startswith(str(other))]
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    found = user.look()
+    assert (found["state"], found["reasons"][0]["code"]) == ("unsure", "config-dir-elsewhere")
+
+
+@pytest.mark.windows
+def test_a_folder_name_is_one_word_for_powershell() -> None:
+    """Review MH-7: a curly quote ended the string, and what came after it was a command."""
+    names = [
+        "C:\\x\u2019; Write-Output CANARY; \u2019y", "C:\\it's", "C:\\a\u2018b\u201bc", "C:\\a''b",
+        "C:\\\u201a\u2019'q", "C:\\a b$(x)`n", "C:\\plain_1.2-x", "C:\\\u201cq\u201d",
+    ]  # fmt: skip
+    lines = "\n".join(f"Show {home._quoted(name)}" for name in names)
+    script = (
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n"
+        "function Show { $args.Count; [Convert]::ToBase64String("
+        "[Text.Encoding]::UTF8.GetBytes([string]$args[0])) }\n" + lines
+    )
+    coded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    done = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-EncodedCommand", coded], capture_output=True, check=True
+    )
+    said = done.stdout.decode("ascii").split()
+    assert said == [
+        part for name in names for part in ("1", base64.b64encode(name.encode()).decode("ascii"))
+    ]
 
 
 def _bad_hash(m: Machine) -> None:
@@ -446,9 +659,11 @@ def test_every_code_of_doctor_has_its_words() -> None:
     texts = json.loads(
         (Path(home.__file__).parent / "static" / "text.json").read_text(encoding="utf-8")
     )["texts"]
+    source += Path(home.__file__).read_text(encoding="utf-8").partition("def _quoted")[2]
     used = {code for code in home.OFF | home.ASKS | home.OPEN_WARNINGS if f'"{code}"' in source}
     assert used == home.OFF | home.ASKS | home.OPEN_WARNINGS  # none is only in the list
     own = {"not-installed", "manifest-unreadable", "not-checked", "mode-unknown", "crashed"}
+    own |= {"config-dir-elsewhere"}
     for code in used | own | {"hook-files-changed", "settings-unreadable", "settings-bom"}:
         assert f"r-{code}" in texts, code
     words = Path(home.__file__).read_text(encoding="utf-8")

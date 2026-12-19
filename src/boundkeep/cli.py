@@ -90,7 +90,23 @@ def _project_dir(args: argparse.Namespace) -> str:
 # --------------------------------------------------------------------------------------------
 
 
+def _refused_in_claude_code(name: str) -> bool:
+    """``name`` changes or removes the gate, so it is for the user's own terminal (spec §11,
+    revision 76; review MH-5). The policy denies an agent these commands; this is the second look,
+    for a spelling the policy does not recognise."""
+    marker = trust.agent_environment()
+    if marker is None:
+        return False
+    console.err(
+        f"boundkeep {name}: refused inside a process Claude Code started ({marker} is set): it "
+        "changes the gate, so run it yourself, in your own terminal"
+    )
+    return True
+
+
 def cmd_init(args: argparse.Namespace) -> int:
+    if not args.dry_run and _refused_in_claude_code("init"):
+        return EXIT_PROBLEM
     home = paths.home_dir()
     try:
         command = hookcmd.resolve_hook_command(args.hook_style, args.python)
@@ -457,6 +473,8 @@ def _utc_now() -> str:
 
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
+    if _refused_in_claude_code("uninstall"):
+        return EXIT_PROBLEM
     home = paths.home_dir()
     try:
         settings_path = install.resolve_settings_path(
@@ -603,6 +621,8 @@ async def _serve(daemon: Daemon, *, background: bool = False) -> None:
 
 
 def cmd_mode(args: argparse.Namespace) -> int:
+    if args.value is not None and _refused_in_claude_code(f"mode {args.value}"):
+        return EXIT_PROBLEM
     policy_path = paths.policy_file()
     try:
         if args.value is not None:

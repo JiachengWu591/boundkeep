@@ -139,6 +139,17 @@ def _english(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(apptext, "system_language", lambda: "en")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _a_terminal_of_the_user() -> None:
+    """The commands that change the gate refuse to run in a process Claude Code started (spec
+    revision 76), and the tests may be started from there. For the whole run: module fixtures
+    install boundkeep too."""
+    from boundkeep import trust
+
+    for name in trust.AGENT_ENV:
+        os.environ.pop(name, None)
+
+
 @pytest.fixture(autouse=True)
 def _never_the_users_own_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hook client reports a tool call it cannot read (spec revision 71), so a test that hands

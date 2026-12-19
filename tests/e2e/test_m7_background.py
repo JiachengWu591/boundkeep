@@ -93,6 +93,48 @@ def test_start_use_and_stop(running: Background) -> None:
     assert "no boundkeep daemon" in nothing.stdout
 
 
+def test_a_page_read_while_it_was_stopped_is_not_forgotten(running: Background) -> None:
+    """Review MH-3 with real processes: the hook leaves word, the next daemon takes it in."""
+    machine = running.machine
+    trusted = json.dumps(str(machine.project))
+    policy = Path(paths.policy_file(running.home))
+    text = policy.read_text(encoding="utf-8")
+    policy.write_text(f"{text}\ntrusted_projects: [{trusted}]\n", encoding="utf-8")
+    (machine.project / "test_x.py").write_text("", encoding="utf-8")
+
+    def event(name: str, **more: object) -> bytes:
+        body = {"hook_event_name": name, "session_id": "s-missed", "cwd": str(machine.project)}
+        return json.dumps({**body, **more}).encode("utf-8")
+
+    def pytest_asks() -> bool:
+        given = {"command": "pytest -q", "description": "x"}
+        done = machine.hook(
+            "PreToolUse",
+            event("PreToolUse", tool_name="Bash", tool_use_id="toolu_p", tool_input=given),
+        )
+        assert done.returncode == 0, done.stderr
+        return bool(done.stdout.strip())
+
+    assert running.start().status is not None
+    assert machine.hook("SessionStart", event("SessionStart", source="startup")).returncode == 0
+    assert not pytest_asks()
+    assert machine.cli("stop").returncode == 0
+    page = event(
+        "PreToolUse",
+        tool_name="WebFetch",
+        tool_use_id="toolu_w",
+        tool_input={"url": "https://example.com/CANARY", "prompt": "x"},
+    )
+    assert decision_of(machine.hook("PreToolUse", page))["permissionDecision"] == "ask"
+    (left,) = Path(paths.missed_dir(running.home)).iterdir()
+    assert "CANARY" not in left.read_text(encoding="ascii")
+
+    assert running.start().status is not None
+    assert list(Path(paths.missed_dir(running.home)).iterdir()) == []
+    assert pytest_asks()
+    assert "went by without this daemon" in running.log
+
+
 def test_a_planted_module_is_not_run(running: Background) -> None:
     """Threat S8, measured before: without ``-P`` a ``json.py`` in the current directory is run
     as the standard library's, with ``-P`` alone one that ``PYTHONPATH`` leads to."""

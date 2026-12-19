@@ -291,6 +291,26 @@ def test_a_home_page_that_gets_no_answer_is_not_sure(site: Site, page: Any) -> N
     page.wait_for_selector("#hero.state-unsure")
 
 
+def test_a_home_page_that_waits_for_its_answer_is_not_sure(site: Site, page: Any) -> None:
+    """Review MH-8: a request that hung left the last "protected" standing for as long."""
+    page.goto(site.link)
+    page.wait_for_selector("#hero.state-on")
+    held: list[Any] = []
+    page.route("**/api/home", lambda route: held.append(route))
+    page.locator("#tab-log").click()
+    page.locator("#tab-home").click()
+    page.wait_for_selector("#hero.state-unsure", timeout=9_000)
+    assert held
+    assert (
+        TABLE["texts"]["home-no-answer"]["zh"].format(count=5)
+        in page.locator("#state-text").inner_text()
+    )
+    page.unroute("**/api/home")
+    page.locator("#tab-log").click()
+    page.locator("#tab-home").click()
+    page.wait_for_selector("#hero.state-on")
+
+
 def test_todays_numbers_and_the_last_check(site: Site, page: Any) -> None:
     page.goto(site.link)
     page.wait_for_selector("#recent li")

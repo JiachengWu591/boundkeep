@@ -105,6 +105,7 @@ MAX_ENTRY_TIMEOUT_S = 3600.0
 MAX_SETTINGS_BYTES = 4 * 1024 * 1024
 CONFIG_NOTIFY_BUDGET_S = 1.0
 UNREAD_BUDGET_S = 0.5  # on top of the budget when that is used up; see MIN_ENTRY_TIMEOUT_S
+MISSED_BUDGET_S = 0.4  # for the small file about a call the daemon did not see
 # Where the host puts the session and the tool: before the input, which is the agent's.
 _HEAD_BYTES = 64 * 1024
 _SAID = re.compile(rb'"(session_id|tool_name)"\s*:\s*"([^"\\]{1,200})"')
@@ -205,6 +206,29 @@ def _tool_of(event: dict[str, Any] | None) -> str:
     return tool if isinstance(tool, str) else ""
 
 
+def _note_missed(kind: str | None, event: dict[str, Any] | None, data: bytes = b"") -> None:
+    """Leave word of a tool call the daemon does not see: it marks the session when it is back
+    (spec §7, revision 76). In a thread, because a disk that hangs must not hold the answer."""
+    if kind not in (None, protocol.EVENT_PRE):
+        return
+
+    def write() -> None:
+        try:
+            from boundkeep import missed
+
+            missed.note(_with_project_dir(event) if event is not None else _said(data, None))
+        except Exception:  # noqa: BLE001, S110 - the decision does not depend on it
+            pass
+
+    worker = threading.Thread(target=write, daemon=True)
+    try:
+        worker.start()
+    except RuntimeError:
+        write()
+    else:
+        worker.join(MISSED_BUDGET_S)
+
+
 def _tell_unread(kind: str | None, said: dict[str, Any], deadline: float) -> bool:
     """Tell the daemon that a tool call went by which it will not see, so that it locks the web
     console. False: it may not have heard (True as well when no daemon runs: then there is no
@@ -247,6 +271,7 @@ def _unread(
     event: dict[str, Any] | None = None,
 ) -> Outcome:
     """``degraded`` for an event the daemon may not see (spec §11 "锁", revision 71)."""
+    _note_missed(kind, event, data)
     tool = _tool_of(event)
     own = bool(tool) and not tool.startswith("mcp__")  # no tool of Claude Code itself clicks
     if own or kind not in (None, protocol.EVENT_PRE, protocol.EVENT_APPROVAL):
@@ -697,11 +722,13 @@ def process(sub: str | None, data: bytes, deadline: float, emit_allow: bool = Fa
             ipc_client.transact(endpoint, line, deadline), request_id
         )
     except ipc_endpoint.EndpointError as exc:
+        _note_missed(kind, event)
         return degraded(kind, f"boundkeep is not set up ({exc}); run 'boundkeep init'")
     except ipc_client.ExchangeBroken:
         why = "boundkeep daemon closed the connection before it answered"
         return _unread(kind, why, deadline, event=event)
     except ipc_client.DaemonUnavailable:
+        _note_missed(kind, event)
         return degraded(kind, "boundkeep daemon is not running; start it with 'boundkeep serve'")
     except ipc_client.DaemonBusy:
         why = "boundkeep daemon is busy and did not accept the request in time"

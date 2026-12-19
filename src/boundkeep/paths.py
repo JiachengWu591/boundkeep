@@ -108,6 +108,10 @@ def session_db_file(home: str | None = None) -> str:
     return _under("session.sqlite", home)
 
 
+def missed_dir(home: str | None = None) -> str:
+    return _under("missed", home)
+
+
 def shortcuts_file(home: str | None = None) -> str:
     return _under("shortcuts.json", home)
 

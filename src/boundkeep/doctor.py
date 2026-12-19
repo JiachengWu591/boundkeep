@@ -10,6 +10,7 @@ the only place a user can find out. A check that crashes is reported as a failur
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import glob
 import json
@@ -20,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -1031,17 +1032,115 @@ def check_hook_command_self_test(layers: list[Layer]) -> list[Check]:
     return checks
 
 
-def _managed_registry_value() -> Any:
+_MANAGED_KEY = r"SOFTWARE\Policies\ClaudeCode"
+_MANAGED_MAX_BYTES = 1024 * 1024
+_MANAGED_MAX_FILES = 200
+
+
+def _managed_registry_value(hive: str = "HKLM") -> Any:
     """The managed settings in the registry as they are stored; None when there are none."""
     if sys.platform != "win32":
         return None
     import winreg
 
+    root = winreg.HKEY_LOCAL_MACHINE if hive == "HKLM" else winreg.HKEY_CURRENT_USER
     try:
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\ClaudeCode") as key:
+        with winreg.OpenKey(root, _MANAGED_KEY) as key:
             return winreg.QueryValueEx(key, "Settings")[0]
     except FileNotFoundError:
         return None
+
+
+def _managed_file(path: str) -> dict[str, Any] | None:
+    """One file of managed settings; None when it is not there. Raises ``OSError``/``ValueError``
+    for one that cannot be read: what it says is then not known."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(_MANAGED_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    if len(raw) > _MANAGED_MAX_BYTES:
+        raise ValueError("it is too large")
+    parsed = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(parsed, dict):
+        raise ValueError("it is not a JSON object")
+    return parsed
+
+
+def _managed_files(folder: str) -> dict[str, Any] | None:
+    """``managed-settings.json`` and the files of ``managed-settings.d`` as Claude Code puts them
+    together: by name, a later one replaces what an earlier one says (lists are joined)."""
+    merged: dict[str, Any] = {}
+    here = False
+    paths_ = [os.path.join(folder, "managed-settings.json")]
+    drop_in = os.path.join(folder, "managed-settings.d")
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        names = sorted(
+            n for n in os.listdir(drop_in) if n.endswith(".json") and not n.startswith(".")
+        )
+        if len(names) > _MANAGED_MAX_FILES:
+            raise ValueError(f"{drop_in} holds more than {_MANAGED_MAX_FILES} files")
+        paths_ += [os.path.join(drop_in, name) for name in names]
+    for path in paths_:
+        found = _managed_file(path)
+        if found is None:
+            continue
+        here = True
+        for key, value in found.items():
+            old = merged.get(key)
+            joined = isinstance(old, list) and isinstance(value, list)
+            merged[key] = [*old, *value] if joined and old is not None else value
+    return merged if here else None
+
+
+def _managed_registry(hive: str) -> dict[str, Any] | None:
+    value = _managed_registry_value(hive)
+    if value is None:
+        return None
+    parsed = json.loads(value)
+    if not isinstance(parsed, dict):
+        raise ValueError("it is not a JSON object")
+    return parsed
+
+
+def _drops_hooks(settings: Mapping[str, Any], depth: int = 0) -> tuple[str, str] | None:
+    """``(key, code)`` of what in ``settings`` keeps boundkeep's hooks from running, or None.
+
+    Looks into nested objects too: how the copy of the server-managed settings is laid out is not
+    documented. Fail closed on odd values, as ``ownhook.disables_hooks``."""
+    if ownhook.disables_hooks(settings):
+        return "disableAllHooks", "managed-disables"
+    if settings.get("allowManagedHooksOnly"):
+        return "allowManagedHooksOnly", "managed-only"
+    only = settings.get("strictPluginOnlyCustomization")
+    if only and not (isinstance(only, list) and "hooks" not in only):
+        return "strictPluginOnlyCustomization", "managed-only"
+    if depth < 2:
+        for value in settings.values():
+            found = _drops_hooks(value, depth + 1) if isinstance(value, dict) else None
+            if found is not None:
+                return found
+    return None
+
+
+def _managed_sources() -> list[tuple[str, Callable[[], dict[str, Any] | None]]]:
+    """Where Claude Code reads managed settings from on Windows, the one that counts first
+    (code.claude.com/docs, managed-settings and server-managed-settings, read 2026-12-19)."""
+    folder = os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "ClaudeCode")
+    caches = [os.path.join(os.path.expanduser("~"), ".claude")]
+    moved = os.environ.get("CLAUDE_CONFIG_DIR", "")  # not documented whether the copy moves along
+    if os.path.isabs(moved) and not paths.same_file(moved, caches[0]):
+        caches.append(moved)
+    copies = [os.path.join(cache, "remote-settings.json") for cache in caches]
+    return [
+        *((path, functools.partial(_managed_file, path)) for path in copies),
+        (f"HKLM\\{_MANAGED_KEY}", functools.partial(_managed_registry, "HKLM")),
+        (
+            f"{os.path.join(folder, 'managed-settings.json')} (with managed-settings.d)",
+            functools.partial(_managed_files, folder),
+        ),
+        (f"HKCU\\{_MANAGED_KEY}", functools.partial(_managed_registry, "HKCU")),
+    ]
 
 
 def check_managed_settings() -> list[Check]:
@@ -1053,60 +1152,42 @@ def check_managed_settings() -> list[Check]:
                 "not checked here: where managed settings live is unverified on this platform",
             )
         ]
-    found: list[tuple[str, dict[str, Any]]] = []
-    file_path = os.path.join(
-        os.environ.get("PROGRAMFILES", r"C:\Program Files"), "ClaudeCode", "managed-settings.json"
-    )
-    try:
-        with open(file_path, "rb") as f:
-            parsed = json.loads(f.read(1024 * 1024).decode("utf-8-sig"))
-        if isinstance(parsed, dict):
-            found.append((file_path, parsed))
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError) as exc:
-        why = f"{file_path} could not be read ({exc})"
-        return [Check("managed-settings", WARN, why, code="managed-unreadable")]
     checks: list[Check] = []
-    where = "HKLM\\SOFTWARE\\Policies\\ClaudeCode"
-    try:
-        value = _managed_registry_value()
-        if value is not None:
-            parsed_reg = json.loads(value)
-            if isinstance(parsed_reg, dict):
-                found.append((where, parsed_reg))
-    except (OSError, ValueError, TypeError) as exc:
-        # revision 75: it used to count as "no managed settings", and those can drop every hook
-        why = f"{where} could not be read ({type(exc).__name__}); managed settings can drop hooks"
-        checks.append(Check("managed-settings", WARN, why, code="managed-unreadable"))
-    if not found and not checks:
-        return [Check("managed-settings", OK, "no managed settings found")]
-    for where, settings in found:
-        if ownhook.disables_hooks(settings):
-            checks.append(
-                Check(
-                    "managed-settings",
-                    FAIL,
-                    f"{where} sets disableAllHooks: every hook is off",
-                    "ask whoever manages this machine to remove it",
-                    "managed-disables",
-                )
-            )
-        elif settings.get("allowManagedHooksOnly"):
-            checks.append(
-                Check(
-                    "managed-settings",
-                    FAIL,
-                    f"{where} sets allowManagedHooksOnly: user and project hooks are dropped",
-                    "ask whoever manages this machine to allow boundkeep's hooks",
-                    "managed-only",
-                )
-            )
-        else:
+    above: str | None = None  # the first source that says anything: by default only it counts
+    for where, read in _managed_sources():
+        try:
+            settings = read()
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            # revision 75: it used to count as "no managed settings", and those can drop every hook
+            why = f"{where} could not be read ({type(exc).__name__}); it can drop hooks"
+            checks.append(Check("managed-settings", WARN, why, code="managed-unreadable"))
+            continue
+        if not settings:
+            continue
+        found = _drops_hooks(settings)
+        if found is None:
             checks.append(
                 Check("managed-settings", INFO, f"{where} exists; it does not drop hooks")
             )
-    return checks
+        elif above is not None:
+            key = found[0]
+            why = (
+                f"{where} sets {key}; by default Claude Code uses only {above}, but a setting can "
+                "join the two, and then every hook of boundkeep is off"
+            )
+            checks.append(Check("managed-settings", WARN, why, code="managed-unclear"))
+        else:
+            key, code = found
+            effect = (
+                "every hook is off"
+                if code == "managed-disables"
+                else "user and project hooks are dropped"
+            )
+            fix = "ask whoever manages this machine to allow boundkeep's hooks"
+            text = f"{where} sets {key}: {effect}"
+            checks.append(Check("managed-settings", FAIL, text, fix, code))
+        above = above or where
+    return checks or [Check("managed-settings", OK, "no managed settings found")]
 
 
 def claude_json_path() -> str:

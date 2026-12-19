@@ -45,7 +45,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from boundkeep import __version__, console, fsperm, install, paths, protocol
+from boundkeep import __version__, console, fsperm, install, missed, paths, protocol
 from boundkeep.audit.auditor import Auditor, key_is_set
 from boundkeep.daemon import pipeline
 from boundkeep.daemon.webconsole import TICK_S, Tools, WebConsole
@@ -64,6 +64,8 @@ POLICY_RETRY_S = (
 DEFAULT_DECISION_TIMEOUT_S = 2.0  # the hook client's own budget for a PreToolUse is 10 s
 DEFAULT_POOL_SIZE = 4
 SESSION_CLEANUP_EVERY_S = 3600.0
+MISSED_RETRY_S = 60.0  # missed calls that could not be noted are tried again after this
+MISSED_DRAFT_S = 10.0  # a hook writes its file in no time; an older draft is a dead one
 
 LLM_SLACK_S = 0.5  # on top of the LLM budget: the auditor's own bookkeeping and the late check
 REASON_TOO_SLOW = "boundkeep: review took too long"
@@ -435,6 +437,7 @@ class Daemon:
         # while ``serve`` runs: how to end it, for ``boundkeep stop`` (revision 75)
         self._serving: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
         self._stopped_by: str | None = None
+        self._missed_retry_at = float("-inf")
 
     @property
     def requests_served(self) -> int:
@@ -932,7 +935,7 @@ class Daemon:
                     payload.get("session_id"), payload.get("tool_name"), sources=sources
                 )
                 if payload.get("tool_name") in pipeline.SHELL_TOOLS:
-                    session.source_seen(payload.get("session_id"), "shell-unreviewed")
+                    session.source_seen(payload.get("session_id"), pipeline.SHELL_UNREVIEWED)
 
         with contextlib.suppress(Exception):
             threading.Thread(target=mark, name="boundkeep-taint-mark", daemon=True).start()
@@ -1064,10 +1067,76 @@ class Daemon:
                 }
             )
 
+    def take_missed(self) -> None:
+        """Take in the calls the hook client could not hand over (spec §7, revision 76; review
+        MH-3). Before the first answer, and then at every tick. Never raises; what cannot be noted
+        is kept and tried again a minute later (the session state is then broken, and every call
+        is judged as if untrusted content had been read)."""
+        names = missed.waiting(self._home)
+        if not names or time.monotonic() < self._missed_retry_at:
+            return
+        calls: list[dict[str, Any]] = []
+        taken: list[str] = []
+        every = False
+        try:
+            for name in names:
+                if name.endswith(".tmp") and not self._old_draft(name):
+                    continue  # a hook is writing it right now
+                taken.append(name)
+                call = missed.read(self._home, name)
+                if call is None:
+                    every = True
+                else:
+                    calls.append(call)
+            if not taken:
+                return
+            done = pipeline.take_missed(
+                calls,
+                self._state.policy,
+                self._session,
+                every=every,
+                env=os.environ,
+                home=self._user_home,
+                session_start_expected=self._session_start_expected(),
+            )
+        except Exception as exc:  # noqa: BLE001 - nothing of this may stop the daemon
+            self._report(f"missed calls: {type(exc).__name__}; every session counts as tainted")
+            done = False
+            with contextlib.suppress(Exception):
+                done = self._session.every_session_read(pipeline.MISSED_CALLS)
+        if not done:
+            self._missed_retry_at = time.monotonic() + MISSED_RETRY_S
+            return
+        for name in taken:
+            missed.forget(self._home, name)
+        self._report(
+            f"{len(taken)} tool call(s) went by without this daemon; their sessions are marked"
+        )
+        record: dict[str, Any] = {
+            "ts": _now(),
+            "event": "daemon",
+            "action": "missed-calls",
+            "count": len(taken),
+            "every_session": every,
+            "pid": os.getpid(),
+        }
+        with contextlib.suppress(Exception):
+            if not self._log.append(record):
+                self._note_log_failure()
+
+    def _old_draft(self, name: str) -> bool:
+        """A file that its hook did not finish within ``MISSED_DRAFT_S``: it was stopped."""
+        try:
+            changed = os.stat(os.path.join(paths.missed_dir(self._home), name)).st_mtime
+        except OSError:
+            return False
+        return abs(time.time() - changed) > MISSED_DRAFT_S
+
     async def serve(self, stop: asyncio.Event) -> None:
         """Serve until ``stop`` is set. Raises ``ServerStartError`` / ``AddressInUse`` on start."""
         self._refresh_policy()
         self._check_install_integrity()
+        await asyncio.to_thread(self.take_missed)
         server = create_server(
             self._endpoint,
             self.handle,
@@ -1100,6 +1169,8 @@ class Daemon:
                 ticks += 1
                 with contextlib.suppress(Exception):  # upkeep must not take the daemon down
                     self._web.tick()
+                if missed.waiting(self._home):  # (a folder that is empty or not there)
+                    await asyncio.to_thread(self.take_missed)
                 if ticks % _PS_POLL_TICKS == 0:
                     # Idempotent and non-blocking: restarts a helper that died while idle and lets a
                     # half-open breaker or an unavailable retry run without waiting for a request.

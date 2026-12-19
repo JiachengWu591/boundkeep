@@ -2209,6 +2209,20 @@ def _boundkeep_module(name: str) -> str | None:
     return None
 
 
+def _module_in_cluster(text: str) -> str | None:
+    """What follows the ``m`` of a word like ``-Im``, ``-umNAME``: the module, "" when it is the
+    next word, None when the word has no ``-m``. Python reads a word of one-letter options letter
+    by letter; ``W``, ``X`` and ``Q`` take the rest as their value, ``c`` takes it as code."""
+    if not text.startswith("-") or text.startswith("--"):
+        return None
+    for at, letter in enumerate(text[1:], start=1):
+        if letter == "m":
+            return text[at + 1 :]
+        if letter in "WXQc" or not letter.isascii() or not letter.isalnum():
+            return None
+    return None
+
+
 def _peel_python_m(argv: Sequence[Word]) -> tuple[int, str, Word | None, bool] | None:
     """``python [flags] -m boundkeep[.MODULE] ARGS``: the interpreter only launches boundkeep.
     The last item: one of the flags had a value (``-W``, ``-X``, ``-Q``), which is dropped."""
@@ -2228,9 +2242,16 @@ def _peel_python_m(argv: Sequence[Word]) -> tuple[int, str, Word | None, bool] |
                 if program is not None:
                     return i + 2, "python-m", Word(program), valued
             return None
-        if t.startswith("-m") and len(t) > 2:
-            program = _boundkeep_module(t[2:])
-            return (i + 1, "python-m", Word(program), valued) if program is not None else None
+        glued = _module_in_cluster(t)
+        if glued is not None:  # -mboundkeep, -Im boundkeep, -umboundkeep (revision 76, MH-5)
+            named = glued
+            after = i + 1
+            if not glued:
+                if i + 1 >= n or not _literal(argv[i + 1]):
+                    return None
+                named, after = argv[i + 1].text, i + 2
+            program = _boundkeep_module(named)
+            return (after, "python-m", Word(program), valued) if program is not None else None
         if t in _PY_VALUE_FLAGS:
             i += 2
             valued = True
@@ -2244,8 +2265,10 @@ def _peel_python_m(argv: Sequence[Word]) -> tuple[int, str, Word | None, bool] |
             # ``python --check-hash-based-pycs default -m boundkeep mode audit-only`` was gray)
             i += 2
             valued = True
+        elif t[:2] in _PY_VALUE_FLAGS and len(t) > 2:
+            i += 1  # -Wonce, -Xutf8: the value may hold any letter
         elif t.startswith("-") and not t.startswith("--") and len(t) > 1 and "c" not in t[1:]:
-            i += 1  # -u -B -I -E -s -3 -3.12 -Xutf8 ...
+            i += 1  # -u -B -I -E -s -3 -3.12 ...
         else:
             return None
     return None

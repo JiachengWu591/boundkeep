@@ -8,16 +8,25 @@ const bkHome = (function () {
   const { textNodes, asText, el } = bkShown;
   const { t } = bkText;
   const EVERY_MS = 10000;
+  const LIMIT_S = 5;  // a request that hangs must not leave an old "Protected" standing
   const STATES = ["on", "audit-only", "asks", "unsure", "off"];
 
   const state = { found: null, error: null, stats: null, last: undefined, recent: [], visible: false, control: false, waiting: null, go: null };
 
   async function get(path) {
-    const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
-    if (response.status === 401) throw new Error(t("not-logged-in"));
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(String(data.error || response.status));
-    return data;
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(), LIMIT_S * 1000);
+    try {
+      const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, signal: late.signal });
+      if (response.status === 401) throw new Error(t("not-logged-in"));
+      const data = await response.json().catch((error) => { if (late.signal.aborted) throw error; return {}; });
+      if (!response.ok) throw new Error(String(data.error || response.status));
+      return data;
+    } catch (error) {
+      throw late.signal.aborted ? new Error(t("home-no-answer", { count: LIMIT_S })) : error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   const put = (id, text) => $(id).replaceChildren(textNodes(text || ""));

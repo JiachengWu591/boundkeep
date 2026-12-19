@@ -6,7 +6,7 @@ A throwaway user profile in the temp directory; the real command in a console wi
 (hidden), where the answers and the codes are typed as key presses; the first setup; the daemon it
 starts in the background; the real hooks; the page in the window it opens (Edge or Chrome, moved
 off the screen and looked at through its debugging port). No Claude Code, no network but
-127.0.0.1, no money, and no icon: the folders of the icon are the real desktop's even in a
+127.0.0.1, no money, and no icon: the folders of the icon can be the real desktop's even in a
 throwaway profile. What it cannot show is in docs/manual-acceptance-m7.md.
 
 The page counts as closed after 6 seconds here instead of 30.

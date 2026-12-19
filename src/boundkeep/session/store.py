@@ -710,6 +710,25 @@ class SessionStore:
             return False
         return self._mark_source(sid, name, "source")
 
+    def every_session_read(self, name: str) -> bool:
+        """Every session of the store counts as having read untrusted content, from the source
+        ``name``: calls were missed, and it is not known of which session (revision 76)."""
+        try:
+            now = self._clock()
+            with self._transaction() as conn:
+                rows = conn.execute("SELECT session_id, sources FROM sessions").fetchall()
+                for sid, sources in rows:
+                    conn.execute(
+                        "UPDATE sessions SET last_seen = ?, taint_asks = 0, sources = ? "
+                        "WHERE session_id = ?",
+                        (now, _with_source(_sources_of(sources), name), sid),
+                    )
+                conn.execute("DELETE FROM pending_asks")
+            return True
+        except Exception as exc:  # noqa: BLE001 - reported through last_error
+            self._failed("missed calls", exc)
+            return False
+
     def _mark_source(self, sid: str, name: str, what: str) -> bool:
         try:
             now = self._clock()
@@ -897,6 +916,9 @@ class UnavailableStore:
         return False
 
     def source_seen(self, session_id: object, name: str) -> bool:
+        return False
+
+    def every_session_read(self, name: str) -> bool:
         return False
 
     def session_start(self, session_id: object, source: object) -> bool:

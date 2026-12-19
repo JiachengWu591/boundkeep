@@ -199,7 +199,14 @@ def test_the_shell_reads_back_what_was_written(tmp_path: Path) -> None:
 
 @pytest.mark.windows
 def test_the_system_says_where_the_folders_are() -> None:
-    found = [*shortcut.icon_folders(), *shortcut.guarded_folders()]
+    # in a process of its own: the shell remembers the folders of the profile it was first asked
+    # for, and other tests put a throwaway profile into the environment (review MH-11)
+    code = (
+        "import json; from boundkeep import shortcut as s;"
+        "print(json.dumps([*s.icon_folders(), *s.guarded_folders()]))"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, check=True)
+    found = json.loads(done.stdout)
     assert len(found) == 4
     assert all(os.path.isabs(path) for path in found)
     programs, menu = found[1], found[3]
@@ -288,8 +295,8 @@ def judge(monkeypatch: pytest.MonkeyPatch) -> Any:
     desktop is inside OneDrive."""
     monkeypatch.setattr(
         shortcut,
-        "guarded_folders",
-        lambda: ["E:\\OneDrive\\Desktop", "E:\\Users\\me\\Start Menu"],
+        "desktop_and_menu",
+        lambda: ("E:\\OneDrive\\Desktop", "E:\\Users\\me\\Start Menu"),
     )
     policy = pipeline.runtime_policy(parse_policy_text(default_policy_text()), {}, "E:\\Users\\me")
 
@@ -355,7 +362,7 @@ def test_the_icon_is_not_for_tool_calls(judge: Any, command: str, tool: str) -> 
         ("E:\\proj\\docs\\boundkeep.md", "Write"),  # the name alone is not enough
         ("E:\\proj\\boundkeep.py", "Write"),
         ("E:\\proj\\notes.lnk", "Write"),
-        ("E:\\proj\\myboundkeep.lnk", "Write"),
+        ("E:\\proj\\bound-keep.lnk", "Write"),
     ],
 )
 def test_other_files_are_not_in_the_way(judge: Any, command: str, tool: str) -> None:
@@ -388,10 +395,11 @@ def test_every_policy_gets_the_rule_and_its_twins() -> None:
 
 
 def test_without_the_folders_the_names_still_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shortcut, "guarded_folders", list)
+    monkeypatch.setattr(shortcut, "desktop_and_menu", lambda: (None, None))
     policy = pipeline.runtime_policy(parse_policy_text("version: 1\nrules: []\n"), {}, None)
     globs = _built_in(policy)[RULE].match.path_glob
-    assert set(globs) == {"**/boundkeep*.lnk", "**/boundkeep*.url"}
+    assert set(globs) == {"**/*boundkeep*.lnk", "**/*boundkeep*.url"}
+    assert not [rule for rule in policy.rules if rule.id == "ask-desktop-launchers"]
 
 
 def test_a_folder_nobody_can_name_leaves_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:

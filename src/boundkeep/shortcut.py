@@ -22,17 +22,19 @@ import json
 import os
 import subprocess
 import sys
+import unicodedata
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from boundkeep import fsperm, paths
+from boundkeep import fsperm, lookalike, paths
 
 NAME: Final = "boundkeep.lnk"
 # inside the package, which ``protect-guard-code`` covers (drawn by scripts/make_icon.py)
 PICTURE: Final = os.path.join(os.path.dirname(__file__), "web", "static", "boundkeep.ico")
 MAX_BYTES: Final = 64 * 1024  # an icon is about 2 KB; more is not one of ours
+MAX_LISTED: Final = 2000  # names of one folder that are looked at for a file that looks the same
 _VERSION: Final = 1
 _DESKTOP: Final = "B4BFCC3A-DB2C-424C-B029-7FE99A87C641"
 _START_MENU: Final = "625B53C3-AB48-4EC1-BA1F-A1EF4146FC19"
@@ -84,12 +86,17 @@ def icon_folders() -> list[str]:
     return [path for path in (_system_folder(_DESKTOP), _system_folder(_PROGRAMS)) if path]
 
 
+def desktop_and_menu() -> tuple[str | None, str | None]:
+    """The desktop and the start menu of the user, as the system has them. Never raises."""
+    try:
+        return _system_folder(_DESKTOP), _system_folder(_START_MENU)
+    except (OSError, AttributeError, ValueError):
+        return None, None
+
+
 def guarded_folders() -> list[str]:
     """The folders whose ``boundkeep*`` files the built-in rule protects. Never raises."""
-    try:
-        return [path for path in (_system_folder(_DESKTOP), _system_folder(_START_MENU)) if path]
-    except (OSError, AttributeError, ValueError):
-        return []
+    return [path for path in desktop_and_menu() if path]
 
 
 # --------------------------------------------------------------------------------------------
@@ -231,6 +238,39 @@ def states(home: str) -> list[tuple[str, State]]:
                 "missing" if digest is None else "ok" if digest == made.sha256 else "changed",
             )
         )
+    return out
+
+
+def resembles(name: str) -> bool:
+    """Does ``name`` (of a file, without its ending) begin like ``boundkeep`` to the eye? Without
+    the characters nobody sees, and with one that can pass for an ASCII one standing for any."""
+    shown = [ch for ch in unicodedata.normalize("NFKC", name) if not lookalike.hidden(ch)]
+    text = "".join("?" if lookalike.lookalikes(ch) else ch for ch in shown).strip().casefold()
+    text = text.replace("0", "o").replace("rn", "m")
+    wanted = "boundkeep"
+    if len(text) < len(wanted):
+        return False
+    same = sum(a == b for a, b in zip(text, wanted, strict=False))
+    return same >= 3 and all(a in (b, "?") for a, b in zip(text, wanted, strict=False))
+
+
+def twins(home: str) -> list[str]:
+    """Files on the desktop and in the programs list that look like boundkeep's icon and are none
+    that boundkeep made (review MH-4). Looks at ``MAX_LISTED`` names. Raises ``ShortcutError``."""
+    own = {os.path.normcase(made.path) for made in read_record(home)}
+    out: list[str] = []
+    for folder in icon_folders():
+        try:
+            names = sorted(os.listdir(folder)[:MAX_LISTED])
+        except OSError:
+            continue
+        for name in names:
+            stem, ending = os.path.splitext(name)
+            path = os.path.join(folder, name)
+            if not ending or os.path.normcase(path) in own or not resembles(stem):
+                continue
+            if os.path.isfile(path):
+                out.append(path)
     return out
 
 

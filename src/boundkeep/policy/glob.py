@@ -283,6 +283,11 @@ class Glob:
         self._cache[ch] = masks
         return masks
 
+    @property
+    def literal_prefix(self) -> str:
+        """What every key the pattern selects begins with, casefolded; "" when nothing is known."""
+        return self._prefix
+
     def match(self, key: str) -> bool:
         """True if ``key`` (casefolded here) is selected by the pattern.
 

@@ -183,17 +183,23 @@ class PathScreen:
     and are matched against whole key segments. A pattern without such an anchor (``**``,
     ``a**b``) makes every key a candidate. So ``candidate`` may say True for a key no glob selects,
     never False for one a glob selects.
+
+    A pattern whose last segment is no plain name but that begins with one (``c:/python/lib/*``,
+    ``e:/desktop/*.py``) is reduced to that beginning instead: a key it selects starts with it. By
+    the last segment alone ``*`` made every key a candidate (spec revision 76, where the built-in
+    rules got such patterns).
     """
 
-    __slots__ = ("_always", "_literals", "_regex")
+    __slots__ = ("_always", "_literals", "_prefixes", "_regex")
 
     def __init__(self, patterns: Sequence[str]) -> None:
         literals: set[str] = set()
         regexes: list[str] = []
+        prefixes: set[str] = set()
         always = False
         for pattern in dict.fromkeys(patterns):
             try:
-                compile_glob(pattern)
+                glob = compile_glob(pattern)
             except GlobError:
                 continue  # the policy loader refuses these; nothing to match
             body = pattern
@@ -202,24 +208,30 @@ class PathScreen:
             anchor = next(
                 (s for s in reversed(body.casefold().split("/")) if s and "**" not in s), None
             )
-            if anchor is None:
-                always = True
-            elif not any(c in anchor for c in "*?["):
+            if anchor is not None and not any(c in anchor for c in "*?["):
                 literals.add(anchor)
+            elif glob.literal_prefix:
+                prefixes.add(glob.literal_prefix)
+            elif anchor is None:
+                always = True
             else:
                 try:
                     regexes.append(fnmatch.translate(anchor.replace("[^", "[!")))
                 except re.error:
                     always = True
         self._always = always
+        self._prefixes = tuple(sorted(prefixes))
         self._literals = frozenset(literals)
         self._regex = re.compile("|".join(regexes)) if regexes else None
 
     def candidate(self, key: str) -> bool:
         if self._always:
             return True
+        folded = key.casefold()
+        if folded.startswith(self._prefixes):
+            return True
         regex = self._regex
-        for segment in key.casefold().split("/"):
+        for segment in folded.split("/"):
             if segment in self._literals or (regex is not None and regex.match(segment)):
                 return True
         return False

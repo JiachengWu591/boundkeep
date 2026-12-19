@@ -215,6 +215,7 @@ BUILTIN_RULE_IDS: Final = frozenset(
         "protect-guard-shortcut",
         "deny-link-protect-guard-shortcut",
         "deny-link-copy-protect-guard-shortcut",
+        "ask-desktop-launchers",
         "no-console-key-read",
         "no-console-port",
         # not rules, but verdicts that carry a rule's name in the log

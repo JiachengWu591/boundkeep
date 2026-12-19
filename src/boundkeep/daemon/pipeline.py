@@ -39,6 +39,7 @@ import json
 import os
 import re
 import sys
+import sysconfig
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final, Protocol
@@ -312,6 +313,7 @@ def _config_dir_rules(env: Mapping[str, str], home: str | None) -> tuple[Rule, .
 _GUARD_CODE_RULE_ID = "protect-guard-code"
 _GUARD_DIRS_RULE_ID = "protect-guard-dirs"
 _SHORTCUT_RULE_ID = "protect-guard-shortcut"
+_LAUNCHER_RULE_ID = "ask-desktop-launchers"
 # The key with which the web console speaks to this process (spec §11, revision 70). Named by
 # itself: ``no-secret-read`` denies it only for its ``.key`` ending, and only in a policy that
 # still has that rule.
@@ -335,6 +337,43 @@ def _guard_globs(key: str, *, tree: bool) -> str | None:
     if not base or len(glob) > MAX_PATTERN_LENGTH:
         return None
     return glob
+
+
+def _startup_globs() -> list[str]:
+    """What the interpreter of the hook and of the daemon reads when it starts (spec §7, revision
+    76; review MH-6): its standard library without ``site-packages`` (the hook runs with ``-I -S``
+    and reads none), on Windows the files next to the base interpreter (``python3*.dll``,
+    ``python3*._pth``), and the ``pyvenv.cfg`` beside an interpreter or one folder above, which
+    says where the standard library is. One spoiled file there ends every hook with exit code 1,
+    which Claude Code takes for no objection. Never raises."""
+    found: dict[str, None] = {}
+
+    def add(path: str, *ends: str) -> None:
+        for spelled in dict.fromkeys((os.path.abspath(path), os.path.realpath(path))):
+            key = _guard_key(spelled)
+            base = _guard_globs(key, tree=False) if key else None
+            if base is not None and len(base) + 24 <= MAX_PATTERN_LENGTH:
+                for end in ends or ("",):
+                    found[base + end] = None
+
+    # every name but site-packages and dist-packages: a glob has no "except"
+    library = ("/*", "/[!sd]*/**", "/s[!i]*/**", "/si[!t]*/**", "/d[!i]*/**", "/di[!s]*/**",
+               "/dis[!t]*/**", "/dist[!-]*/**")  # fmt: skip
+    for name in ("stdlib", "platstdlib"):
+        folder = sysconfig.get_path(name)
+        # (of a virtual environment ``platstdlib`` is the environment's own, which holds no library)
+        if isinstance(folder, str) and os.path.isfile(os.path.join(folder, "os.py")):
+            add(folder, *library)
+    base = getattr(sys, "base_exec_prefix", None)
+    if sys.platform == "win32" and isinstance(base, str) and base:
+        add(base, "/*")
+        add(os.path.join(base, "DLLs"), "/**")
+    for program in (sys.executable, getattr(sys, "_base_executable", None)):
+        if isinstance(program, str) and program:
+            beside = os.path.dirname(os.path.abspath(program))
+            add(os.path.join(beside, "pyvenv.cfg"))
+            add(os.path.join(os.path.dirname(beside), "pyvenv.cfg"))
+    return list(found)
 
 
 def _installed_paths() -> tuple[list[str], list[str], list[str]]:
@@ -382,13 +421,54 @@ def _installed_paths() -> tuple[list[str], list[str], list[str]]:
     return trees, files, homes
 
 
-def _shortcut_rule() -> Rule:
-    """``protect-guard-shortcut`` (spec §7, revision 75): no write to a file that can pass for
-    boundkeep's icon, which the user starts with a double click: ``boundkeep*.lnk`` and ``.url``
-    anywhere, and ``boundkeep*.*`` on the desktop and in the start menu."""
+# What a double click starts, or what decides how a folder or a file looks (``desktop.ini``)
+_LAUNCHABLE: Final = (
+    "appref-ms", "bat", "cmd", "com", "cpl", "exe", "hta", "jar", "js", "jse", "library-ms", "lnk",
+    "msc", "msi", "msix", "msp", "pif", "ps1", "py", "pyw", "pyz", "reg", "scf", "scr",
+    "search-ms", "url", "vbe", "vbs", "website", "ws", "wsf", "wsh",
+)  # fmt: skip
+
+
+def _launcher_rule() -> Rule | None:
+    """``ask-desktop-launchers`` (spec §7, revision 76; review MH-4): a file on the desktop itself
+    that a double click starts, whatever its name, and anything in the start menu. By the name
+    alone (``_shortcut_rule``) a character nobody sees was enough to put a second, equal icon
+    there, and in a session whose project is the desktop a rule let it through."""
     from boundkeep import shortcut
 
-    globs: dict[str, None] = {"**/boundkeep*.lnk": None, "**/boundkeep*.url": None}
+    globs: dict[str, None] = {}
+    for folder, whole in zip(shortcut.desktop_and_menu(), (False, True), strict=True):
+        key = _guard_key(folder)
+        base = _guard_globs(key, tree=False) if key else None
+        if base is None or len(base) + 16 > MAX_PATTERN_LENGTH:
+            continue
+        if whole:
+            globs[f"{base}/**"] = None
+            continue
+        for ending in _LAUNCHABLE:
+            globs[f"{base}/*.{ending}"] = None
+        globs[f"{base}/desktop.ini"] = globs[f"{base}/*/desktop.ini"] = None
+    if not globs:
+        return None
+    return Rule.model_validate(
+        {
+            "id": _LAUNCHER_RULE_ID,
+            "match": {"path_glob": list(globs), "access": "write"},
+            "action": "ask",
+            "reason": "this can put something on the desktop or in the start menu that a double "
+            "click starts, also one that looks like another program's icon",
+        }
+    )
+
+
+def _shortcut_rule() -> Rule:
+    """``protect-guard-shortcut`` (spec §7, revision 75): no write to a file that can pass for
+    boundkeep's icon, which the user starts with a double click: ``.lnk`` and ``.url`` files with
+    ``boundkeep`` in their name anywhere, and ``boundkeep*.*`` on the desktop and in the start
+    menu."""
+    from boundkeep import shortcut
+
+    globs: dict[str, None] = {"**/*boundkeep*.lnk": None, "**/*boundkeep*.url": None}
     for folder in shortcut.guarded_folders():
         key = _guard_key(folder)
         base = _guard_globs(key, tree=True) if key else None
@@ -417,6 +497,7 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
       directory (``Rename-Item ~\\.claude x``, ``robocopy <empty> .claude /mir``) removes them
       all at once.
     * ``protect-guard-shortcut``: no write to what can pass for boundkeep's icon (revision 75).
+    * ``ask-desktop-launchers``: a file on the desktop that a double click starts (revision 76).
     """
     problems: list[str] = []
     trees, files, homes = _installed_paths()
@@ -434,7 +515,12 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
         glob = _guard_globs(key, tree=False) if key else None
         if glob is not None:
             code[glob] = None
-    dirs: dict[str, None] = {"**/.claude": None, "**/.boundkeep": None}
+    startup = _startup_globs()
+    dirs: dict[str, None] = {
+        "**/.claude": None,
+        "**/.boundkeep": None,
+        "**/.claude/remote-settings.json": None,  # it can switch hooks off (review MH-2)
+    }
     keys: dict[str, None] = {f"**/.boundkeep/{CONSOLE_KEY_NAME}": None}
     for path in homes:
         key = _guard_key(path)
@@ -454,7 +540,14 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
         glob = _guard_globs(norm.key, tree=False) if norm.absolute else None
         if glob is not None and not [r for r in norm.reasons if r != "glob"]:
             dirs[glob] = None
+            dirs[f"{glob}/remote-settings.json"] = None
     rules: list[Rule] = []
+    for glob in startup:
+        if len(code) < MAX_LIST_ITEMS:
+            code[glob] = None
+        else:
+            problems.append("the interpreter's own files cannot all be protected by a rule")
+            break
     if code:
         rules.append(
             Rule.model_validate(
@@ -472,7 +565,8 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
                 "id": _GUARD_DIRS_RULE_ID,
                 "match": {"path_glob": list(dirs), "access": "write"},
                 "action": "deny",
-                "reason": "do not move, rename or delete a Claude Code or boundkeep directory",
+                "reason": "do not move, rename or delete a Claude Code or boundkeep directory, "
+                "or write what Claude Code keeps of an administrator's settings",
             }
         )
     )
@@ -487,6 +581,9 @@ def _guard_rules(env: Mapping[str, str], home: str | None) -> tuple[tuple[Rule, 
         )
     )
     rules.append(_shortcut_rule())
+    launchers = _launcher_rule()
+    if launchers is not None:
+        rules.append(launchers)
     return tuple(rules), problems
 
 
@@ -1202,6 +1299,69 @@ def taint_settings(policy: Policy | None) -> tuple[tuple[str, ...], int]:
     if policy is None:
         return DEFAULT_TAINT_SOURCES, DEFAULT_TAINT_WINDOW
     return policy.taint.sources, policy.taint.window
+
+
+# Sources of calls nobody reviewed: a shell call may have read remote text (revision 8), and of a
+# call the daemon never saw the tool may not be known (revision 76)
+SHELL_UNREVIEWED: Final = "shell-unreviewed"
+MISSED_CALLS: Final = "missed-calls"
+
+
+class MissedAccess(SessionAccess, Protocol):
+    def every_session_read(self, name: str) -> bool: ...
+
+
+def take_missed(
+    calls: Sequence[Mapping[str, Any]],
+    policy: Policy | None,
+    session: MissedAccess,
+    *,
+    every: bool = False,
+    platform: Platform | None = None,
+    env: Mapping[str, str] | None = None,
+    home: str | None = None,
+    session_start_expected: bool = False,
+) -> bool:
+    """Note the calls the daemon did not see (``boundkeep.missed``), as it would have done at their
+    PreToolUse: a source marks its session, and what a session that read untrusted content may
+    have written marks the project. The sources of all of them first, so that their order does not
+    matter. ``every``: some call is not known at all, so every session counts. False: not all of it
+    could be written, and the calls have to be kept."""
+    sources, window = taint_settings(policy)
+    done = session.every_session_read(MISSED_CALLS) if every else True
+    for call in calls:
+        sid, tool = call.get("session_id"), call.get("tool_name")
+        if not isinstance(tool, str) or not tool:
+            done = session.source_seen(sid, MISSED_CALLS) and done
+        elif tool in SHELL_TOOLS:
+            done = session.source_seen(sid, SHELL_UNREVIEWED) and done
+        elif is_taint_source(tool, sources):
+            done = session.source_seen(sid, tool) and done
+    for call in calls:
+        facts = session.tool_call(
+            call.get("session_id"),
+            "",  # only the state: what the call was is noted above
+            sources=(),
+            window=window,
+            unknown_inherited=session_start_expected,
+        )
+        if not facts.read_untrusted or facts.sources == (NO_SESSION_START_SOURCE,):
+            continue
+        # the command is not in the file: any command line that may run code stands for it
+        shell = call.get("tool_name") in SHELL_TOOLS
+        payload = {**call, "tool_input": {"command": "python -"}} if shell else call
+        places = written_places(
+            normalize_event(
+                payload,
+                platform=platform or local_platform(),
+                env=env if env is not None else os.environ,
+                home=home,
+                protected_globs=(),
+            )
+        )
+        if places:
+            done = session.mark_written(places, sources=facts.sources, kinds=places) and done
+    return done
 
 
 def _note_prompt(
