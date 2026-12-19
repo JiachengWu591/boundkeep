@@ -154,6 +154,7 @@ SessionStart（规格修订 8，P-R9）没有可以降级的决定：失败时�
 | `logs/audit.jsonl`（及 `.1` 到 `.5`） | 审计日志 |
 | `serve.lock`、`serve.pid` | 单实例锁与 pid |
 | `logs/serve.log` | （M7）没有窗口的常驻进程（`boundkeep app` 启动的 `serve --background`）的标准输出与标准错误 |
+| `missed/` | （M7，修订 76）hook 客户端没能交给常驻进程的调用，常驻进程启动时和运行中读进来再删 |
 | `console.key`、`shortcuts.json`、`browser/` | 控制台的密钥（M6）；图标的记录；页面窗口的浏览器资料目录（M7） |
 | `backups/` | `init`、`uninstall` 改动前的 settings 副本 |
 | `session.sqlite`（及 `-wal`、`-shm`） | （M3a）会话状态：污染标记，配置了 LLM 后端时另有任务意图（§6a、`docs/privacy.md`） |

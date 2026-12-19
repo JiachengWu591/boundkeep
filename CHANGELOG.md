@@ -21,19 +21,24 @@ Your policy file is left as it is. It does not know the two new commands yet, so
 - **`boundkeep stop`** ends the daemon, also one in the background. Until one runs again every tool call asks.
 - **A home page**: whether the protection works, when it last checked a call, what it stopped today, and the command that helps when something is wrong. It says "Protected" only when every check was made and passed.
 - The page and what the console says in the terminal are in **English or Chinese**: by default the display language of Windows, `--lang en` or `--lang zh` to choose. This applies to `boundkeep web` too.
-- A built-in rule, `protect-guard-shortcut`: a tool call cannot write to boundkeep's icon, or to a file that can pass for it.
+- Built-in rules for the icon: `protect-guard-shortcut` denies writing to it or to a file with its name, and `ask-desktop-launchers` asks before anything that a double click starts is put on the desktop itself, or anything at all into the start menu, whatever its name. Using the desktop itself as a project folder therefore asks more often; a folder on it does not.
 - `boundkeep doctor` warns when the managed settings in the registry cannot be read; they can switch hooks off, and it used to say nothing.
 
 ### Changed
 
 - The log viewer and the console are one page with tabs (home, questions, rules, log). Looking at the log no longer costs the unlock. Questions of one session stand under one heading; each is still answered by itself. The address `/control` leads to the page.
 - The default and the strict policy deny the agent `boundkeep app` and `boundkeep stop`.
+- `boundkeep mode <mode>`, `init` and `uninstall` refuse to run in a process Claude Code started, as `trust` and `policy` do already. Run them in your own terminal, not with `!` inside Claude Code.
+- The built-in rule `protect-guard-code` also covers the standard library and the start-up files of the Python that runs the hook (not `site-packages`): one broken file there ends every hook with an error, which Claude Code takes for no objection.
 - A console that was locked for good counts as open until its window is closed, so the LLM audit stays paused until then; it used to come back after ten seconds.
 
 ### Fixed
 
 - The web console no longer becomes useless when the computer sleeps for more than ten seconds (in 0.2.0 and 0.2.1 it had to be started again).
 - One Ctrl+C ends `boundkeep web` while its page is open; it used to wait for the page.
+- Tool calls that went by while the daemon was stopped are no longer forgotten. If a session read a web page in that time, its `pytest` in a trusted project was not asked about after the restart; now it is (the hook leaves a note in `~/.boundkeep/missed/`, without the command or the address).
+- `boundkeep doctor` looks at every place of an administrator's settings that the documentation of Claude Code names (the copy of server-managed settings, both registry keys, `managed-settings.d`), and knows a third key that keeps hooks from running, `strictPluginOnlyCustomization`.
+- `python -Im boundkeep ...` and other options written together are recognised as `boundkeep`, so the rules for its commands apply.
 
 ## [0.2.1] - 2026-12-17
 

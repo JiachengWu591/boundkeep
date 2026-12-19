@@ -1204,8 +1204,8 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
 - **M7 开工，规格修订 75**（2026-12-18，使用者看过网页后说"想做得更完整"，看过计划后说"按推荐定"，看过设计后说"按这版定，开工"；同一天说"提交并推送"，代码 `3d6243c`，文档在其后一个提交，未打标签）：计划 `docs/m7-plan.md`，设计在规格 §7 的 `protect-guard-shortcut`、§10、§11"一键启动与首页"，威胁在 `docs/web-threat-model.md` 第 10 节，实施提示词在 `IMPLEMENTATION_PROMPTS.md` 的 M7 一节。
   - 内容：`boundkeep app`（首次设置、后台常驻进程、控制台、独立的页面窗口）、`app --shortcut`、`stop`；首页；一个页面四个标签；中英文。只在 Windows 上做，计划随 0.3.0 发布。
   - 写之前量过（计划第 5 节，一次性目录）：新的 Edge 资料目录会自动登录微软账户、带进一个扩展，并把登录令牌写进历史记录，所以用隐私窗口；`DETACHED_PROCESS` 会弹出终端窗口，用 `CREATE_NO_WINDOW`；经 `explorer.exe` 启动的程序没有 Claude Code 的标记；`python -m boundkeep` 会执行当前目录或 `PYTHONPATH` 里的 `json.py`，要带 `-E -P`。
-  - 设计审查（子代理，只拿文档和代码）报 13 条，没有一条能让 agent 自己批准或改策略；处理见威胁模型第 10.4 节。其中一条是 M6 就有的毛病，0.2.0、0.2.1 都这样：电脑睡眠超过 10 秒，醒来之后控制台作废，要重新启动（`webconsole._expire` 用的时钟把睡眠算进去）。放在 M7 的第一批修。
-  - **写好了，使用者看过页面说"可以，往下做"**（2026-12-18；还没做：手工验收 `docs/manual-acceptance-m7.md`；X1 审查使用者已经另开会话在做；报告 `docs/reports/M7.md`）：
+  - 设计审查（子代理，只拿文档和代码）报 13 条，没有一条能让 agent 自己批准或改策略；处理见威胁模型第 10.5 节。其中一条是 M6 就有的毛病，0.2.0、0.2.1 都这样：电脑睡眠超过 10 秒，醒来之后控制台作废，要重新启动（`webconsole._expire` 用的时钟把睡眠算进去）。放在 M7 的第一批修。
+  - **写好了，使用者看过页面说"可以，往下做"**（2026-12-18；还没做：手工验收 `docs/manual-acceptance-m7.md`；X1 审查见下一条；报告 `docs/reports/M7.md`）：
     - 启动：`src/boundkeep/app.py`（首次设置、页面窗口、什么时候结束）、`background.py`（没有窗口的常驻进程、`serve.log`、`stop`）、`shortcut.py`（图标，用 ctypes 调系统的 `IShellLink`）、`apptext.py`（终端里的中英文）；`webconsole.py` 的报到改成数节拍；内置规则 `protect-guard-shortcut`；两份策略加 `app`、`stop`。
     - 页面：`web/home.py`（首页的结论）、`web/static/` 重写成一个页面（`index.html`、`page.js`、`home.js`、`control.js`、`log.js`、`text.js`、`text.json`）；`doctor` 的检查带代号，托管设置读不了时会警告。
     - 脚本：`scripts/smoke_app.py`（真的终端窗口、常驻进程、Edge，27 项，约一分钟，只在 Windows 上）、`scripts/web_demo.py`（编造数据的页面，`--shots 目录` 出截图）、`scripts/make_icon.py`。
@@ -1213,6 +1213,14 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 使用说明：两份 README（图标的写法、截图 `docs/images/`）、`docs/web.md`（第 6 节是图标）、`CHANGELOG.md` 的 Unreleased（计划 0.3.0；版本号还是 0.2.1）。
     - 从 PyPI 的 0.2.1 升级（一次性目录，报告第 4 节）：常驻进程用 `boundkeep.exe` 开着时 `pip` 中途失败，之后每个调用都被拦住；用 `python -m boundkeep` 开着时（后台启动的就是这种）升级成功而旧的常驻进程还在跑，首页写"不确定"并提醒；没有一种变成放行。升级步骤的第一步是停掉常驻进程。
     - 验证：新测试 378 条；全量 35056 条分六份同时跑（34 分钟）：34881 通过、173 跳过、2 失败，失败的两条写死了内置规则的条数，改了期望后那两个文件 630 passed，产品代码没有再动；故意改坏 97 处，93 处抓到，4 处等价；`smoke_app.py` 27 / 0、`smoke_web_console.py` 21 / 0、评测 0 处不同、`boundkeep test` 1168 / 0 与 346 / 0、三个 Python 版本的全新安装都通过。
+  - **X1 审查与规格修订 76**（2026-12-18 审查，独立会话，`docs/reviews/M7-review.md`：高危 0、中危 6、低危 3、信息 2；2026-12-19 使用者说"按建议修"；已提交并推送，代码 `9846459`，文档在其后一个提交，未打标签；记录 `docs/reports/M7-x1-fixes.md`）：先改 §7、§10、§11 和威胁模型第 10 节，再改代码。
+    - 首页：`CLAUDE_CONFIG_DIR` 指着的那份设置里没有 hook 就不写"生效"；托管设置把官方文档列的位置都查（`doctor._managed_sources`）；5 秒没有回答写"不确定"。
+    - 常驻进程没看到的调用：hook 客户端在 `~/.boundkeep/missed/` 各记一个小文件（`boundkeep/missed.py`，不记命令和网址），`Daemon.take_missed` 在开始应答之前和每一拍读进来，补打会话和项目标记。
+    - 内置规则：新的 `ask-desktop-launchers`；`protect-guard-code` 加解释器的标准库和启动时读的文件（不含 `site-packages`）。`python -Im boundkeep` 认得出来；`mode <模式>`、`init`、`uninstall` 在 Claude Code 启动的进程里拒绝，**所以我在工具里跑这几个命令会被拒绝**，要去掉 `CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`（测试由 `conftest.py` 去掉）。
+    - 验证：新测试 184 条；故意改坏 78 处，76 处抓到，2 处等价；全量 35240 条分七份同时跑（37 分钟）：35065 通过、173 跳过、2 失败，一条是这次多记的一个标记（去掉了，跑了用到这类写法的 25 个文件，全量没有重跑），一条是机器忙时的计时测试（单独跑 3 次都过）；两个端到端、评测 0 处不同、策略自带测试、三个 Python 版本的全新安装都通过。
+  - **教训：给内置规则加模式之前，量一条带几十个路径的命令：`subtree.PathScreen` 按模式的最后一段筛路径，`…/lib/*` 这样的模式让每个路径都算"可能撞上"，判决慢了一倍。单个小命令看不出来。**
+  - **教训：说"停掉只会多问"之前，问一句停着的时候发生的事谁记着：闸门每次都问，不等于它之后还知道问过什么。**
+  - **教训：状态页说"每一项都查过"时，"每一项"要拿外部的清单（官方文档）核对，不能拿自己已有的检查当清单；写"没有生效"还是"不确定"，要看别的进程的环境是不是一定和这个进程一样。**
   - **教训：页面出错时的显示要单独测：上一次的"生效"还留着，出错之后标题变成"不确定"而图标仍是绿的，是新测试查到的。**
   - **教训：只记录模式下，"最近拦下的"是假话：同一个词在不同模式下说的事不一样，写完要按每种模式各看一遍页面。**
   - **教训：在别人的主目录里跑真的 Edge 时，输入法的程序会往假的用户目录写日志并占着文件，临时目录当时删不掉，过后再删。**
