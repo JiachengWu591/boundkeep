@@ -39,6 +39,7 @@ Your policy file is left as it is. It does not know the two new commands yet, so
 - Tool calls that went by while the daemon was stopped are no longer forgotten. If a session read a web page in that time, its `pytest` in a trusted project was not asked about after the restart; now it is (the hook leaves a note in `~/.boundkeep/missed/`, without the command or the address).
 - `boundkeep doctor` looks at every place of an administrator's settings that the documentation of Claude Code names (the copy of server-managed settings, both registry keys, `managed-settings.d`), and knows a third key that keeps hooks from running, `strictPluginOnlyCustomization`.
 - `python -Im boundkeep ...` and other options written together are recognised as `boundkeep`, so the rules for its commands apply.
+- `boundkeep uninstall` no longer says that open sessions lost their protection when it removed nothing, or when another install still covers them. It names every other place that has boundkeep's hooks, with the command that removes them. Without `--scope user` it looks at the current project only, and `boundkeep app` installs for every folder by default, so the old message was easy to get.
 
 ## [0.2.1] - 2026-12-17
 

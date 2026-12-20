@@ -289,7 +289,7 @@ boundkeep web --control --open
 | `boundkeep taint …` | 查看或清除"读过不可信内容的会话写过这个项目"的标记 |
 | `boundkeep llm check` | 测试配置的 LLM |
 | `boundkeep web [--control]` | 网页查看器或控制台 |
-| `boundkeep uninstall` | 移除 hook |
+| `boundkeep uninstall` | 移除当前项目的 hook；装给所有文件夹的加 `--scope user` |
 
 ## 常见问题
 
@@ -306,7 +306,7 @@ boundkeep web --control --open
 Python 的脚本目录不在 PATH 里。用 `python -P -m boundkeep` 代替 `boundkeep`，后面的参数一样；或者改用 `pipx` 安装。`-P` 不要省：不带它时，当前目录里要是有一个叫 `json.py` 之类的文件，Python 会把它当成自己的模块运行，而那个文件可能是 agent 写的。
 
 **能删掉装了 boundkeep 的 Python 或虚拟环境吗？**
-先运行 `boundkeep uninstall`。hook 用的就是那个 Python，直接删掉之后 hook 启动不了，Claude Code 只会报个错，操作照常执行，等于没有保护。换了 Python 或移动了环境，重新运行 `boundkeep init`，有图标的再运行一次 `boundkeep app --shortcut`。
+先卸载，步骤见[升级和卸载](#升级和卸载)。hook 用的就是那个 Python，直接删掉之后 hook 启动不了，Claude Code 只会报个错，操作照常执行，等于没有保护。换了 Python 或移动了环境，重新运行 `boundkeep init`，有图标的再运行一次 `boundkeep app --shortcut`。
 
 **会让 Claude Code 变慢吗？**
 每次操作之前要多等一次判断。实测数字见英文 README 的 [Results](README.md#results)。
@@ -326,10 +326,13 @@ boundkeep init               # 参数和第一次安装时一样
 **卸载**：顺序不要反。先 `pip uninstall` 的话，hook 还留在设置里却启动不了，每一步操作都会被拦住。
 
 ```powershell
-boundkeep uninstall          # 在装过的每个项目里各运行一次；装在用户级的加 --scope user
+boundkeep uninstall --scope user   # 装给所有文件夹的：图标的首次设置不改就是这样
+boundkeep uninstall                # 只装给某个项目的：在每个装过的项目里各运行一次
 boundkeep stop
 pip uninstall boundkeep
 ```
+
+两条只需要运行你用到的那条。不记得装在哪里也没关系：随便运行一条，别处还有 hook 时，它会列出在哪里、用什么命令移除；等它不再列出别处，再往下做。
 
 `uninstall` 只移除 `init` 加的内容；卸掉最后一处时，图标也一起删掉。规则、日志和备份留在 `~/.boundkeep/`，不需要了可以手动删掉这个文件夹。
 

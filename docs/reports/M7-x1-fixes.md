@@ -58,4 +58,4 @@
 
 ## 6. 仍有的
 
-写在 `docs/web-threat-model.md` 第 10.4 节。真实的 Claude Code、真实的桌面图标里还是一次没有跑过；Claude Code 读到管理员设置之后的行为按官方文档，没有实测。这次修复没有再请独立会话复审。
+写在 `docs/web-threat-model.md` 第 10.4 节。真实的 Claude Code、真实的桌面图标里，2026-12-20 的手工验收跑过了（`docs/manual-acceptance-m7.md`；停着时的调用补记进来也在那里验证了）；Claude Code 读到管理员设置之后的行为按官方文档，没有实测。这次修复没有再请独立会话复审。

@@ -771,6 +771,7 @@
 >   - §7、§10：常驻进程没能看到的调用由 hook 客户端记下，启动时补打污染标记（MH-3）。原来写的"停掉之后只会多问"在重新启动之后不成立。
 >   - §7：新的内置规则 `ask-desktop-launchers`（MH-4）；`protect-guard-code` 加上解释器的标准库和它启动时读的文件，`protect-guard-dirs` 加上服务器下发设置的缓存（MH-6、MH-2）。
 >   - §11：`mode`、`init`、`uninstall` 也不在 Claude Code 启动的进程里改东西；`python -Im boundkeep` 这类合写认得出来（MH-5）。
+> - **规格修订 77**（2026-12-20，M7 手工验收时查到的，使用者说"验收完再修"）：§5.1 加"卸载之后说的话"：`uninstall` 没有移除任何东西时照实说，列出别处还装着的 hook 和移除它的命令；别处还有时不再一口咬定会话不受保护。原来在用户级安装（图标的默认）之后运行不带 `--scope user` 的 `boundkeep uninstall`，它先说文件不存在，接着却说开着的会话已经不受保护，而 hook 一条都没少。移除什么、退出码和判决都不变。记录 `docs/reports/M7.md` 第 10 节。M7 的手工验收同一天做完（`docs/manual-acceptance-m7.md`），只有注销 Windows 没有真的做。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
 ---
@@ -1045,6 +1046,12 @@ Claude Code
 - **策略**：规则与测试可带 `platform`（§8）；Windows 特有的目标（凭据与浏览器配置目录、PowerShell profile、启动文件夹、`Run` 注册表项、计划任务）放进 `platform: windows` 的规则；覆盖范围逐项记在 `docs/threat-model.md`，没覆盖的明说。
 - **文件与日志**：Windows 默认目录为 `%USERPROFILE%\.boundkeep\`；`init` 读 settings 时容忍 UTF-8 BOM，写入时不带 BOM，并用"写临时文件再 `os.replace`"保证原子；`doctor` 对含 BOM 的 settings 在含 boundkeep hook 的层里报 FAIL、在其他层报 WARN（PowerShell 5.1 的 `Set-Content -Encoding utf8` 会写入 BOM）；`installs.json` 除安装记录外还记 `hook_files`（hook 解释器与脚本的 sha256，`doctor` 与守护进程启动时校验）与 `watched`（会运行命令的配置键与外来 hook 的哈希基线，供 ConfigChange 判断改动）；
   - **卸载还原原文件**（修订 67，发布准备）：`init` 改动一个已经存在、还没有 boundkeep 条目的 settings 文件之前，照旧把它复制进 `backups/`，并在安装记录里另记 `original`（那份备份的文件名与原字节的 SHA-256）；再次运行 `init` 保留第一次记下的。`uninstall` 去掉 boundkeep 的条目之后，如果剩下的内容与那份备份解析出的内容相同，备份的 SHA-256 也对得上，就把备份的字节原样写回（原来的排版、换行、BOM 都回来），文件与安装前逐字节相同；否则（使用者在安装之后改过别的设置、备份不见了或被改过、旧的安装记录没有 `original`）照旧按文件现在的风格重写，并说明排版可能与安装前不同。写回只在内容相同时发生，所以它只能改变排版，不会改变任何设置。`init` 新建的文件去掉条目后为空的，照旧删掉。`0600` 在 Windows 上没有意义，`doctor` 检查该目录与管道的 ACL 没有授予其他用户。
+  - **卸载之后说的话**（修订 77）：`boundkeep app` 默认装在用户级，`uninstall` 默认看当前项目，所以运行了 `uninstall` 而什么都没有移除是常见的。它只说真的做了的事：
+    - 移除了条目：开着的会话几秒内就不再运行这些 hook，不用重启。别处没有 boundkeep 的 hook 时，说它们不再受保护；别处还有时，说除非列出来的某一处也管着它们。
+    - 没有移除：写明没有移除任何 hook，不提会话失去保护；这个文件还在安装记录里的，记录照旧清掉，也说一声。
+    - 两种情况都接着看别处：安装记录里的其他 settings 文件，加上从这里启动的 Claude Code 会读的用户级文件和命令所指项目的文件（记录丢了、或者装的时候用了另一个 `--home`，也找得到）。里面真的有 boundkeep 条目的逐处列出路径和移除它的命令；记录过而现在读不了的也列，写明不确定。记录过、文件里却已经没有条目的另外列，命令只是清掉那条记录。安装记录本身读不了时，写明可能还有没列出来的。
+    - 命令里的路径照首页的办法加引号；这次在命令行上写了 `--home` 的，给出的命令也带着它；装在另一个 `CLAUDE_CONFIG_DIR` 里的，写明运行时要把这个变量设成什么。
+    - 不替使用者去卸别处的。退出码不变：没有可移除的也是 0。
 - **控制台输出**：CLI 的文本输出在 Windows 上显式用 UTF-8 并设 `errors="replace"`，避免代码页 936 下打印 `✓` 一类字符时崩溃。
 
 ---
@@ -2293,7 +2300,7 @@ boundkeep/
 | M4 | 策略校验 + 自然语言策略编译（含离线模式），设计见 §8.1（修订 44） | 输入一句话，得到规则 + 测试用例 + 回放影响的 diff，确认后写入并通过 `test`；离线模式不需要任何后端 | **已实现**（修订 44，`docs/reports/M4.md`）；离线手工验收已做，发现的问题由修订 45 处理（`docs/reports/M4-acceptance-fixes.md`）；修订 45 的复审由修订 46、47 处理（`docs/reports/M4-rev45-review-fixes.md`）；修订 46、47 的复审由修订 48 处理（`docs/reports/M4-rev46-47-review-fixes.md`）；修订 48 的复审由修订 49 处理（`docs/reports/M4-rev48-review-fixes.md`）；之后的复审与修复到修订 55 为止（开头"当前进度"），2026-12-04 收口；在线部分 2026-12-04 做了（`docs/reports/M4-online.md`）：流程通了，检查守住了安全的方向，这个模型的提议多数不能直接用；M4o-1、M4o-2 由修订 56、M4o-7、M4o-8 由修订 57、M4o-3 由修订 58 做了，M4o-5、M4o-6、M4o-9 待定 |
 | M5 (v0.5) | 只读 Web 日志查看器 | 实时事件流 + 会话时间线；安全约束见 §11 | **实现与手工验收完成，X1 高危 0**（2026-12-07，修订 65：Starlette + uvicorn 作可选依赖，审计记录加 `target`、`would_be_by`；记录 `docs/reports/M5.md`；X1 审查 `docs/reviews/M5-review.md` 的中危、低危由修订 66 修了，记录 `docs/reports/M5-x1-fixes.md`；未打标签） |
 | M6 (v1) | Web 控制台：策略编辑器、待确认队列 | 网页审批的超时必须小于 hook 的 `timeout`，超时回落终端确认 | **实现与手工验收完成，X1 高危 0**（手工验收 2026-12-14，14 步全部通过，`docs/manual-acceptance-m6.md`；`docs/reports/M6.md`；X1 审查 `docs/reviews/M6-review.md`，发现由修订 71 修了，记录 `docs/reports/M6-x1-fixes.md`；计划 `docs/m6-plan.md`，威胁模型 `docs/web-threat-model.md`，修订 70，使用者 2026-12-12 确认；hook 的实测 2026-12-12 做完） |
-| M7 | 一键启动（`app`、`stop`、图标、首次设置）、首页、一个页面四个标签、中文界面 | 双击图标之后不用再敲命令就能看到保护状态、回答一次询问；不能证实时首页不写"生效"；agent 经工具调用换不掉图标、停不掉常驻进程；完成后由独立会话做 X1 审查 | **进行中**（修订 75，使用者 2026-12-18 确认；计划 `docs/m7-plan.md`，威胁模型 `docs/web-threat-model.md` 第 10 节；代码和使用说明写好了，使用者看过页面说"可以，往下做"；X1 审查做完并处理（修订 76，`docs/reports/M7-x1-fixes.md`）；等手工验收 `docs/manual-acceptance-m7.md`，报告 `docs/reports/M7.md`） |
+| M7 | 一键启动（`app`、`stop`、图标、首次设置）、首页、一个页面四个标签、中文界面 | 双击图标之后不用再敲命令就能看到保护状态、回答一次询问；不能证实时首页不写"生效"；agent 经工具调用换不掉图标、停不掉常驻进程；完成后由独立会话做 X1 审查 | **实现、X1 审查与手工验收完成，还没发布**（修订 75，使用者 2026-12-18 确认；计划 `docs/m7-plan.md`，威胁模型 `docs/web-threat-model.md` 第 10 节；代码和使用说明写好了，使用者看过页面说"可以，往下做"；X1 审查做完并处理（修订 76，`docs/reports/M7-x1-fixes.md`）；手工验收 2026-12-20 做完，只有注销 Windows 没有真的做（`docs/manual-acceptance-m7.md`），查到的一处由修订 77 修了；报告 `docs/reports/M7.md`；随 0.3.0 发布） |
 | R | 发布准备 | README 数字全部来自实测；CI（矩阵含 windows-latest：单元、一致性、夹具式 e2e；真实 Claude Code 的 e2e 手工执行）、打包、安全审查高危清零；从零环境可复现；仓库元数据与实际能力一致；平台支持表只写有实测记录的平台 | **已完成，0.1.0 已发布**（2026-12-11 发布到 PyPI 与 GitHub Release，标签 `v0.1.0`；2026-12-08 开工；规格修订 67、68、69；收尾记录 `docs/reports/R-closeout.md`，清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`） |
 
 顺序即优先级：先证明"规则 + 会话状态"的价值（M0a 到 M3a），再决定 LLM 层（M3b）和界面（M5、M6）。M3b 与 M4 的 LLM 部分在没有密钥时可以整体推迟，不影响其余里程碑。

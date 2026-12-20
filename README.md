@@ -92,7 +92,7 @@ Then open a new Claude Code session in that project and use it as usual. In `aud
 boundkeep log --json --tail 200 | ConvertFrom-Json | Where-Object { $_.would_be -in 'ask', 'deny' } | Format-Table would_be, tool_name, command
 ```
 
-When that looks right, `boundkeep mode enforce` turns blocking on, and `boundkeep log --tail 20` shows the decisions. `boundkeep uninstall` removes exactly the entries `init` added; when nothing else in the settings file changed since, it puts the file back byte for byte.
+When that looks right, `boundkeep mode enforce` turns blocking on, and `boundkeep log --tail 20` shows the decisions. `boundkeep uninstall` removes exactly the entries `init` added; when nothing else in the settings file changed since, it puts the file back byte for byte. It looks at the project folder you are in; add `--scope user` if you installed for every folder, which is what the icon's setup does unless you choose otherwise. When hooks are left somewhere else, it names the place and the command that removes them.
 
 No API key is needed for any of this. Your Claude Code subscription is for using Claude Code; boundkeep never uses it as an LLM backend.
 

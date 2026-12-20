@@ -1205,7 +1205,7 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - 内容：`boundkeep app`（首次设置、后台常驻进程、控制台、独立的页面窗口）、`app --shortcut`、`stop`；首页；一个页面四个标签；中英文。只在 Windows 上做，计划随 0.3.0 发布。
   - 写之前量过（计划第 5 节，一次性目录）：新的 Edge 资料目录会自动登录微软账户、带进一个扩展，并把登录令牌写进历史记录，所以用隐私窗口；`DETACHED_PROCESS` 会弹出终端窗口，用 `CREATE_NO_WINDOW`；经 `explorer.exe` 启动的程序没有 Claude Code 的标记；`python -m boundkeep` 会执行当前目录或 `PYTHONPATH` 里的 `json.py`，要带 `-E -P`。
   - 设计审查（子代理，只拿文档和代码）报 13 条，没有一条能让 agent 自己批准或改策略；处理见威胁模型第 10.5 节。其中一条是 M6 就有的毛病，0.2.0、0.2.1 都这样：电脑睡眠超过 10 秒，醒来之后控制台作废，要重新启动（`webconsole._expire` 用的时钟把睡眠算进去）。放在 M7 的第一批修。
-  - **写好了，使用者看过页面说"可以，往下做"**（2026-12-18；还没做：手工验收 `docs/manual-acceptance-m7.md`；X1 审查见下一条；报告 `docs/reports/M7.md`）：
+  - **写好了，使用者看过页面说"可以，往下做"**（2026-12-18；X1 审查和手工验收见下面两条；报告 `docs/reports/M7.md`）：
     - 启动：`src/boundkeep/app.py`（首次设置、页面窗口、什么时候结束）、`background.py`（没有窗口的常驻进程、`serve.log`、`stop`）、`shortcut.py`（图标，用 ctypes 调系统的 `IShellLink`）、`apptext.py`（终端里的中英文）；`webconsole.py` 的报到改成数节拍；内置规则 `protect-guard-shortcut`；两份策略加 `app`、`stop`。
     - 页面：`web/home.py`（首页的结论）、`web/static/` 重写成一个页面（`index.html`、`page.js`、`home.js`、`control.js`、`log.js`、`text.js`、`text.json`）；`doctor` 的检查带代号，托管设置读不了时会警告。
     - 脚本：`scripts/smoke_app.py`（真的终端窗口、常驻进程、Edge，27 项，约一分钟，只在 Windows 上）、`scripts/web_demo.py`（编造数据的页面，`--shots 目录` 出截图）、`scripts/make_icon.py`。
@@ -1218,6 +1218,13 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 常驻进程没看到的调用：hook 客户端在 `~/.boundkeep/missed/` 各记一个小文件（`boundkeep/missed.py`，不记命令和网址），`Daemon.take_missed` 在开始应答之前和每一拍读进来，补打会话和项目标记。
     - 内置规则：新的 `ask-desktop-launchers`；`protect-guard-code` 加解释器的标准库和启动时读的文件（不含 `site-packages`）。`python -Im boundkeep` 认得出来；`mode <模式>`、`init`、`uninstall` 在 Claude Code 启动的进程里拒绝，**所以我在工具里跑这几个命令会被拒绝**，要去掉 `CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`（测试由 `conftest.py` 去掉）。
     - 验证：新测试 184 条；故意改坏 78 处，76 处抓到，2 处等价；全量 35240 条分七份同时跑（37 分钟）：35065 通过、173 跳过、2 失败，一条是这次多记的一个标记（去掉了，跑了用到这类写法的 25 个文件，全量没有重跑），一条是机器忙时的计时测试（单独跑 3 次都过）；两个端到端、评测 0 处不同、策略自带测试、三个 Python 版本的全新安装都通过。
+  - **手工验收做完，规格修订 77**（2026-12-20，使用者在自己的电脑上做，`docs/manual-acceptance-m7.md`；已提交并推送，代码 `7771252`，文档在其后一个提交，未打标签）：20 步里 19 步一样，D3（注销 Windows）没有真的做，用"登录时启动的地方都没有 boundkeep"加"强行结束后台再启动"代替。
+    - 查到一处：`uninstall` 不带 `--scope user` 时什么都没移除，却说会话不受保护。使用者说"验收完再修"，已修（`docs/reports/M7.md` 第 10 节）：`install.other_installs`、`install.uninstall_command`、`cli._after_uninstall`；`quoted`、`project_folder` 从 `web/home.py` 挪到了 `install.py`。
+    - 验证：新测试 14 条，故意改坏 25 处都抓到；用到这几处代码的 31 个测试文件 1715 passed、5 skipped、0 failed。全量没有在本机重跑（判决的代码没有碰）。
+    - 修订 76 的 CI（`6bfd17d`，[运行 50485235756](https://github.com/JiachengWu591/boundkeep/actions/runs/50485235756)）：必须通过的都通过了；Ubuntu（只供参考）第 2、3、4 段有失败，没有逐条看。
+    - 下一步：看这次推送的 CI，然后准备 0.3.0（版本号、更新日志的日期、从正式 0.2.1 升级一遍）。打标签和批准 PyPI 由使用者做。
+  - **教训：验收表里一格只放一个答案，并写明选错了怎么退回去：四个答案挤在一格里，使用者一路回车，就把 hook 装进了自己的用户设置。**
+  - **教训：两个命令的默认范围不一样（`app` 默认所有文件夹，`uninstall` 默认当前项目）时，"什么都没做"是常见的结果，要当成正常情形写它的提示，不能接着说做成了之后的话。**
   - **教训：给内置规则加模式之前，量一条带几十个路径的命令：`subtree.PathScreen` 按模式的最后一段筛路径，`…/lib/*` 这样的模式让每个路径都算"可能撞上"，判决慢了一倍。单个小命令看不出来。**
   - **教训：说"停掉只会多问"之前，问一句停着的时候发生的事谁记着：闸门每次都问，不等于它之后还知道问过什么。**
   - **教训：状态页说"每一项都查过"时，"每一项"要拿外部的清单（官方文档）核对，不能拿自己已有的检查当清单；写"没有生效"还是"不确定"，要看别的进程的环境是不是一定和这个进程一样。**

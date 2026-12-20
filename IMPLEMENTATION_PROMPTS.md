@@ -40,7 +40,7 @@
 | M4 | 策略校验与自然语言策略编译（含离线模式） | M3a | 编译质量抽检 | ✅ 已实现，离线与在线的手工验收、真实后端的基准都做了（`docs/reports/M4.md`、`docs/reports/M4-online.md`）；真实后端的提议多数不能直接用，检查守住了安全的方向 |
 | M5 | 只读 Web 日志查看器 | M3a | 技术栈确认（2026-12-07：Starlette + uvicorn，可选依赖 `boundkeep[web]`）；完成后做 X1 | ✅ 已完成，手工验收与 X1 都做了（规格修订 65、66；`docs/reports/M5.md`、`docs/reports/M5-x1-fixes.md`） |
 | M6 | Web 控制台：策略编辑与审批 | M4、M5 | 写操作威胁模型确认（2026-12-12）；完成后做 X1 | ✅ 已完成，X1 高危 0，手工验收 2026-12-14 做完（规格修订 70 到 72；`docs/reports/M6.md`、`docs/reports/M6-x1-fixes.md`、`docs/manual-acceptance-m6.md`） |
-| M7 | 一键启动、首页、中文界面 | M6 | 规格修订 75 与威胁模型第 10 节的确认；看过页面的效果；手工验收；完成后做 X1 | 🔄 进行中（2026-12-18 确认设计；代码、说明和升级测试做完，页面看过，X1 审查做完并处理（`docs/reports/M7-x1-fixes.md`）；等手工验收，报告 `docs/reports/M7.md`） |
+| M7 | 一键启动、首页、中文界面 | M6 | 规格修订 75 与威胁模型第 10 节的确认；看过页面的效果；手工验收；完成后做 X1 | ✅ 做完，还没发布（2026-12-18 确认设计；代码、说明和升级测试做完，页面看过，X1 审查做完并处理（`docs/reports/M7-x1-fixes.md`）；手工验收 2026-12-20 做完，注销 Windows 那一步没有真的做（`docs/manual-acceptance-m7.md`）；报告 `docs/reports/M7.md`；随 0.3.0 发布） |
 | R | 发布准备 | M3a 及以上（建议 M3b 完成） | 发布清单逐项确认 | ✅ 已完成，0.1.0 于 2026-12-11 发布（`docs/reports/R-closeout.md`）；之后的版本见 `docs/release-checklist.md` |
 
 ---
