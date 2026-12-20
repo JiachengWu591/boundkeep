@@ -880,6 +880,80 @@ def drop_record(records: Sequence[InstallRecord], settings_path: str) -> list[In
     return [r for r in records if not _same_settings(r.settings_path, settings_path)]
 
 
+@dataclass(frozen=True)
+class OtherInstall:
+    """A settings file other than the one ``uninstall`` looked at (spec §5.1, revision 77).
+
+    ``hooks``: boundkeep's entries are in it. ``unreadable``: it is recorded and cannot be read,
+    so nobody knows. ``gone``: it is recorded, but there are no entries (or no file) any more."""
+
+    settings_path: str
+    scope: str
+    state: Literal["hooks", "unreadable", "gone"]
+
+
+def other_installs(
+    records: Sequence[InstallRecord],
+    settings_path: str,
+    also: Sequence[tuple[str, str]] = (),
+) -> list[OtherInstall]:
+    """Where boundkeep's hooks are besides ``settings_path``; only reads.
+
+    Every recorded file, and those of ``also`` (scope, path) that hold entries although nothing
+    records them: the record was lost, or the install was made with another ``--home``."""
+    found: list[OtherInstall] = []
+    places = [(r.scope, r.settings_path, True) for r in records]
+    places += [(scope, path, False) for scope, path in also]
+    for scope, path, recorded in places:
+        if any(
+            _same_settings(path, seen)
+            for seen in (settings_path, *(f.settings_path for f in found))
+        ):
+            continue
+        state: Literal["hooks", "unreadable", "gone"]
+        try:
+            state = "hooks" if remove_hooks(load_settings(path).data)[1] else "gone"
+        except (SettingsError, OSError, ValueError):
+            state = "unreadable"
+        if recorded or state == "hooks":
+            found.append(OtherInstall(path, scope, state))
+    return found
+
+
+# ---------------------------------------------------------------------------------------------
+# Commands to show
+# ---------------------------------------------------------------------------------------------
+
+_PS_QUOTES: Final = "'\u2018\u2019\u201a\u201b"
+
+
+def quoted(path: str) -> str:
+    """``path`` for PowerShell and for a POSIX shell: in single quotes, unless it is plain.
+
+    PowerShell takes four curly characters for a single quote too, and any two of the five in a row
+    for the second of them (measured, spec revision 55): each is written twice (review MH-7)."""
+    if path and all(ch.isascii() and (ch.isalnum() or ch in "\\/:._-") for ch in path):
+        return path
+    if os.name == "nt":
+        return "'" + "".join(ch * 2 if ch in _PS_QUOTES else ch for ch in path) + "'"
+    return "'" + path.replace("'", "'\\''") + "'"
+
+
+def project_folder(settings_path: str) -> str:
+    """The folder of a project-level install (above ``.claude/settings.json``)."""
+    return os.path.dirname(os.path.dirname(settings_path))
+
+
+def uninstall_command(scope: str, settings_path: str, home: str | None = None) -> str:
+    """``boundkeep uninstall`` for this settings file; ``home`` as given on the command line."""
+    where = (
+        "--scope user"
+        if scope == "user"
+        else f"--project-dir {quoted(project_folder(settings_path))}"
+    )
+    return f"boundkeep {f'--home {quoted(home)} ' if home else ''}uninstall {where}"
+
+
 # ---------------------------------------------------------------------------------------------
 # Integrity of the files a hook launch runs (security review M-4)
 # ---------------------------------------------------------------------------------------------

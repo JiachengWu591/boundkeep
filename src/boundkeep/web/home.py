@@ -44,7 +44,6 @@ FROM_OTHER_LAYERS: Final = frozenset({"hooks-disabled", "settings-unreadable", "
 NEEDED: Final = frozenset({"home", "endpoint", "policy", "daemon", "managed-settings", "settings"})
 ORDER: Final[tuple[State, ...]] = ("off", "unsure", "asks", "audit-only", "on")
 CACHE_S: Final = 2.0
-_PS_QUOTES: Final = "'\u2018\u2019\u201a\u201b"
 
 
 def judge(checks: Iterable[Check], mode: str | None) -> tuple[State, list[str]]:
@@ -75,30 +74,14 @@ def judge(checks: Iterable[Check], mode: str | None) -> tuple[State, list[str]]:
 # --------------------------------------------------------------------------------------------
 
 
-def _quoted(path: str) -> str:
-    """``path`` for PowerShell and for a POSIX shell: in single quotes, unless it is plain.
-
-    PowerShell takes four curly characters for a single quote too, and any two of the five in a row
-    for the second of them (measured, spec revision 55): each is written twice (review MH-7)."""
-    if path and all(ch.isascii() and (ch.isalnum() or ch in "\\/:._-") for ch in path):
-        return path
-    if os.name == "nt":
-        return "'" + "".join(ch * 2 if ch in _PS_QUOTES else ch for ch in path) + "'"
-    return "'" + path.replace("'", "'\\''") + "'"
-
-
-def project_folder(record: install.InstallRecord) -> str:
-    """The folder of a project-level install (above ``.claude/settings.json``)."""
-    return os.path.dirname(os.path.dirname(record.settings_path))
-
-
 def init_command(record: install.InstallRecord) -> str:
     """``boundkeep init`` with the options this install was made with."""
     words = ["boundkeep init"]
     if record.scope == "user":
         words.append("--scope user")
     else:
-        words.append(f"--project-dir {_quoted(project_folder(record))}")
+        folder = install.project_folder(record.settings_path)
+        words.append(f"--project-dir {install.quoted(folder)}")
     if install.has_web_approval(record):
         words.append("--web-approval")
     if os.path.basename(record.hook_command).lower().startswith("boundkeep-hook"):
@@ -182,7 +165,8 @@ def _install_checks(
 
 
 def _shown(record: install.InstallRecord) -> dict[str, Any]:
-    folder = None if record.scope == "user" else project_folder(record)
+    user = record.scope == "user"
+    folder = None if user else install.project_folder(record.settings_path)
     return {"scope": record.scope, "path": record.settings_path, "folder": folder}
 
 
@@ -210,8 +194,9 @@ def read_home(home: str) -> dict[str, Any]:
     user_path = install.resolve_settings_path("user", cwd=home, env=_usable(os.environ))
     current = [r for r in records if r.scope == "user" and _same(r.settings_path, user_path)]
     for record in records:
-        if record.scope != "user" and not os.path.isdir(project_folder(record)):
-            command = f"boundkeep uninstall --project-dir {_quoted(project_folder(record))}"
+        folder = install.project_folder(record.settings_path)
+        if record.scope != "user" and not os.path.isdir(folder):
+            command = install.uninstall_command(record.scope, record.settings_path)
             stale.append({**_shown(record), "command": command})
             continue
         if record.scope == "user":

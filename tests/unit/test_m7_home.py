@@ -509,7 +509,7 @@ def test_a_folder_name_is_one_word_for_powershell() -> None:
         "C:\\x\u2019; Write-Output CANARY; \u2019y", "C:\\it's", "C:\\a\u2018b\u201bc", "C:\\a''b",
         "C:\\\u201a\u2019'q", "C:\\a b$(x)`n", "C:\\plain_1.2-x", "C:\\\u201cq\u201d",
     ]  # fmt: skip
-    lines = "\n".join(f"Show {home._quoted(name)}" for name in names)
+    lines = "\n".join(f"Show {install.quoted(name)}" for name in names)
     script = (
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n"
         "function Show { $args.Count; [Convert]::ToBase64String("
@@ -659,7 +659,7 @@ def test_every_code_of_doctor_has_its_words() -> None:
     texts = json.loads(
         (Path(home.__file__).parent / "static" / "text.json").read_text(encoding="utf-8")
     )["texts"]
-    source += Path(home.__file__).read_text(encoding="utf-8").partition("def _quoted")[2]
+    source += Path(home.__file__).read_text(encoding="utf-8").partition("def judge")[2]
     used = {code for code in home.OFF | home.ASKS | home.OPEN_WARNINGS if f'"{code}"' in source}
     assert used == home.OFF | home.ASKS | home.OPEN_WARNINGS  # none is only in the list
     own = {"not-installed", "manifest-unreadable", "not-checked", "mode-unknown", "crashed"}

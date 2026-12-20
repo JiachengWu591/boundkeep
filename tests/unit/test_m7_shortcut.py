@@ -32,6 +32,8 @@ def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, list[st
         folder.mkdir(parents=True)
     home = tmp_path / "home"
     home.mkdir()
+    for name in ("USERPROFILE", "HOME"):  # uninstall looks at the user's settings file too
+        monkeypatch.setenv(name, str(tmp_path))
     return str(home), [str(folder) for folder in folders]
 
 

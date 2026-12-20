@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import dataclasses
 import json
 import os
@@ -492,8 +493,9 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         records, readable = [], False
     record = install.find_record(records, settings_path)
 
+    removed = 0
     if not doc.exists:
-        console.out(f"{settings_path} does not exist; nothing to remove")
+        console.out(f"{settings_path} does not exist")
     else:
         remaining, removed = install.remove_hooks(doc.data)
         if removed == 0:
@@ -537,16 +539,76 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             install.save_manifest(manifest_path, install.drop_record(records, settings_path))
         except (OSError, SettingsError) as exc:
             return _fail(f"cannot update the install manifest: {exc}")
-    # Spec revision 69, R-A2: Claude Code applies the change to open sessions by itself (about a
-    # second, CLI 2.1.335; docs/hook-behavior.md E12), so no restart is needed for that.
-    console.out(
-        "Open Claude Code sessions stop running these hooks within seconds, without a restart: "
-        "they are no longer protected by boundkeep."
-    )
+    for line in _after_uninstall(args, removed, settings_path, records, readable):
+        console.out(printable(line))
     if readable and not install.drop_record(records, settings_path):
         for line in _after_the_last_install(home):
             console.out(line)
     return EXIT_OK
+
+
+def _after_uninstall(
+    args: argparse.Namespace,
+    removed: int,
+    settings_path: str,
+    records: Sequence[install.InstallRecord],
+    readable: bool,
+) -> list[str]:
+    """What is true now (spec §5.1, revision 77): what the removal means for open sessions, and
+    where boundkeep's hooks still are. ``app`` installs for the user and ``uninstall`` looks at
+    the project unless told otherwise, so "nothing was removed" is an ordinary outcome, and it
+    used to be followed by the claim that the sessions were no longer protected."""
+    user_path: str | None = None
+    also: list[tuple[str, str]] = []
+    with contextlib.suppress(SettingsError, ValueError):
+        user_path = install.resolve_settings_path("user", cwd=_project_dir(args), env=os.environ)
+        also.append(("user", user_path))
+    with contextlib.suppress(SettingsError, ValueError):
+        project = install.resolve_settings_path("project", cwd=_project_dir(args), env=os.environ)
+        also.append(("project", project))
+    others = install.other_installs(records, settings_path, also)
+    there = [other for other in others if other.state != "gone"]
+    gone = [other for other in others if other.state == "gone"]
+    if removed:
+        # Spec revision 69, R-A2: Claude Code applies the change to open sessions by itself (about
+        # a second, CLI 2.1.335; docs/hook-behavior.md E12), so no restart is needed for that.
+        unless = ", unless an install listed below covers them too" if there else ""
+        lines = [
+            "Open Claude Code sessions stop running these hooks within seconds, without a "
+            f"restart: they are no longer protected by boundkeep{unless}."
+        ]
+    elif there:
+        lines = ["No hooks were removed, and boundkeep is still installed elsewhere."]
+    else:
+        lines = ["No hooks were removed, and no other place is known to have any of boundkeep's."]
+    if not removed and install.find_record(records, settings_path) is not None:
+        lines.append("The install record no longer lists this file.")
+    if not readable:
+        lines.append("The install record cannot be read, so there may be installs not named here.")
+
+    home = getattr(args, "home", None)
+
+    def named(other: install.OtherInstall) -> list[str]:
+        what = "for every folder" if other.scope == "user" else "for one project"
+        doubt = "; cannot be read now, so it is not certain" if other.state == "unreadable" else ""
+        shown = [f"  {other.settings_path} ({what}{doubt})"]
+        if other.scope == "user" and not (
+            user_path and paths.same_file(user_path, other.settings_path)
+        ):
+            folder = os.path.dirname(other.settings_path)
+            shown.append(f"    with CLAUDE_CONFIG_DIR set to {folder}:")
+        command = install.uninstall_command(
+            other.scope, other.settings_path, os.path.abspath(home) if home else None
+        )
+        return [*shown, f"    {command}"]
+
+    if there:
+        lines.append("Where it is still installed, and the command that removes it:")
+        lines += [line for other in there for line in named(other)]
+    if gone:
+        lines.append("Recorded, but without hooks by now; the command only clears the record:")
+        lines += [line for other in gone for line in named(other)]
+    return lines
 
 
 def _after_the_last_install(home: str) -> list[str]:
