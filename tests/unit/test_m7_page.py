@@ -21,7 +21,7 @@ from boundkeep.apptext import Say  # noqa: E402
 from boundkeep.daemon import webconsole  # noqa: E402
 from boundkeep.web import command, control  # noqa: E402
 from boundkeep.web.app import STATIC  # noqa: E402
-from tests.helpers.console import Rig  # noqa: E402
+from tests.helpers.console import HookProcess, Rig  # noqa: E402
 from tests.unit.test_m6_browser import Polling, wait_until  # noqa: E402
 
 TABLE = json.loads((STATIC / "text.json").read_text(encoding="utf-8"))
@@ -47,6 +47,7 @@ class Site:
         self.rig.start()
         self.home = state()
         self.stop = threading.Event()
+        self.pollers: list[Polling] = []
         app = self.rig.app(home=lambda: self.home, lang=lang)
         closing = self.rig.control.closing
         self.server: list[Any] = []
@@ -75,11 +76,22 @@ class Site:
     def link(self) -> str:
         return f"http://127.0.0.1:{self.rig.port}/login?token={self.rig.gate.token}"
 
+    def polling(self, hook: HookProcess) -> Polling:
+        """A question's hook polling beside the page; it stops when the site ends."""
+        made = Polling(hook, self.stop)
+        self.pollers.append(made)
+        return made
+
     def end(self) -> None:
         self.rig.control.closing.set()
         if self.server:
             self.server[0].should_exit = True
         self.thread.join(10)
+        self.stop.set()  # the beat, and the pollers nobody waited for
+        for poller in self.pollers:
+            poller.thread.join(timeout=10)
+        left = [p for p in self.pollers if p.thread.is_alive()]
+        assert not left, f"{len(left)} poller thread(s) did not stop"
 
 
 @pytest.fixture
@@ -218,7 +230,7 @@ def test_four_tabs_and_the_lock_above_all_of_them(site: Site, page: Any) -> None
 def test_a_question_is_announced_at_home(site: Site, page: Any) -> None:
     page.goto(site.link)
     unlock(site, page)
-    hook = Polling(site.rig.ask({"command": "npm test"}))
+    hook = site.polling(site.rig.ask({"command": "npm test"}))
     page.wait_for_selector("#waiting-go:not([hidden])")
     assert page.locator("#badge").inner_text() == "1"
     assert page.title() == "(1) boundkeep"
@@ -369,7 +381,7 @@ def test_the_language_can_be_changed(site: Site, page: Any) -> None:
     page.goto(site.link)
     page.wait_for_selector("#hero.state-on")
     unlock(site, page)
-    Polling(site.rig.ask({"command": "npm test"}))
+    site.polling(site.rig.ask({"command": "npm test"}))
     page.locator("#tab-questions").click()
     page.locator(".approve:enabled").wait_for()
     assert page.evaluate("document.documentElement.lang") == "zh-CN"
@@ -457,7 +469,7 @@ def test_nothing_sticks_out_of_the_window(site: Site, page: Any, width: int) -> 
     page.goto(site.link)
     page.wait_for_selector("#recent .summary")
     unlock(site, page)
-    Polling(site.rig.ask({"command": "z" * 700}, cwd=long, project_dir=long))
+    site.polling(site.rig.ask({"command": "z" * 700}, cwd=long, project_dir=long))
     for name in ("home", "questions", "policy", "log"):
         page.locator(f"#tab-{name}").click()
         if name == "questions":
@@ -476,7 +488,7 @@ def test_questions_stand_under_their_session(site: Site, page: Any) -> None:
     page.locator("#tab-questions").click()
 
     def ask(session: str, text: str) -> Any:
-        Polling(site.rig.ask({"command": text}, session_id=session))
+        site.polling(site.rig.ask({"command": text}, session_id=session))
         page.locator(".card", has_text=text).wait_for()
         return page.evaluate(
             "[...document.querySelectorAll('#cards > li')].map(n => n.className.split(' ')[0])"

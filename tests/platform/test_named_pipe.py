@@ -402,22 +402,35 @@ def threaded_server(**options: Any) -> Iterator[str]:
         thread.join(10)
 
 
+LEAK_ROUNDS = 5
+
+
 def test_no_handles_leak_over_many_connections() -> None:
-    """300 requests and 20 abandoned connections leave the process's handle count where it was."""
+    """300 requests and 20 abandoned connections leave the process's handle count where it was.
+
+    The count is the whole process's, so anything else running in it (a thread a test before this
+    one left behind, a PowerShell helper restarting) can move it once; on a slow CI machine that
+    happened (+16). A leak grows with every round of connections, so the test passes as soon as
+    one round leaves the count where it was, and fails only if every round raised it.
+    """
     with threaded_server(instances=4) as address:
         endpoint = endpoint_of(address)
         for i in range(30):  # warm up: thread pools, caches
             ipc_client.transact(endpoint, request_line(i, f"w{i}"), time.monotonic() + 5)
         time.sleep(0.3)
-        before = process_handle_count()
-        for i in range(300):
-            line = ipc_client.transact(endpoint, request_line(i, f"r{i}"), time.monotonic() + 5)
-            assert protocol.decode_response(line, f"r{i}").ok
-        for _ in range(20):
-            connect_raw(address).close()
-        time.sleep(0.5)  # let the workers recycle the abandoned connections
-        after = process_handle_count()
-        assert after - before <= 5, (before, after)
+        counts = [process_handle_count()]
+        for round_ in range(LEAK_ROUNDS):
+            for i in range(300):
+                rid = f"r{round_}-{i}"
+                line = ipc_client.transact(endpoint, request_line(i, rid), time.monotonic() + 5)
+                assert protocol.decode_response(line, rid).ok
+            for _ in range(20):
+                connect_raw(address).close()
+            time.sleep(0.5)  # let the workers recycle the abandoned connections
+            counts.append(process_handle_count())
+            if counts[-1] - counts[-2] <= 5:
+                return
+        pytest.fail(f"every round of 320 connections raised the handle count: {counts}")
 
 
 @pytest.mark.parametrize("instances", [0, 65, -1])

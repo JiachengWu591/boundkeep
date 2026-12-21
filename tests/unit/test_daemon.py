@@ -312,11 +312,16 @@ def test_serve_logs_start_and_stop_and_refuses_a_taken_address(tmp_path: Path) -
     async def scenario() -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(harness.daemon.serve(stop))
-        await asyncio.sleep(0.5)
-        with pytest.raises(AddressInUse):
-            await other.serve(asyncio.Event())
-        stop.set()
-        await asyncio.wait_for(task, timeout=10)
+        try:
+            # Wait until the first daemon answers, not a fixed time: if the second one started
+            # before the pipe existed, it would take the address and serve forever.
+            await _until_answering(endpoint, task)
+            with pytest.raises(AddressInUse):
+                await asyncio.wait_for(other.serve(asyncio.Event()), timeout=WAIT_S)
+            stop.set()
+            await asyncio.wait_for(task, timeout=10)
+        finally:
+            await _abandon(stop, task)
 
     asyncio.run(scenario())
     lifecycle = [r["action"] for r in harness.log.tail(100) if r.get("event") == "daemon"]
@@ -435,8 +440,8 @@ def test_fast_requests_are_answered_quickly_while_a_review_is_stuck(
 
     async def scenario() -> list[tuple[protocol.Response, float]]:
         stuck = asyncio.create_task(harness.asend("pre", shell("echo SLOW"), "slow"))
-        while slow.started == 0:
-            await asyncio.sleep(0.01)
+        await _until(lambda: slow.started > 0 or stuck.done(), "the slow review to start")
+        assert not stuck.done(), stuck.result()
         fast = [harness.asend("pre", harmless(i), f"f{i}") for i in range(20)]
         ping = harness.asend("ping", {}, "ping")
         post = harness.asend("post", {"hook_event_name": "PostToolUse", "tool_name": "Read"}, "p")
@@ -561,26 +566,80 @@ def test_serve_stops_promptly_while_a_review_is_stuck(tmp_path: Path, slow: Slow
     async def scenario() -> float:
         stop = asyncio.Event()
         task = asyncio.create_task(daemon.serve(stop))
-        await asyncio.sleep(0.5)
-        line = protocol.encode_request("pre", shell("SLOW"), "hang")
-        client = asyncio.get_running_loop().run_in_executor(
-            None, lambda: _call_quietly(ipc_client, endpoint, line)
-        )
-        while slow.started == 0:
-            await asyncio.sleep(0.02)
-        began = time.perf_counter()
-        stop.set()
-        await asyncio.wait_for(task, timeout=10)
-        stopped = time.perf_counter() - began
-        await asyncio.wait_for(client, timeout=10)
-        return stopped
+        try:
+            # Wait until the daemon answers, not a fixed time: on a slow machine the pipe opened
+            # after the old 0.5 s, the request failed quietly and the wait below never ended.
+            await _until_answering(endpoint, task)
+            line = protocol.encode_request("pre", shell("SLOW"), "hang")
+            client = asyncio.get_running_loop().run_in_executor(
+                None, lambda: _call_returning_error(ipc_client, endpoint, line)
+            )
+            await _until(lambda: slow.started > 0 or client.done(), "the slow review to start")
+            assert not client.done(), f"the request ended before its review: {client.result()!r}"
+            began = time.perf_counter()
+            stop.set()
+            await asyncio.wait_for(task, timeout=10)
+            stopped = time.perf_counter() - began
+            await asyncio.wait_for(client, timeout=10)  # the server going away is the point
+            return stopped
+        finally:
+            await _abandon(stop, task)
 
     assert asyncio.run(scenario()) < 5.0
 
 
-def _call_quietly(ipc_client: Any, endpoint: Endpoint, line: bytes) -> None:
-    with contextlib.suppress(Exception):  # the server going away while we wait is the point
+WAIT_S = 30.0  # long enough for a slow CI machine, short enough to fail instead of hanging
+
+
+async def _until(condition: Callable[[], bool], what: str, timeout_s: float = WAIT_S) -> None:
+    """Wait for ``condition``; fail the test with a message at the deadline instead of hanging."""
+    deadline = time.monotonic() + timeout_s
+    while not condition():
+        if time.monotonic() > deadline:
+            pytest.fail(f"timed out after {timeout_s:.0f} s waiting for {what}")
+        await asyncio.sleep(0.01)
+
+
+async def _until_answering(
+    endpoint: Endpoint, serving: asyncio.Task[Any], timeout_s: float = WAIT_S
+) -> None:
+    """Ping the daemon over its pipe until it answers (the pipe opens some time after ``serve``)."""
+    from boundkeep.ipc import client as ipc_client
+
+    line = protocol.encode_request("ping", {}, "ready")
+    deadline = time.monotonic() + timeout_s
+    last: BaseException | None = None
+    while time.monotonic() < deadline:
+        if serving.done():
+            serving.result()  # raises what made serve() end
+            pytest.fail("serve() returned before the daemon answered a ping")
+        try:
+            raw = await asyncio.to_thread(ipc_client.call, endpoint, line, timeout_s=3.0)
+        except ipc_client.IpcError as exc:
+            last = exc
+            await asyncio.sleep(0.05)
+            continue
+        assert protocol.decode_response(raw, "ready").ok
+        return
+    pytest.fail(f"the daemon did not answer a ping within {timeout_s:.0f} s (last error: {last!r})")
+
+
+async def _abandon(stop: asyncio.Event, serving: asyncio.Task[Any]) -> None:
+    """After a test that failed early: stop ``serve`` without hiding the failure behind a wait."""
+    stop.set()
+    if not serving.done():
+        serving.cancel()
+        with contextlib.suppress(BaseException):
+            await serving
+
+
+def _call_returning_error(ipc_client: Any, endpoint: Endpoint, line: bytes) -> BaseException | None:
+    """Send ``line``; hand back the error instead of raising it (the server may be stopping)."""
+    try:
         ipc_client.call(endpoint, line, timeout_s=3.0)
+    except Exception as exc:  # returned to the test, which decides what it means
+        return exc
+    return None
 
 
 def test_the_audit_record_tells_the_decision_time_and_the_previous_write_time(

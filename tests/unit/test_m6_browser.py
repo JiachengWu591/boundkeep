@@ -37,6 +37,7 @@ class Console:
         self.rig = Rig(home, monkeypatch, port=port, policy=policy)
         self.rig.start()
         self.stopping = threading.Event()
+        self.pollers: list[Polling] = []
         config = uvicorn.Config(
             self.rig.app(), log_level="warning", access_log=False, lifespan="off"
         )
@@ -62,10 +63,16 @@ class Console:
 
     def stop(self) -> None:
         self.stopping.set()
+        # The questions nobody waited for: their pollers end here, not up to 60 s later in
+        # another test (where they used to raise "no answer" and poll a daemon already gone).
+        for poller in self.pollers:
+            poller.thread.join(timeout=10)
+        left = [p for p in self.pollers if p.thread.is_alive()]
         self.server.should_exit = True
         self.server.force_exit = True  # the page's stream would stay open
         self.threads[0].join(timeout=10)
         self.sock.close()
+        assert not left, f"{len(left)} poller thread(s) did not stop"
 
 
 @pytest.fixture
@@ -99,13 +106,20 @@ def unlock(console: Console, page: Any) -> None:
 
 
 class Polling:
-    """The hook process of a question, polling beside the browser."""
+    """The hook process of a question, polling beside the browser until it has an answer, 60 s
+    have passed, or the console stops (``stopping``); ``answer`` stays empty if none came."""
 
-    def __init__(self, hook: HookProcess) -> None:
+    def __init__(self, hook: HookProcess, stopping: threading.Event) -> None:
         self.answer = ""
 
         def run() -> None:
-            self.answer = hook.wait(60)
+            end = time.monotonic() + 60
+            while not stopping.is_set() and time.monotonic() < end:
+                answer = hook.poll()
+                if answer != "ask":
+                    self.answer = answer
+                    return
+                stopping.wait(0.1)
 
         assert hook.first == "ask"
         self.thread = threading.Thread(target=run, daemon=True)
@@ -117,7 +131,9 @@ class Polling:
 
 
 def ask(console: Console, tool_input: dict[str, Any], **more: Any) -> Polling:
-    return Polling(console.rig.ask(tool_input, **more))
+    polling = Polling(console.rig.ask(tool_input, **more), console.stopping)
+    console.pollers.append(polling)
+    return polling
 
 
 def wait_until(check: Callable[[], bool], seconds: float = 15) -> None:
