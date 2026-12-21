@@ -302,12 +302,17 @@ def test_a_file_is_not_a_project_directory(env: Env) -> None:
 
 
 @pytest.mark.parametrize("where", ["home", "ancestor", "root"])
-def test_too_broad_directories_are_refused_and_the_file_is_untouched(env: Env, where: str) -> None:
+def test_too_broad_directories_are_refused_and_the_file_is_untouched(
+    env: Env, where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     target = {
         "home": env.user_home,
         "ancestor": env.user_home.parent,
         "root": Path(env.user_home.anchor),
     }[where]
+    # a root may hold repositories (GitHub's Ubuntu runner: /etc/skel/.nvm), and then trust add
+    # asks first; even a yes to that question does not get a too broad directory in
+    monkeypatch.setattr(trust, "_confirm", lambda _question: True)
     before = env.policy.read_bytes()
     code, _out, err = env.run("trust", "add", "--project-dir", str(target))
     assert code == 1

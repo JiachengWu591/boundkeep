@@ -172,8 +172,12 @@ def _never_the_users_own_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
 def _powershell_helper(request: pytest.FixtureRequest) -> None:
     """Make sure the PowerShell parser helper is ready (it needs ~1.5 s to start) before a test
     that may use it; other tests (the helper's own, which fiddle with the shared instance) can leave
-    it shut down. On other platforms it is simply unavailable and PowerShell commands are gray."""
-    if sys.platform != "win32" or request.module.__name__.endswith("test_norm_psparse"):
+    it shut down. Where there is no PowerShell (Linux without ``pwsh``) the helper is simply
+    unavailable and PowerShell commands are gray; where there is one, on any platform, it is kept
+    warm (GitHub's Ubuntu runners have PowerShell 7: see ``tests/helpers/powershell.py``)."""
+    from tests.helpers.powershell import powershell_here
+
+    if request.module.__name__.endswith("test_norm_psparse") or not powershell_here():
         return
     from boundkeep.normalize import psparse
 

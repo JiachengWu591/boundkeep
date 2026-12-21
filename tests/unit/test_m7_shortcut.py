@@ -408,7 +408,8 @@ def test_a_folder_nobody_can_name_leaves_the_rest(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(shortcut, "guarded_folders", lambda: ["", "relative", "x" * 5000, "E:\\D"])
     policy = pipeline.runtime_policy(parse_policy_text("version: 1\nrules: []\n"), {}, None)
     globs = _built_in(policy)[RULE].match.path_glob
-    assert len(globs) == (3 if os.name == "nt" else 2)
+    # the lexical layer reads E:\D as a Windows path on any host (it does not use os.path)
+    assert set(globs) == {"**/*boundkeep*.lnk", "**/*boundkeep*.url", "e:/d/**/boundkeep*.*"}
 
 
 def test_folders_the_system_does_not_tell_are_no_error(monkeypatch: pytest.MonkeyPatch) -> None:

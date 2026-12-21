@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 import boundkeep
-from boundkeep import doctor
+from boundkeep import doctor, shortcut
 from boundkeep import paths as bk_paths
 from boundkeep.compiler import checks
 from boundkeep.compiler.proposal import parse_proposal_text
@@ -67,7 +67,13 @@ def test_a_policy_rule_with_the_name_does_not_replace_the_guard(
     assert sum(r.id == "protect-guard-code" for r in guarded.rules) == 2
 
 
-def test_every_built_in_rule_survives_its_name_being_taken(bk_home: Path, tmp_path: Path) -> None:
+def test_every_built_in_rule_survives_its_name_being_taken(
+    bk_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ask-desktop-launchers exists only where the system names a desktop and a start menu (a
+    # Windows machine; not GitHub's Ubuntu runners): give it two, so every platform has the rule
+    folders = (str(tmp_path / "Desktop"), str(tmp_path / "Start Menu"))
+    monkeypatch.setattr(shortcut, "desktop_and_menu", lambda: folders)
     env = {**os.environ, "CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")}
     plain, _ = pipeline.runtime_policy_checked(_policy("other-rule"), env, None)
     builtin = [r for r in plain.rules if r.id != "other-rule"]

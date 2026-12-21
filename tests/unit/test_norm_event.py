@@ -1161,10 +1161,12 @@ def test_find_git_root_never_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 
 
 def test_powershell_commands_go_through_the_parser_helper(world: dict[str, Any]) -> None:
+    from tests.helpers.powershell import powershell_here
+
     got = run(world, "Get-ChildItem", tool="PowerShell")
     assert got
     assert all(action.shell == "powershell" for action in got)
-    if sys.platform == "win32":
+    if powershell_here():  # Windows, or a pwsh on PATH (GitHub's Ubuntu runners have one)
         assert got[0].program is not None
         assert got[0].program.lower() == "get-childitem"
     else:  # no PowerShell here: the helper is unavailable and the command is gray, never allowed

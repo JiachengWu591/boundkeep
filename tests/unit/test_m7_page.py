@@ -325,8 +325,10 @@ def test_a_home_page_that_waits_for_its_answer_is_not_sure(site: Site, page: Any
 
 def test_todays_numbers_and_the_last_check(site: Site, page: Any) -> None:
     page.goto(site.link)
-    page.wait_for_selector("#recent li")
-    assert TABLE["texts"]["last-none"]["zh"] in page.locator("#last-text").inner_text()
+    # the page draws "#recent li" (nothing yet) as soon as its texts are in, before the log's
+    # answer that fills "#last-text" arrives (the Ubuntu runner read it empty every time)
+    none = TABLE["texts"]["last-none"]["zh"]
+    wait_until(lambda: none in page.locator("#last-text").inner_text())
     site.log(tool_name="Bash", command="git status", decision="none", decided_by="rule:x")
     site.log(tool_name="Bash", command="npm publish", decision="ask", decided_by="gray")
     site.log(tool_name="Write", decision="deny", decided_by="rule:no", rules=["no-secret"])

@@ -378,6 +378,7 @@ def test_a_short_name_without_a_dotted_name_behind_it_adds_no_lookup(
 # ------------------------------------------------------------------ R40-4: link texts (pinned)
 
 
+@windows_only  # Win32 link texts (`\\?\C:\...`), read with this host's os.path
 def test_a_symlinked_sibling_is_entered_for_three_ways_to_write_its_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

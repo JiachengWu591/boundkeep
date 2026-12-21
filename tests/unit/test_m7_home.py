@@ -754,7 +754,8 @@ def test_the_command_to_install_again(
         settings_path=str(folder / ".claude" / "settings.json"),
         scope=scope,
         created_file=False,
-        hook_command="C:\\x\\boundkeep-hook.exe" if launcher else "C:\\x\\python.exe",
+        # a path of this machine: on Linux os.path does not split a written C:\x\...
+        hook_command=str(tmp_path / "x" / ("boundkeep-hook.exe" if launcher else "python.exe")),
         hook_args=(),
         post_matcher="*",
         installed_at="2026-12-18T00:00:00Z",

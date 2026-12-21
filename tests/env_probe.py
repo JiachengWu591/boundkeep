@@ -33,7 +33,6 @@ process is not reset for a child's reasons: the child starts its own.
 
 from __future__ import annotations
 
-import sys
 from collections import Counter
 from collections.abc import Generator
 from typing import Any
@@ -217,8 +216,11 @@ class EnvProbe:
         return causes
 
     def settle_helper(self) -> None:
-        """Forget the timeout (the throttle, the remembered slow input) and wait for the helper."""
-        if sys.platform != "win32":
+        """Forget the timeout (the throttle, the remembered slow input) and wait for the helper
+        (wherever there is a PowerShell, as the fixture in ``tests/conftest.py``)."""
+        from tests.helpers.powershell import powershell_here
+
+        if not powershell_here():
             return
         psparse.reset()
         psparse.warm_up(wait_s=15)
