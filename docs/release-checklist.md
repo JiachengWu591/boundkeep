@@ -181,3 +181,35 @@
 3. ⛔ 使用者打标签并推送：`git tag v0.2.1`，`git push origin v0.2.1`。（做了：`v0.2.1` 指向 `0746fbd`。）
 4. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。（做了；[发布运行 50117062397](https://github.com/JiachengWu591/boundkeep/actions/runs/50117062397)的六个任务都一次通过，2026-12-17 17:48 UTC 上传。）
 5. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍、升级一遍。（做了：[PyPI 0.2.1](https://pypi.org/project/boundkeep/0.2.1/) 和 [GitHub Release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.2.1) 的 wheel（832737 字节，SHA-256 `105795a2…`）、sdist（787942 字节，`e25c81d4…`）相同；附的评测报告就是标签上的 `eval/report.md`，说明就是更新日志的这一节。从 pypi.org 按名字装，得到 0.2.1；取回的 wheel 在 3.12 上全新安装（含 pipx、`[web]`）通过；从 0.2.0 的正式 wheel 升级到 0.2.1 也通过，和上表的结果相同。）
+
+## 12. 0.3.0
+
+起点：2026-12-20，`main` 在 `25d1034`（使用者说过"如果 CI 通过了，直接开始准备 0.3.0"；这个提交的 CI 通过之后开始）。内容是 M7：`boundkeep app`、`stop`、首页、一个页面四个标签、中英文（规格修订 75），X1 审查之后的修复（修订 76），`uninstall` 的提示（修订 77），见 `CHANGELOG.md`。`policies/` 改了：两份策略的 `deny-boundkeep-state-commands` 加 `app`、`stop`；内置规则多了 `protect-guard-shortcut`、`ask-desktop-launchers`，`protect-guard-code` 管得更宽。运行时依赖和 0.2.1 相同。
+
+| 项目 | 证据 | 状态 |
+|---|---|---|
+| 审查 | M7 的独立 X1 审查高危 0、中危 6、低危 3、信息 2，都处理了（`docs/reports/M7-x1-fixes.md`）。修订 77 的改动和之后的测试修复没有再请人看 | ✅ |
+| 真实宿主里的手工验收 | 2026-12-20，Claude Code CLI，20 步里 19 步和预期一样，注销 Windows 没有真的做（`docs/manual-acceptance-m7.md`）；用的是仓库里的可编辑安装，不是 wheel。之后的产品代码改动只有修订 77 和版本号 | ✅ |
+| 本机全量测试 | 修订 76 之后：35240 条分七份跑，35065 passed、173 skipped、2 failed（都有解释，`docs/reports/M7-x1-fixes.md`）。之后没有在本机再跑，靠 CI | ✅ |
+| CI | `25d1034`（[运行 50724226307](https://github.com/JiachengWu591/boundkeep/actions/runs/50724226307)）通过：Windows 四段（Python 3.12）、lint、评测冒烟、依赖审计。之前 `8f6c0c9` 的运行因为两条测试没通过，修了测试（`docs/reports/M7.md` 第 11 节）。Ubuntu（只供参考）第 2、3、4 段照旧失败，另一个会话查到是 GitHub 的 Ubuntu 机器装了 PowerShell 7 而测试只在 Windows 上预热解析器，没有改。**完整矩阵（3.11、3.13、PowerShell 7）还没有在 M7 的代码上跑过**：`8f6c0c9` 上的每周运行被下一次推送取消了 | ⏳ 提交之后跑 |
+| 发布工作流试跑 | 还没跑 | ⏳ 提交之后跑 |
+| 发布检查 | 本机 `uv build`，`scripts/release_check.py --tag v0.3.0` 通过：sdist 129 个文件、wheel 127 个文件，更新日志的日期 2026-12-21 | ✅ |
+| 许可证 | `scripts/check_licenses.py`：15 个运行时依赖都在允许的范围里，依赖没有变 | ✅ |
+| 从 wheel 全新安装 | `scripts/check_clean_install.py`，本机 3.11.13（含 pipx）、3.12.11、3.13.4 都一次通过：`init`、`boundkeep test` 1168 条 0 失败、hook 拒绝读 `.env`、日志、`uninstall` 逐字节还原、`[web]` | ✅ |
+| 从 0.2.1 升级 | 一次性用户目录，旧版是 PyPI 上的正式 0.2.1（带 `[web]`），项目级安装、项目里原有 settings。**照更新日志的步骤**（先停常驻进程）：策略文件和 settings 不变，`boundkeep test` 在 0.2.1 写的策略上 1168 条 0 失败；重新 `init` 之前 `doctor` 报包里三个文件变了，之后 0 个问题；hook 照常拒绝读 `.env`；首页是 `on`、版本 0.3.0；`audit-only` 下日志写 `would deny`；`boundkeep stop` 停掉常驻进程，之后的调用都问；后台启动（`app` 用的那一步）能起来；`uninstall` 逐字节还原。**常驻进程开着时升级**和以前一样：`pip` 因 `boundkeep.exe` 被占用中途失败，hook 找不到文件而失败（每个调用都被拦住），停掉常驻进程再装一次就恢复，之后的结果同上 | ✅ |
+| 从 wheel 跑两个端到端 | 新环境（3.12，wheel 带 `[web]`，加 Playwright 1.65.3）：`scripts/smoke_app.py` 27 项、`scripts/smoke_web_console.py` 21 项，0 失败 | ✅ |
+| 本机测试 | 读版本号、更新日志、README 的 7 个测试文件 434 passed；ruff、mypy（`src`）通过 | ✅ |
+
+顺带看到、没有改的：
+
+- 后台刚启动的那几秒，PowerShell 辅助进程还没就绪，调用判灰色、问（`ps-helper-not-ready`），本来会拒绝的也是问。方向是多问，和 `serve` 刚启动时一样。
+- `claude` 运行不了时，`doctor` 的提示还写着"boundkeep tested Claude Code 2.1.291 and 2.1.292"，是 M0 的版本，0.2.1 就这样。
+- 照旧带着的：装在 8.3 短名写法的路径下时每个调用都问（第 4 节）；`docs/threat-model.md` 第 5 节、`docs/web-threat-model.md` 第 7 节与第 10.3 节的残余。
+
+剩下的步骤：
+
+1. 提交、推送这次准备。更新日志的日期填的是 2026-12-21：准备做完时本地已是 12-20 晚上，完整矩阵还要一个多小时，标签最早在那之后。不是在 12-21 打标签的话，先改日期。
+2. 在这个提交上跑完整的 CI 矩阵（`gh workflow run ci.yml`）和发布工作流的试跑（`gh workflow run release.yml`，什么都不发布）。在 `main` 上手动启动会取消这次推送自己触发的 CI，手动的那次算数。
+3. ⛔ 使用者打标签并推送：`git tag v0.3.0`，`git push origin v0.3.0`。
+4. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。
+5. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍、升级一遍。

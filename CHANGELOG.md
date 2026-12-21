@@ -2,9 +2,9 @@
 
 All notable changes to boundkeep are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the policy format or the defaults; the entry says so when it does.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-21
 
-Planned as 0.3.0: an icon that opens everything, a home page that says whether the protection works, and Chinese as a second language of the page. The policy format and the decisions are those of 0.2.1, but for what is listed under "Changed".
+An icon that opens everything, a home page that says whether the protection works, and Chinese as a second language of the page. The policy format and the decisions are those of 0.2.1, but for what is listed under "Changed".
 
 ### Upgrading from 0.2.1
 
@@ -14,6 +14,11 @@ Planned as 0.3.0: an icon that opens everything, a home page that says whether t
 4. On Windows: `boundkeep app --shortcut` once, then double-click the icon. Elsewhere, or if you prefer a terminal: `boundkeep serve` as before.
 
 Your policy file is left as it is. It does not know the two new commands yet, so an agent that runs them is asked about, not denied, and the commands refuse to run inside Claude Code in any case. To get the new default rules, run `boundkeep init --reset-policy` or add `app` and `stop` to the `subcommand` list of `deny-boundkeep-state-commands`.
+
+### Supported
+
+- As in 0.2.1: Windows 11 (native) with the Claude Code VS Code extension and the interactive CLI, PowerShell as the shell tool; Python 3.11 or later.
+- `boundkeep app`, the icon and the home page are for Windows only. They passed a manual acceptance with the Claude Code CLI on 2026-12-20; logging off Windows was not tried for real (`docs/manual-acceptance-m7.md`).
 
 ### Added
 
