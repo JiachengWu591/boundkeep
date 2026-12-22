@@ -36,6 +36,7 @@ import math
 import os
 import re
 from collections.abc import Iterator, Mapping
+from pathlib import PureWindowsPath
 from typing import Annotated, Any, Final, Literal
 from urllib.parse import urlsplit
 
@@ -1259,6 +1260,33 @@ class WebConsole(BaseModel):
     ] = ()
 
 
+def _check_model_dir(value: str) -> str:
+    """An absolute path of either platform: relative to what, the daemon could not say."""
+    absolute = value.startswith("/") or PureWindowsPath(value).is_absolute()
+    if not absolute or not value.isprintable():
+        raise ValueError("model_dir must be the absolute path of a folder")
+    return value
+
+
+class ContentScan(BaseModel):
+    """The scan of documentation the agent has read, by the local detector ipiscan (spec §7
+    "内容扫描", revision 78). It changes no verdict: it writes to the audit log and adds a sentence
+    to the next question of the session. ``threshold`` is only about that sentence."""
+
+    model_config = _STRICT
+
+    enabled: bool = False
+    threshold: Annotated[float, Field(ge=0.5, le=0.99, allow_inf_nan=False)] = 0.9
+    # The file of the model: fp32 is ipiscan's default; int8 is smaller and faster, and works on
+    # some machines only. It is never swapped for the other one by itself.
+    variant: Literal["fp32", "int8"] = "fp32"
+    # Where the model files are. None: IPISCAN_MODEL_DIR, then the cache of Hugging Face.
+    model_dir: (
+        Annotated[str, Field(min_length=1, max_length=1024), AfterValidator(_check_model_dir)]
+        | None
+    ) = None
+
+
 class PolicyTest(BaseModel):
     """A regression case: the hook's ``tool_input`` for ``tool`` and the expected verdict."""
 
@@ -1307,6 +1335,7 @@ class Policy(BaseModel):
         AfterValidator(_check_mcp_tools),
     ] = ()
     web_console: WebConsole = Field(default_factory=WebConsole)
+    content_scan: ContentScan = Field(default_factory=ContentScan)
     rules: Annotated[tuple[Rule, ...], BeforeValidator(_list_to_tuple)] = ()
     tests: Annotated[tuple[PolicyTest, ...], BeforeValidator(_list_to_tuple)] = ()
 

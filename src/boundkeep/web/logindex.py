@@ -46,6 +46,7 @@ from typing import Any, BinaryIO
 
 from boundkeep.logstore import open_for_reading
 from boundkeep.redact import REDACTED, TRUNCATED, redact_obj
+from boundkeep.scan.document import told as scan_told
 
 __all__ = [
     "FOLLOW_WINDOW",
@@ -858,6 +859,10 @@ def _summary(record: Mapping[str, Any]) -> str:
     command = _text(record.get("command"))
     if command:
         return command[:SUMMARY_CHARS]
+    if record.get("event") == "scan":
+        target = record.get("target")
+        path = _text(target.get("file_path")) if isinstance(target, dict) else None
+        return f"{scan_told(record)} | {path or '?'}"[:SUMMARY_CHARS]
     target = record.get("target")
     if isinstance(target, dict) and target:
         shown = " ".join(f"{k}={v}" for k, v in target.items() if isinstance(v, str))

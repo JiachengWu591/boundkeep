@@ -201,6 +201,16 @@ def cmd_init(args: argparse.Namespace) -> int:
         console.out(
             "emit_allow   : on in the policy, so --emit-allow is pinned into the hook command"
         )
+    if policy.content_scan.enabled:
+        console.out(
+            "content scan : on in the policy, so the hook also runs after every Read (about 50 ms "
+            "each, measured); 'boundkeep doctor' says whether documents can be scanned"
+        )
+        if policy.mode == "audit-only":
+            console.out(
+                "               in audit-only mode you see no hint: what is found is only in the "
+                "audit log"
+            )
     for line in _scope_notice(args.scope, _project_dir(args), settings_path):
         console.out(line)
     for line in _settings_warnings(args, settings_path, concerns):
@@ -733,6 +743,11 @@ def _summary(record: dict[str, object]) -> str:
     if isinstance(command, str) and command:
         return head + _printable(command)[:100]
     target = record.get("target")  # a non-shell tool's object (spec revision 65)
+    if record.get("event") == "scan":  # revision 78
+        from boundkeep.scan.document import told
+
+        path = target.get("file_path") if isinstance(target, dict) else None
+        return _printable(told(record))[:60] + " | " + _printable(str(path or "?"))[:100]
     if isinstance(target, dict) and target:
         shown = " ".join(f"{_printable(str(k))}={_printable(str(v))}" for k, v in target.items())
         return head + shown[:100]

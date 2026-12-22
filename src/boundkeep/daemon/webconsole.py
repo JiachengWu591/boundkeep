@@ -1062,6 +1062,7 @@ def _item_view(payload: Mapping[str, Any], decision: Decision) -> dict[str, Any]
         "agent_type": _text(payload.get("agent_type")),
         "author": author,
         "why": why,
+        "hint": decision.hint,  # the content scan's; the path in it is the agent's words
         "decided_by": decision.decided_by,
         "rules": list(decision.rule_ids),
         "gray_reasons": list(decision.gray_reasons),

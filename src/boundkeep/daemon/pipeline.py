@@ -180,6 +180,9 @@ class Decision:
     intents: tuple[
         str, ...
     ] = ()  # the user's latest prompts, for the same page (with a backend only)
+    # What the content scan adds to an ask (revision 78). Put there by the daemon after the
+    # decision was made; nothing here ever reads it.
+    hint: str = ""
 
 
 @dataclass(frozen=True)

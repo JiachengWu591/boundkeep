@@ -26,6 +26,7 @@ from typing import Any, Final, Literal
 
 from boundkeep import __version__, background, doctor, hookcmd, install, paths, shortcut
 from boundkeep.doctor import FAIL, WARN, Check, Layer
+from boundkeep.scan import stats as scan_stats
 from boundkeep.settings_io import SettingsError
 
 __all__ = ["HomeReader", "judge", "read_home"]
@@ -280,6 +281,7 @@ def _notes(
         if console_open and records and not any(map(install.has_web_approval, records)):
             command = f"{init_command(user or records[0])} --web-approval"
             notes.append({"code": "no-approval-hook", "command": command})
+        notes += _scan_notes(home, status.get("scan", "off"))
         marks = status.get("project_marks", "0")
         if marks.isdigit() and int(marks):
             command = "boundkeep taint list"
@@ -292,6 +294,24 @@ def _notes(
             notes.append({"code": "icon-twin", "path": path, "command": None})
     except shortcut.ShortcutError:
         notes.append({"code": "icons-unreadable", "command": None})
+    return notes
+
+
+def _scan_notes(home: str, scan: str) -> list[dict[str, Any]]:
+    """The content scan (revision 78) decides nothing, so it never changes the verdict: only that
+    it does not work, or that most documents were not scanned."""
+    if scan in ("off", "-"):
+        return []
+    notes: list[dict[str, Any]] = []
+    state, _, why = scan.partition(":")
+    if state == "unavailable":
+        note = {"code": "scan-unavailable", "why": doctor.scan_words(why)}
+        notes.append({**note, "command": "boundkeep doctor"})
+    counts = scan_stats.count(home)
+    if counts.mostly_missed:
+        due = counts.scanned + counts.missed
+        missed = {"code": "scan-missed", "count": counts.missed, "due": due}
+        notes.append({**missed, "days": scan_stats.DAYS, "command": "boundkeep doctor"})
     return notes
 
 

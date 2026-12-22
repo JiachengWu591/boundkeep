@@ -204,6 +204,8 @@ const bkControl = (function () {
         el("div", { text: item.author === "boundkeep" ? bkText.say(why) : why })),
       facts,
     );
+    // from the content scan, not from a rule: the file names in it are the agent's words
+    if (item.hint) card.body.append(block(t("scan-hint"), item.hint));
     if (item.intents && item.intents.length) {
       card.body.append(block(t("fact-prompts"), item.intents.join("\n\n")));
     }

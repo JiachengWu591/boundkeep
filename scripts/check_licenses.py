@@ -1,6 +1,8 @@
 """Licences of boundkeep's runtime dependencies, as installed (release step R).
 
     uv run python scripts/check_licenses.py            # prints each package and fails on a bad or unknown licence
+    python scripts/check_licenses.py ipiscan           # another root: the optional extra ``scan``,
+                                                       # in an environment that has it
 
 Walks the requirements of the installed ``boundkeep`` distribution (with the ``web`` extra) through
 the installed metadata, and reads each package's licence from License-Expression, the License
@@ -66,7 +68,8 @@ def walk(root: str, extras: set[str]) -> dict[str, metadata.Distribution]:
 
 
 def main() -> int:
-    found = walk("boundkeep", {"web"})
+    root = sys.argv[1] if len(sys.argv) > 1 else "boundkeep"
+    found = walk(root, {"web"} if root == "boundkeep" else set())
     bad = []
     for key in sorted(found):
         if key == "boundkeep":

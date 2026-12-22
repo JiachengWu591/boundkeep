@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import dataclasses
 import datetime
 import hmac
 import os
@@ -49,13 +50,19 @@ from boundkeep import __version__, console, fsperm, install, missed, paths, prot
 from boundkeep.audit.auditor import Auditor, key_is_set
 from boundkeep.daemon import pipeline
 from boundkeep.daemon.webconsole import TICK_S, Tools, WebConsole
+from boundkeep.docnames import is_document
 from boundkeep.ipc.base import DEFAULT_INSTANCES, create_server
 from boundkeep.ipc.endpoint import Endpoint
 from boundkeep.logstore import AuditLog, shortened
 from boundkeep.normalize import psparse
 from boundkeep.policy import Policy, PolicyError, load_policy
+from boundkeep.policy.loader import SCANNED_TOOL
 from boundkeep.policy.schema import LlmAudit
 from boundkeep.redact import redact_text
+from boundkeep.scan import document as scan_document
+from boundkeep.scan import hint as scan_hint
+from boundkeep.scan.client import ContentScanner
+from boundkeep.session.facts import is_taint_source
 from boundkeep.session.store import SessionStore, UnavailableStore, open_store
 
 POLICY_RETRY_S = (
@@ -138,6 +145,16 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
 
 
+def shown_reason(decision: pipeline.Decision) -> str:
+    """The reason as the user reads it: the rules' own, then what the content scan adds."""
+    if not decision.hint:
+        return decision.reason
+    reason = decision.reason
+    if reason and reason[-1] not in ".!?":
+        reason += "."
+    return f"{reason} {decision.hint}".strip()
+
+
 def build_record(
     request: protocol.Request,
     decision: pipeline.Decision,
@@ -169,7 +186,7 @@ def build_record(
     if prev_audit_ms is not None:
         record["prev_audit_ms"] = round(prev_audit_ms, 2)
     if decision.reason:
-        record["reason"] = decision.reason
+        record["reason"] = shown_reason(decision)
     if decision.would_be:
         record["would_be"] = decision.would_be
     if decision.would_be_by:
@@ -389,12 +406,14 @@ class Daemon:
         pool_size: int = DEFAULT_POOL_SIZE,
         session: SessionStore | UnavailableStore | None = None,
         auditor_factory: Callable[[LlmAudit], Auditor | None] = Auditor.build,
+        scanner_factory: Callable[..., ContentScanner] = ContentScanner,
     ) -> None:
         """``decision_timeout_s`` is the deadline of one PreToolUse decision (normalize, rules and
         policy reload; an LLM audit's budget comes on top); ``pool_size`` the number of worker
         threads (and of stuck ones tolerated). ``session``: the session store (default: the one in
         the home directory); ``auditor_factory`` builds the LLM auditor of a policy (tests pass
-        one with a fake backend)."""
+        one with a fake backend); ``scanner_factory`` gets the home directory and the function
+        that takes the results of the content scan."""
         if decision_timeout_s <= 0:
             raise ValueError("decision_timeout_s must be positive")
         if pool_size < 1:
@@ -438,6 +457,8 @@ class Daemon:
         self._serving: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
         self._stopped_by: str | None = None
         self._missed_retry_at = float("-inf")
+        self._hints = scan_hint.Hints()
+        self._scanner = scanner_factory(self._home, self._scanned)
 
     @property
     def requests_served(self) -> int:
@@ -502,6 +523,9 @@ class Daemon:
             self._policy_key = key
             return
         self._update_auditor(policy.llm_audit)
+        self._scanner.configure(policy.content_scan)
+        if not policy.content_scan.enabled:
+            self._hints.forget_finds()
         if problem is not None:
             # An unusable runtime addition (e.g. the CLAUDE_CONFIG_DIR protection) is an error:
             # the gate would have a hole nobody knows about.
@@ -612,16 +636,18 @@ class Daemon:
                 decision, mode = await self._decide_off_loop(request)
                 if self._console_tools() != tools:  # the policy was reloaded meanwhile
                     self._web_saw(request.event, request.payload)
+                decision = self._with_hint(request, decision, mode)
                 await self._web_answered(request, decision)
             else:
                 # Nothing to review (the pipeline answers "no decision" at once, after the session
                 # bookkeeping): no pool, so these never queue behind a stuck review, and a thread
                 # of their own so a slow disk never blocks the loop.
                 decision, mode = await asyncio.to_thread(self._observe, request)
-            self._audit(request, decision, mode, started)
+            if not self._only_for_the_scan(request):
+                self._audit(request, decision, mode, started)
             self._requests += 1
             return protocol.encode_response(
-                request.request_id, decision=decision.decision, reason=decision.reason
+                request.request_id, decision=decision.decision, reason=shown_reason(decision)
             )
         except Exception as exc:  # noqa: BLE001 - becomes an error response, i.e. ask at the client
             self._report(f"request failed: {type(exc).__name__}")
@@ -629,6 +655,92 @@ class Daemon:
             return protocol.encode_error(
                 request.request_id, protocol.ERR_INTERNAL, "internal error"
             )
+
+    # -- the content scan (M8, revision 78) --------------------------------------------------
+
+    def _with_hint(
+        self, request: protocol.Request, decision: pipeline.Decision, mode: str
+    ) -> pipeline.Decision:
+        """An ask of a session that read something suspicious says so, once. The decision stays
+        what it was: this only fills ``hint``. In audit-only mode nobody would see it."""
+        if (
+            not self._scanner.enabled
+            or decision.decision != protocol.DECISION_ASK
+            or mode == pipeline.MODE_AUDIT_ONLY
+        ):
+            return decision
+        try:
+            hint = self._hints.asked(request.payload.get("session_id"))
+        except Exception as exc:  # noqa: BLE001 - the question matters more than the sentence
+            self._report(f"content scan: no hint ({type(exc).__name__})")
+            return decision
+        return dataclasses.replace(decision, hint=hint) if hint else decision
+
+    def _only_for_the_scan(self, request: protocol.Request) -> bool:
+        """The answer of a ``Read`` that came for the content scan and nothing else: its
+        PreToolUse is in the audit log already, and a document gets a ``scan`` record."""
+        policy = self._state.policy
+        return (
+            request.event == protocol.EVENT_POST
+            and self._scanner.enabled
+            and request.payload.get("tool_name") == SCANNED_TOOL
+            and policy is not None
+            and policy.llm_audit.backend == "none"
+            and not is_taint_source(SCANNED_TOOL, policy.taint.sources)
+        )
+
+    def _scan_read(self, payload: dict[str, Any]) -> None:
+        """Queue the text of a document that was just read. Never raises, never waits."""
+        if not self._scanner.enabled:
+            return
+        try:
+            given = payload.get("tool_input")
+            path = given.get("file_path") if isinstance(given, dict) else None
+            if not is_document(path) or not isinstance(path, str):
+                return
+            shown = scan_hint.shown_path(path, payload.get("project_dir"), self._user_home)
+            document = scan_document.of_event(payload, shown)
+            if document is not None:
+                asks = self._hints.asks(document.session)
+                self._scanner.submit(dataclasses.replace(document, asks=asks))
+        except Exception as exc:  # noqa: BLE001 - only the kind: its words may hold the text
+            self._report(f"content scan: a document was not queued ({type(exc).__name__})")
+
+    def _scanned(self, document: scan_document.Document, outcome: scan_document.Outcome) -> None:
+        """What came of a document: one ``scan`` record (never of its text), and the find is kept
+        for the session's next question. Called on the scanner's thread."""
+        if outcome.result == scan_document.FOUND and outcome.score is not None:
+            find = scan_hint.Find(document.shown, outcome.score, outcome.lines)
+            self._hints.found(document.session, document.path, outcome.digest, find)
+        record: dict[str, Any] = {
+            "ts": _now(),
+            "event": "scan",
+            "session_id": document.session,
+            "tool_use_id": document.tool_use_id,
+            "tool_name": SCANNED_TOOL,
+            "target": {
+                "file_path": shortened(
+                    document.path,
+                    redact_text,
+                    redact_chars=TARGET_REDACT_CHARS,
+                    keep_chars=TARGET_CHARS,
+                )
+            },
+            "result": outcome.result,
+        }
+        if outcome.reason:
+            record["reason"] = outcome.reason
+        if outcome.score is not None:
+            record["score"] = round(outcome.score, 4)
+            record["chunks"] = outcome.chunks
+            record["scan_ms"] = outcome.ms
+            record["cached"] = outcome.cached
+        if outcome.lines is not None:
+            record["lines"] = list(outcome.lines)
+        record["partial"] = document.partial
+        record["asks_before"] = max(0, self._hints.asks(document.session) - document.asks)
+        if not self._log.append(record):
+            self._note_log_failure()
 
     # -- the web console (M6) ----------------------------------------------------------------
 
@@ -810,6 +922,8 @@ class Daemon:
             session_start_expected=self._session_start_expected(),
         )
         self._check_session()
+        if request.event == protocol.EVENT_POST:
+            self._scan_read(request.payload)
         return decision, state.mode
 
     def _review(
@@ -982,6 +1096,7 @@ class Daemon:
             ps_text += f"; powershell_throttled_s={int(ps['throttled_s'])}"
         store = getattr(self, "_session", None)
         web = getattr(self, "_web", None)
+        scanner = getattr(self, "_scanner", None)
         session = "ok" if isinstance(store, SessionStore) else "unavailable"
         llm = state.policy.llm_audit.backend if state.policy is not None else "-"
         # session and llm come before the PowerShell fields: config_dir stays last (doctor reads
@@ -991,7 +1106,8 @@ class Daemon:
             f"stuck={self._pool.stuck}; session={session}; llm={llm}; "
             f"web_console={web.status() if web is not None else '-'}; "
             f"web_page={web.page() if web is not None else '-'}; version={__version__}; "
-            f"llm_key={self._llm_key()}; project_marks={self._mark_count()}; {ps_text}; "
+            f"llm_key={self._llm_key()}; project_marks={self._mark_count()}; "
+            f"scan={scanner.status() if scanner is not None else '-'}; {ps_text}; "
             f"config_dir={os.environ.get('CLAUDE_CONFIG_DIR') or '-'}"
         )
         if state.error is not None:
@@ -1151,6 +1267,7 @@ class Daemon:
             await server.start()
         except BaseException:
             psparse.shutdown()
+            self._scanner.close()
             raise
         self._serving = (asyncio.get_running_loop(), stop)
         self._open_console_channel()
@@ -1185,6 +1302,7 @@ class Daemon:
             await server.close()
             self._pool.close()  # stuck workers are daemon threads: they cannot hold us up
             psparse.shutdown()
+            await asyncio.to_thread(self._scanner.close)
             self._close_session_and_auditors()
             self._log_lifecycle("stop")
             self._report("stopped")

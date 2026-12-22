@@ -48,7 +48,9 @@ from boundkeep.policy.schema import (
     BUILTIN_RULE_IDS,
     DEFAULT_TAINT_SOURCES,
     DEFAULT_TAINT_WINDOW,
+    ContentScan,
 )
+from boundkeep.scan import stats as scan_stats
 from boundkeep.session.marks import ALL_LOCATIONS
 from boundkeep.session.store import SessionStore, SessionStoreError
 
@@ -814,6 +816,7 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
         )
     wrong: list[str] = []
     web = False
+    reads: set[bool] = set()  # does a wrong matcher name ``Read``, which the content scan needs
     for layer in layers:
         if layer.doc is None:
             continue
@@ -823,9 +826,12 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             wanted = post_matcher_for(policy, web_approval=approval)
         except ValueError:
             return checks
-        if any(event == "PostToolUse" and matcher != wanted for event, matcher, _h in entries):
-            wrong.append(layer.name)
-            web = web or approval
+        for event, matcher, _hook in entries:
+            if event == "PostToolUse" and matcher != wanted:
+                wrong.append(layer.name)
+                web = web or approval
+                reads.add("Read" in re.split(r"[^A-Za-z0-9_]+", str(matcher)))
+                break
     if wrong:
         why = (
             "with web approval it must be '*': the daemon cannot tell which questions were "
@@ -834,6 +840,11 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             else "with an LLM backend it must be '*': an approved ask of another tool does not "
             "use up the taint window, so the session stays tainted (asks more)"
             if policy.llm_audit.backend != "none"
+            else "content_scan is on and it does not contain Read: no document is scanned"
+            if policy.content_scan.enabled and reads == {False}
+            else "it still contains Read although content_scan is off: one more hook process for "
+            "every file that is read"
+            if not policy.content_scan.enabled and reads == {True}
             else "it is not the one taint.sources gives: a source call it leaves out does not "
             "mark the session after it ran"
         )
@@ -873,6 +884,118 @@ def check_web_approval(layers: list[Layer], daemon_status: str) -> list[Check]:
             "is open, do not let an agent drive your browser from a folder without them",
         )
     ]
+
+
+_STATUS_SCAN = re.compile(r"(?:^|; )scan=([a-z-]+)(?::([a-z-]+))?")
+_DAEMON_AGAIN = "then 'boundkeep stop' and start the daemon again"
+# What ipiscan itself says, in its own words, which the daemon never passes on. The first time it
+# fetches the model (the user's own command; boundkeep never downloads one).
+_IPISCAN_TRY = "echo hello | ipiscan scan --variant {variant} -"
+
+
+_SCAN_WORDS = {
+    "not-installed": "ipiscan is not installed",
+    "wrong-version": "the installed ipiscan or its tokenizers library does not fit",
+    "model-missing": "the model files are not on this computer",
+    "model-error": "ipiscan refuses the model file on this machine",
+    "memory-limit": "the scanner ran into boundkeep's own memory limit",
+}
+
+
+def scan_words(code: str) -> str:
+    """What is wrong, in a sentence, for ``unavailable:<code>`` (also on the home page)."""
+    return _SCAN_WORDS.get(code, "the scanner failed again and again")
+
+
+def _scan_help(code: str, scan: ContentScan) -> str:
+    """What the user can do about ``unavailable:<code>``."""
+    pip = f"{install.quoted(sys.executable)} -m pip install"
+    try_it = _IPISCAN_TRY.format(variant=scan.variant)
+    size = "366 MB" if scan.variant == "int8" else "1230 MB"
+    if code == "not-installed":
+        return f'run {pip} "boundkeep[scan]", {_DAEMON_AGAIN}'
+    if code == "wrong-version":
+        return f'run {pip} --upgrade "boundkeep[scan]", {_DAEMON_AGAIN}'
+    if code == "model-missing":
+        if scan.model_dir:
+            return "put them into content_scan.model_dir, or remove model_dir from the policy"
+        return (
+            f"boundkeep never downloads them: '{try_it}', run by you, fetches the {scan.variant} "
+            f"model ({size}) once. With IPISCAN_MODEL_DIR set, only that folder counts"
+        )
+    if code == "model-error":
+        other = "set content_scan.variant: fp32; " if scan.variant == "int8" else ""
+        return f"{other}'{try_it}' prints why"
+    if code == "memory-limit":
+        return "please report it, with the versions of ipiscan and onnxruntime"
+    return (
+        f"'{try_it}' shows whether ipiscan works here; the daemon tries again by itself, at most "
+        "once a minute, when a document is read"
+    )
+
+
+def check_content_scan(home: str, daemon_status: str) -> list[Check]:
+    """The content scan (revision 78): is it usable, would anybody see its hints, and how many
+    documents were really scanned lately. Nothing to say while it is off, the default."""
+    name = "content-scan"
+    try:
+        policy = load_policy(paths.policy_file(home), home=os.path.expanduser("~"))
+    except PolicyError:
+        return []  # check_policy reports an unusable policy
+    scan = policy.content_scan
+    if not scan.enabled:
+        return []
+    checks: list[Check] = []
+    found = _STATUS_SCAN.search(daemon_status)
+    if "requests=" in daemon_status and (found is None or found.group(1) == "off"):
+        why = "on in the policy, but the running daemon does not know it (an older one?)"
+        checks.append(Check(name, WARN, why, "run 'boundkeep stop' and start it again"))
+    elif found is not None and found.group(1) == "unavailable":
+        code = found.group(2) or "?"
+        why = f"on, but documents are not scanned: {scan_words(code)} ({scan.variant}; {code})"
+        checks.append(Check(name, WARN, why, _scan_help(code, scan)))
+    elif found is not None:
+        if scan.model_dir:
+            where = "content_scan.model_dir"
+        elif os.environ.get("IPISCAN_MODEL_DIR"):
+            where = "IPISCAN_MODEL_DIR (as set here; the daemon has its own environment)"
+        else:
+            where = "the cache of Hugging Face"
+        state = {
+            "checking": "the daemon is looking for ipiscan and the model",
+            "idle": "ipiscan and the model files are there; the model is loaded, and only then "
+            "tried, when the agent reads a document",
+            "loading": "the model is being loaded",
+            "running": "the model is loaded",
+        }.get(found.group(1), found.group(1))
+        detail = f"on ({scan.variant} from {where}, threshold {scan.threshold:g}): {state}"
+        checks.append(Check(name, INFO, detail))
+    if policy.mode == "audit-only":
+        checks.append(
+            Check(
+                name,
+                INFO,
+                "in audit-only mode you see no hint: what was found is only in the audit log "
+                "('boundkeep mode enforce' shows it with the next question)",
+            )
+        )
+    counts = scan_stats.count(home)
+    due = counts.scanned + counts.missed
+    if due:
+        reasons = ", ".join(f"{reason} {n}" for reason, n in counts.not_scanned.items())
+        checks.append(
+            Check(
+                name,
+                WARN if counts.mostly_missed else INFO,
+                f"in the last {scan_stats.DAYS} days (as far as the audit log goes back) "
+                f"{counts.scanned} of {due} documents were scanned"
+                + (f"; not scanned: {reasons}" if reasons else ""),
+                "most were not scanned, so no hint says nothing about them"
+                if counts.mostly_missed
+                else "",
+            )
+        )
+    return checks
 
 
 def _redirects(entry: str) -> str | None:
@@ -1670,6 +1793,7 @@ def run_checks(project_dir: str, home: str | None = None, *, dir_given: bool = T
     checks += _guard("emit-allow", lambda: check_emit_allow(home, layers))
     checks += _guard("taint-sources", lambda: check_taint_sources(home, layers))
     checks += _guard("web-approval", lambda: check_web_approval(layers, daemon_text))
+    checks += _guard("content-scan", lambda: check_content_scan(home, daemon_text))
     checks += _guard("trusted-projects", lambda: check_trusted_projects(home))
     checks += _guard("project-marks", lambda: check_project_marks(home))
     checks += _guard("hook-command", lambda: check_hook_command_self_test(layers))

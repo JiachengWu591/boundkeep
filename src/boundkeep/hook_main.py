@@ -347,6 +347,23 @@ def _prepare_payload(event: dict[str, Any], raw_size: int) -> dict[str, Any]:
     return out
 
 
+def _without_other_files(event: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a ``Read`` stays here unless the content scan may want it (spec §7,
+    revision 78): with the scan on, this hook runs after every file the agent reads, and only the
+    names of documents are looked at. The daemon asks the same question again.
+
+    Done here and not in the daemon because it is cheaper as well: the module is a few lines, and
+    the text of a source file is then neither encoded nor sent."""
+    if event.get("tool_name") != "Read" or "tool_response" not in event:
+        return event
+    from boundkeep.docnames import is_document
+
+    given = event.get("tool_input")
+    if is_document(given.get("file_path") if isinstance(given, dict) else None):
+        return event
+    return {key: value for key, value in event.items() if key != "tool_response"}
+
+
 def _with_project_dir(payload: dict[str, Any]) -> dict[str, Any]:
     """Add ``project_dir`` (from CLAUDE_PROJECT_DIR) to the forwarded payload.
 
@@ -369,6 +386,8 @@ def _encode(
 ) -> bytes:
     """The request that hands the event over. Raises ``_NotSent``."""
     try:
+        if kind == protocol.EVENT_POST:
+            event = _without_other_files(event)
         payload = _with_project_dir(_prepare_payload(event, raw_size))
         if approval_id is not None:
             payload = {"approval_id": approval_id, "event": payload}

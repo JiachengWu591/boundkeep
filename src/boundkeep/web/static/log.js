@@ -256,6 +256,8 @@ const bkLog = (function () {
       ["decision", record.decision], ["would", record.would_be], ["by", record.decided_by],
       ["layer", data.layer], ["rules", asText(record.rules, ", ")], ["reason", record.reason],
       ["gray", asText(record.gray_reasons, "\n")],
+      ["scan-result", record.result], ["scan-score", record.score],
+      ["scan-lines", record.lines ? asText(record.lines, "-") : null],
       ["taint", record.taint ? JSON.stringify(record.taint) : null],
       ["llm-outcome", llm.outcome], ["llm-verdict", llm.model_verdict],
       ["llm-risk", llm.risk], ["llm-reasoning", llm.reasoning], ["llm-user", llm.reason_for_user],
