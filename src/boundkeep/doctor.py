@@ -1293,12 +1293,18 @@ def check_claude_code() -> list[Check]:
         if version:
             checks.append(Check("claude-code", INFO, f"{on_path}: {version}"))
         else:
+            # no version numbers here: they were those of milestone M0 (2.1.291, 2.1.292) and went
+            # on being printed long after; the tested versions are kept in the README
             checks.append(
                 Check(
                     "claude-code",
                     WARN,
-                    f"'claude' on PATH ({on_path}) does not run (a broken shim?); "
-                    "boundkeep tested Claude Code 2.1.291 and 2.1.292",
+                    f"'claude' on PATH ({on_path}) does not run (a broken shim?)",
+                    fix=(
+                        "run 'claude --version' in a terminal to see why; the Claude Code "
+                        "versions boundkeep was tested with are listed under Platforms in "
+                        "the README"
+                    ),
                 )
             )
     pattern = os.path.join(
