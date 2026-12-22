@@ -69,7 +69,7 @@ def _ask(policy: Policy, command: str) -> tuple[str, str]:
 
 @pytest.mark.parametrize("name", READMES)
 def test_the_example_rules_do_what_the_readme_says(name: str) -> None:
-    rules, _backend = _blocks(name, "yaml")
+    rules, _backend, _scan = _blocks(name, "yaml")
     shipped = parse_policy_text(default_policy_text(), home=HOME)
     policy = parse_policy_text(_with_rules(rules), home=HOME)
     for command in ("docker ps", "docker push acme/app"):
@@ -83,7 +83,7 @@ def test_the_example_rules_do_what_the_readme_says(name: str) -> None:
 
 @pytest.mark.parametrize("name", READMES)
 def test_an_allow_rule_does_not_lift_a_shipped_deny(name: str) -> None:
-    rules, _backend = _blocks(name, "yaml")
+    rules, _backend, _scan = _blocks(name, "yaml")
     more = (
         '  - id: my-env\n    tool: [Bash]\n    match: {path_glob: ["**/.env"]}\n    action: allow\n'
     )
@@ -103,7 +103,7 @@ def test_a_subcommand_of_terraform_never_matches_and_the_program_alone_does() ->
 
 @pytest.mark.parametrize("name", READMES)
 def test_the_llm_block_loads_where_the_readme_puts_it(name: str) -> None:
-    _rules, backend = _blocks(name, "yaml")
+    _rules, backend, _scan = _blocks(name, "yaml")
     shipped = default_policy_text().replace("\r\n", "\n")
     assert len(re.findall(r"^  backend: none\b", shipped, re.M)) == 1
     changed = re.sub(
@@ -117,6 +117,14 @@ def test_the_llm_block_loads_where_the_readme_puts_it(name: str) -> None:
     assert settings.openai_compatible is not None
     assert settings.openai_compatible.api_key_env == "BOUNDKEEP_LLM_API_KEY"
     assert settings.openai_compatible.model == "deepseek-flash"
+
+
+@pytest.mark.parametrize("name", READMES)
+def test_the_content_scan_block_loads_at_the_end_of_the_policy(name: str) -> None:
+    _rules, _backend, scan = _blocks(name, "yaml")
+    settings = parse_policy_text(default_policy_text() + "\n" + scan, home=HOME).content_scan
+    assert (settings.enabled, settings.variant, settings.threshold) == (True, "fp32", 0.9)
+    assert not parse_policy_text(default_policy_text(), home=HOME).content_scan.enabled
 
 
 @pytest.mark.parametrize("name", READMES)

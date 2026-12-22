@@ -165,6 +165,35 @@ The daemon makes the requests, so set the key in the terminal that runs `boundke
 
 Your Claude Code subscription is for using Claude Code. boundkeep never uses it as an LLM backend.
 
+### Content scan: a hint about documents (not in 0.3.0; in the next release)
+
+When the agent has read a documentation file with its `Read` tool (`.md`, `.rst`, `.txt`, `README`), boundkeep can score the text with [ipiscan](https://github.com/JiachengWu591/ipi-guard), a prompt-injection detector that runs on your computer. If the score is above the threshold, the next question of that session ends with a sentence like this:
+
+> ipiscan: this session read `<project>/docs/setup.md` (lines 12-30, score 0.97), which may contain instructions aimed at an AI. It can be wrong.
+
+That is all it does. **No decision changes**: nothing is asked or denied because of a scan. It is off by default. To turn it on:
+
+1. `pip install "boundkeep[scan]"`, into the same Python as boundkeep.
+2. `echo hello | ipiscan scan --variant fp32 -` fetches the model once (1230 MB, from Hugging Face). boundkeep itself never downloads anything.
+3. Add this at the end of `~/.boundkeep/policy.yaml`:
+
+```yaml
+content_scan:
+  enabled: true
+```
+
+4. Run `boundkeep init` again with the same options, because the hook now also has to run after every `Read`. `boundkeep doctor` then says whether documents can be scanned.
+
+While the model is loaded it needs about 2 GB of memory; it is loaded for the first document and dropped after ten idle minutes. With `variant: int8` it is smaller (366 MB, less than 1 GB of memory), but that file does not work on every processor.
+
+What to know before you rely on it:
+
+- **No hint does not mean that a document is safe.** The detector misses attacks, and a document may not have been scanned at all (too little memory, too long, still waiting). The log says which were.
+- It scans in the background, so the hint can come one question late.
+- Source files, web pages and everything that is read another way (`cat`, `Grep`, `@` files) are not scanned.
+- In `audit-only` mode there is no question to add it to: a find is only in `boundkeep log`.
+- The text stays on your computer, in memory only. It is never written to a file and never sent to the LLM backend. See `docs/privacy.md`.
+
 ### Trusted projects
 
 By default no project is trusted, so `pytest`, `ruff`, `mypy` and similar tools ask every time: they run the repository's own code. If that is too many prompts, you can list a project with `boundkeep trust add`. Run it yourself in a terminal outside Claude Code (the agent cannot do it), then start a new session. boundkeep then stops asking about these tools in that project; Claude Code's own permission flow still applies.

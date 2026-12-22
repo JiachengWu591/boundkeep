@@ -4,6 +4,11 @@ All notable changes to boundkeep are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- **Content scan** (off by default): after the agent has read a documentation file with `Read`, the text can be scored by [ipiscan](https://github.com/JiachengWu591/ipi-guard), a detector that runs on your computer. A find adds one sentence to the next question of that session and a `scan` record to the audit log. It changes no decision. It needs `pip install "boundkeep[scan]"`, a model you download yourself, `content_scan: {enabled: true}` in the policy and `boundkeep init` once more; `boundkeep doctor`, the home page and the log show whether documents are really scanned. See the README.
+- New policy key `content_scan`. **A policy that has it cannot be read by 0.3.0 or older**: every call asks there until the key is removed again.
+
 ### Fixed
 
 - When `claude` on PATH does not run, `boundkeep doctor` no longer says that boundkeep was tested with Claude Code 2.1.291 and 2.1.292 (the versions of October 2026). It says how to see why `claude` fails and where the tested versions are listed.

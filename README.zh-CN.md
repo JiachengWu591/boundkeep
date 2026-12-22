@@ -247,6 +247,47 @@ boundkeep serve
 
 想关掉，把 `backend` 改回 `none`。LLM 出错、超时或没有密钥时，默认改为问你，不会放行。
 
+## 说明文档扫描（可选，0.3.0 里还没有，随下一个版本发布）
+
+agent 用 `Read` 读了说明文档（`.md`、`.rst`、`.txt`、`README`）之后，boundkeep 可以用 [ipiscan](https://github.com/JiachengWu591/ipi-guard) 给它打分，看里面是不是藏着写给 AI 的指令。ipiscan 只在你的电脑上运行。分数超过阈值时，这个会话下一次弹出的确认框末尾会多一句：
+
+> ipiscan: this session read `<project>/docs/setup.md` (lines 12-30, score 0.97), which may contain instructions aimed at an AI. It can be wrong.
+
+意思是：这个会话读过这份文档，第 12 到 30 行可能藏着给 AI 的指令，也可能弄错。
+
+**它只提醒，不改变任何判决**：不会因为扫描的结果多问你，也不会因此拦下什么。默认关闭。打开的步骤：
+
+1. 装上它，要和 boundkeep 装在同一个 Python 里：
+
+```powershell
+pip install "boundkeep[scan]"
+```
+
+2. 让 ipiscan 下载一次模型（1230 MB，从 Hugging Face）。boundkeep 自己从不下载任何东西：
+
+```powershell
+echo hello | ipiscan scan --variant fp32 -
+```
+
+3. 在规则文件 `~/.boundkeep/policy.yaml` 的末尾加上：
+
+```yaml
+content_scan:
+  enabled: true
+```
+
+4. 再运行一次 `boundkeep init`（参数和第一次一样）：打开之后，每次 `Read` 完也要运行一次 hook。然后用 `boundkeep doctor` 看能不能扫。
+
+模型在读到第一份文档时才加载，大约占 2 GB 内存，闲十分钟就释放。内存紧的话写 `variant: int8`：文件 366 MB，占不到 1 GB 内存，但有的 CPU 上用不了。
+
+用之前要知道：
+
+- **没有提醒不等于文档安全。** 它会漏掉攻击；文档也可能根本没扫（内存不够、太长、还在排队），日志里写着哪些没扫、为什么。
+- 扫描在后台进行，提醒可能晚一次询问才出现。
+- 代码文件、网页，以及用别的办法读的内容（`cat`、`Grep`、用 `@` 附加的文件）都不扫。
+- `audit-only` 模式从不弹确认框，所以没有提醒，检出了什么只在 `boundkeep log` 里。
+- 文档的内容只留在本机的内存里，不写进文件，也不发给 LLM。
+
 ## 网页查看器和控制台（可选）
 
 双击图标打开的就是完整的页面，有首页、询问、规则、日志四个标签。在"询问"里可以回答 Claude Code 的确认框：
@@ -360,7 +401,7 @@ pip uninstall boundkeep
 - **不是沙箱。** hook 和你有同样的权限。需要强隔离时，请用容器或系统沙箱。
 - **不保证挡住所有攻击。** 目标是提高攻击的成本。已知挡不住的写法列在 [docs/threat-model.md](docs/threat-model.md) 第 5 节。
 - **只管 Claude Code 的工具调用**，不管电脑上的其他程序。用 `@` 附加的文件不经过工具调用，boundkeep 看不到。
-- **读本机文件不算读了不可信内容。** 别人发来的文件里藏着指令时，会话不会因此变严。
+- **读本机文件不算读了不可信内容。** 别人发来的文件里藏着指令时，会话不会因此变严。打开[说明文档扫描](#说明文档扫描可选030-里还没有随下一个版本发布)也一样，它只会提醒。
 
 评测结果和它们的局限见英文 README 的 [Results](README.md#results) 和 [eval/report.md](eval/report.md)。
 
