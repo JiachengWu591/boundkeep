@@ -173,6 +173,7 @@ def test_lines_of_a_chunk() -> None:
     assert lines_of(found, 0, 3) == (10, 10)
     assert lines_of(found, 0, 4) == (10, 10)  # the newline belongs to the line before
     assert lines_of(found, text.index("two"), text.index("five")) == (11, 13)
+    assert lines_of(found, 0, text.index("four")) == (10, 11)  # and so do empty lines
     assert lines_of(found, 3, len(text)) == (11, 14)  # a chunk that begins with a newline
     assert lines_of(found, 0, 0) == (10, 10)
     assert lines_of(found, 8, 9) == (12, 12)
@@ -301,10 +302,15 @@ def test_what_is_kept_is_bounded() -> None:
     for i in range(MAX_SESSIONS):
         hints.asked(f"other{i}")
     assert len(hints._sessions) == MAX_SESSIONS
-    assert "s" not in hints._sessions
-    hints.found("other1", "a.md", "d", ONE)
+    assert "s" not in hints._sessions  # the one that was quiet for longest went
+    assert f"other{MAX_SESSIONS - 1}" in hints._sessions
+    hints.asked("other0")
+    hints.asked("one more")
+    assert "other0" in hints._sessions
+    assert "other1" not in hints._sessions
+    hints.found("other2", "a.md", "d", ONE)
     hints.forget_finds()
-    assert hints.asked("other1") == ""
+    assert hints.asked("other2") == ""
 
 
 # -- the child's own functions ----------------------------------------------------------------

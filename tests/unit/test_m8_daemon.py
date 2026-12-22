@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from boundkeep import background, cli, doctor, ownhook, paths, protocol, settings_io
-from boundkeep.daemon.server import Daemon
+from boundkeep.daemon.server import TARGET_CHARS, Daemon
 from boundkeep.logstore import AuditLog
 from boundkeep.policy import load_policy, set_mode
 from boundkeep.policy.loader import default_policy_text, post_matcher_for
@@ -145,6 +145,22 @@ def test_audit_only_shows_nothing_and_forgets_nothing(rig: Rig) -> None:
     assert SAYS in rig.ask().reason
 
 
+def test_audit_only_adds_nothing_to_the_question_of_a_slow_review(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one kind of question there is in that mode: the daemon did not answer in time."""
+    set_mode(str(rig.policy), "audit-only")
+    rig.read()
+    with monkeypatch.context() as slow:
+        slow.setattr(rig.daemon, "_deadline_s", 0.05)
+        slow.setattr(rig.daemon, "_review", lambda *_a: time.sleep(0.3))
+        answer = rig.ask()
+    assert answer.decision == "ask"
+    assert "ipiscan" not in answer.reason
+    set_mode(str(rig.policy), "enforce")
+    assert SAYS in rig.ask().reason
+
+
 def test_the_threshold_of_the_policy(rig: Rig) -> None:
     rig.scanner.scores = {"INJECTED": 0.8}
     rig.read()
@@ -242,6 +258,14 @@ def test_a_path_in_the_log_is_redacted_and_cut(rig: Rig) -> None:
     assert token not in rig.ask().reason
 
 
+def test_a_secret_on_the_cut_of_a_long_path_does_not_stay_in_part(rig: Rig) -> None:
+    """The log redacts once more what it writes, but half a key it would not know."""
+    head = "E:\\proj\\"
+    fill = "d" * (TARGET_CHARS - len(head) - 1 - len("sk-ant-api03-A1b2"))
+    rig.read(path=f"{head}{fill}\\sk-ant-api03-" + "A1b2C3d4" * 6 + ".md")
+    assert "A1b2" not in rig.records("scan")[0]["target"]["file_path"]
+
+
 @pytest.mark.parametrize("path", ["E:\\proj\\a.py", "E:\\proj\\package.json"])
 def test_other_files_leave_no_trace(rig: Rig, path: str) -> None:
     rig.read(MARK, path)
@@ -324,6 +348,9 @@ def test_turning_it_off_forgets_what_waited(rig: Rig) -> None:
     rig.read()
     rig.write("content_scan: {enabled: false}")
     assert "ipiscan" not in rig.ask().reason
+    assert not rig.scanner.enabled
+    rig.read(path="E:\\proj\\b.md")
+    assert len(rig.scanner.seen) == 1
     rig.write("content_scan: {enabled: true, threshold: 0.95}")
     assert "ipiscan" not in rig.ask().reason
     assert rig.scanner.settings.threshold == 0.95
@@ -432,6 +459,7 @@ def test_counting_the_last_days(tmp_path: Path) -> None:
             entry(FOUND), entry(NOT_SCANNED, "low-memory"), entry(NOT_SCANNED, "low-memory"),
             entry(NOT_SCANNED, "timeout"), entry(NOT_SCANNED, "empty"), entry("something new"),
             {"event": "pre", "ts": "x", "command": 'echo \'"event":"scan"\''}, "not json",
+            {**entry(FOUND), "event": "pre", "x": {"event": "scan"}},
             '{"event":"scan"}', '{"event":"scan","ts":7}', "[1]",
         ],
     )  # fmt: skip

@@ -16,7 +16,7 @@ from boundkeep.scan.document import FOUND, NOT_SCANNED, NOTHING_FOUND, Document,
 
 # Speaks like scan/worker.py. ``plan.json`` next to it says how it starts; the text of a document
 # says what to do with it: "score 0.97", "error timeout", "say {...}" (N: the number of the
-# request), "exit", "hang", "deaf" (stops reading).
+# request), "exit", "hang", "last" (answers and never reads again).
 WORKER = r"""
 import json, os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
@@ -42,8 +42,11 @@ for line in sys.stdin.buffer:
     good = {"n": n, "score": 0.01, "start": 0, "end": len(text), "chunks": 1, "ms": 7}
     word, _, rest = text.partition(" ")
     if word == "exit": os._exit(3)
-    if word in ("hang", "deaf"): time.sleep(600)
+    if word == "hang": time.sleep(600)
     if word == "slow": time.sleep(float(rest)); word, rest = "score", "0.5"
+    if word == "last":
+        say(json.dumps(good))
+        time.sleep(600)
     if word == "error": say(json.dumps({"n": n, "error": rest}))
     elif word == "say": say(rest.replace("N", str(n)))
     elif word == "score":

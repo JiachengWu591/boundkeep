@@ -164,17 +164,13 @@ def _count(value: object, least: int = 0, most: int = 2**53) -> int:
     return value
 
 
-def _refuse(name: str) -> Any:
-    raise ValueError(name)
-
-
 def read_answer(line: bytes, n: int, size: int) -> Answer | Loaded | str:
     """The answer to request ``n`` about a text of ``size`` characters: a result, "loaded"
     (``n`` 0), or an error code of the list. Raises ``_Bad`` for anything else."""
     if len(line) > MAX_ANSWER_BYTES or not line.endswith(b"\n"):
         raise _Bad
     try:
-        said = json.loads(line.decode("ascii"), parse_constant=_refuse)
+        said = json.loads(line.decode("ascii"))
     except (ValueError, RecursionError):
         raise _Bad from None
     if not isinstance(said, dict) or type(said.get("n")) is not int or said["n"] != n:

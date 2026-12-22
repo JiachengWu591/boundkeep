@@ -200,10 +200,30 @@ def test_after_ten_idle_minutes_the_child_ends_and_the_next_document_starts_one(
     rig.scan("score 0.5")
     first = rig.starts()[0]["pid"]
     rig.until("idle")
-    assert not alive(first)
+    wait_for(lambda: not alive(first), "the interpreter to end", 5)
     assert rig.scan("score 0.6")[0].result == NOTHING_FOUND
     assert len(rig.starts()) == 2
     assert client.Times().idle == 600
+
+
+def test_the_ten_minutes_begin_again_with_every_document(make: Callable[..., Rig]) -> None:
+    now = [1000.0]
+    rig = make(times=dataclasses.replace(QUICK, idle=600), clock=lambda: now[0])
+
+    def later(seconds: float) -> None:
+        now[0] += seconds
+        with rig.scanner._cond:
+            rig.scanner._cond.notify_all()
+
+    rig.scanner.configure(on())
+    rig.scan("score 0.5")
+    later(400)
+    rig.scan("score 0.6")
+    later(400)
+    time.sleep(0.2)
+    assert rig.scanner.status() == "running"
+    later(201)
+    rig.until("idle")
 
 
 def test_a_document_that_comes_while_the_child_is_being_ended_waits_for_the_next(
@@ -241,14 +261,26 @@ def test_never_more_than_one_child(rig: Rig) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows: job objects")
-def test_the_interpreter_is_in_the_job_with_its_limit(rig: Rig) -> None:
+def test_the_interpreter_is_in_the_job_with_its_limit(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """``python.exe`` of a virtual environment only starts the interpreter; both must end."""
+    added: list[int] = []
+    real = winmem.LimitedJob.add
+
+    def add(self: winmem.LimitedJob, pid: int) -> None:
+        added.append(pid)
+        real(self, pid)
+
+    monkeypatch.setattr(winmem.LimitedJob, "add", add)
     rig.scan("score 0.5")
     pid = rig.starts()[0]["pid"]
     child = rig.scanner._child
     assert child is not None
     assert child._job is not None
+    assert added[-2:] == [child._proc.pid, pid]  # by its own number: no matter who was faster
     assert alive(pid)
+    monkeypatch.setattr(child._proc, "kill", lambda: None)  # the job alone must be enough
     child.kill()
     wait_for(lambda: not alive(pid), "the interpreter to end", 5)
 
@@ -328,11 +360,9 @@ def test_one_document_goes_wrong_and_the_next_is_scanned(
 
 
 def test_a_child_that_does_not_read_is_ended_as_well(rig: Rig) -> None:
-    rig.scan("score 0.2")
-    child = rig.scanner._child
-    assert child is not None
+    rig.scan("last")
     began = time.monotonic()
-    rig.scanner.submit(doc("deaf " + "x" * 200_000))
+    rig.scanner.submit(doc("x" * 200_000))  # more than a pipe holds: the write itself waits
     rig.scanner.submit(doc("score 0.97"))
     assert reasons(rig.wait(3)[1:]) == [(NOT_SCANNED, "timeout"), (FOUND, "")]
     assert time.monotonic() - began < 10
@@ -410,6 +440,12 @@ def test_no_child_without_enough_memory(make: Callable[..., Rig], variant: str) 
     assert rig.scanner.status() == "idle"
     rig.free = NEEDS[variant]
     assert rig.scan("score 0.97")[0].result == FOUND  # the next one looks again
+
+
+def test_memory_that_cannot_be_measured_stops_nothing(rig: Rig) -> None:
+    rig.until("idle")
+    rig.free = None
+    assert rig.scan("score 0.97")[0].result == FOUND
 
 
 def test_the_measured_peaks_fit_between_limit_and_need() -> None:
@@ -515,6 +551,27 @@ def test_ended_in_the_middle(make: Callable[..., Rig], how: str) -> None:
         assert rig.scan("score 0.97")[0].result == FOUND
 
 
+def test_off_and_on_again_does_not_bring_back_what_waited(make: Callable[..., Rig]) -> None:
+    rig = make(times=dataclasses.replace(QUICK, document=60))
+    rig.scanner.configure(on())
+    rig.scanner.submit(doc("hang"))
+    rig.scanner.submit(doc("score 0.97"))
+    wait_for(lambda: bool(rig.starts()) and len(rig.scanner._queue) == 1, "the first to be taken")
+    rig.scanner.configure(on(enabled=False))
+    rig.scanner.configure(on())
+    assert reasons(rig.wait(2)) == [(NOT_SCANNED, "turned-off")] * 2
+
+
+def test_a_child_that_went_away_while_idle_costs_no_document(rig: Rig) -> None:
+    rig.scan("score 0.5")
+    child = rig.scanner._child
+    assert child is not None
+    child.kill()
+    wait_for(lambda: child.ended, "the child to end")
+    assert rig.scan("score 0.97")[0].result == FOUND
+    assert len(rig.starts()) == 2
+
+
 def test_turned_off_while_it_loads(make: Callable[..., Rig]) -> None:
     rig = make(times=dataclasses.replace(QUICK, load=60))
     rig.plan(hang=["scan"])
@@ -541,6 +598,7 @@ def test_a_report_that_raises_does_not_stop_the_scanner(make: Callable[..., Rig]
     rig.scanner.submit(doc("score 0.5"))
     rig.scanner.submit(doc("score 0.97"))
     assert rig.wait(1)[0].result == FOUND
+    assert len(rig.starts()) == 1  # and the child is none the worse for it
 
 
 # -- answers ---------------------------------------------------------------------------------
@@ -566,7 +624,8 @@ def test_answers_that_count() -> None:
     [
         {"n": 2}, {"n": "3"}, {"n": True}, {"score": 1.01}, {"score": -0.1}, {"score": True},
         {"score": "0.5"}, {"score": None}, {"start": 10}, {"start": -1}, {"end": 11},
-        {"end": 9.0}, {"chunks": 0}, {"ms": -1}, {"text": "x"}, {"error": "timeout"},
+        {"end": 9.0}, {"chunks": True}, {"ms": True}, {"chunks": 0}, {"ms": -1},
+        {"text": "x"}, {"error": "timeout"},
     ],
     ids=str,
 )  # fmt: skip
