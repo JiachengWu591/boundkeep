@@ -2,6 +2,12 @@
 
 All notable changes to boundkeep are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the policy format or the defaults; the entry says so when it does.
 
+## [Unreleased]
+
+### Fixed
+
+- When `claude` on PATH does not run, `boundkeep doctor` no longer says that boundkeep was tested with Claude Code 2.1.291 and 2.1.292 (the versions of October 2026). It says how to see why `claude` fails and where the tested versions are listed.
+
 ## [0.3.0] - 2026-12-21
 
 An icon that opens everything, a home page that says whether the protection works, and Chinese as a second language of the page. The policy format and the decisions are those of 0.2.1, but for what is listed under "Changed".

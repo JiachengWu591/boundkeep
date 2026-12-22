@@ -203,7 +203,7 @@
 顺带看到、没有改的：
 
 - 后台刚启动的那几秒，PowerShell 辅助进程还没就绪，调用判灰色、问（`ps-helper-not-ready`），本来会拒绝的也是问。方向是多问，和 `serve` 刚启动时一样。
-- `claude` 运行不了时，`doctor` 的提示还写着"boundkeep tested Claude Code 2.1.291 and 2.1.292"，是 M0 的版本，0.2.1 就这样。
+- `claude` 运行不了时，`doctor` 的提示还写着"boundkeep tested Claude Code 2.1.291 and 2.1.292"，是 M0 的版本，0.2.1 就这样。（**发布之后已修**，随下一个版本发布：不再写版本号，改为提示在终端里运行 `claude --version` 看原因，测过的版本见 README 的 Platforms 一节。）
 - 照旧带着的：装在 8.3 短名写法的路径下时每个调用都问（第 4 节）；`docs/threat-model.md` 第 5 节、`docs/web-threat-model.md` 第 7 节与第 10.3 节的残余。
 
 剩下的步骤：
