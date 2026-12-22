@@ -773,6 +773,7 @@
 >   - §11：`mode`、`init`、`uninstall` 也不在 Claude Code 启动的进程里改东西；`python -Im boundkeep` 这类合写认得出来（MH-5）。
 > - **规格修订 77**（2026-12-20，M7 手工验收时查到的，使用者说"验收完再修"）：§5.1 加"卸载之后说的话"：`uninstall` 没有移除任何东西时照实说，列出别处还装着的 hook 和移除它的命令；别处还有时不再一口咬定会话不受保护。原来在用户级安装（图标的默认）之后运行不带 `--scope user` 的 `boundkeep uninstall`，它先说文件不存在，接着却说开着的会话已经不受保护，而 hook 一条都没少。移除什么、退出码和判决都不变。记录 `docs/reports/M7.md` 第 10 节。M7 的手工验收同一天做完（`docs/manual-acceptance-m7.md`），只有注销 Windows 没有真的做。
 > - **0.3.0 已发布**（2026-12-21，标签 `v0.3.0`）：内容是 M7（修订 75 到 77），见 `CHANGELOG.md`，证据在 `docs/release-checklist.md` 第 12 节。
+> - **M8 开工，规格修订 78**（2026-12-22；使用者说"批准，开始写代码"）：接入本地注入检测器 ipiscan，只提示，不改判决。agent 用 `Read` 读说明文档之后，在隔离的子进程里打分，检出了只记日志，并在同一个会话下一次本来就要问的确认里加一句提醒。默认关闭，可选依赖 `boundkeep[scan]`。设计在 §7"内容扫描"，失败情形在 §10，隐私与威胁在 §11，测量在 §12。依据是 ipi-guard 的 `docs/reports/boundkeep-plan.md`（"甲"，使用者 2026-12-19 批准）与本仓库的 `docs/m8-plan.md`。
 > - **规则层的实测天花板**：用户真实会话的统计显示，PowerShell 脚本味很浓的工作流，规则层最多放行约 20% 到 30%，其余灰色地带要靠 M3 的 LLM 层或用户确认（修订 5）。
 > - 各里程碑的详细状态、报告与手工验收记录见 `docs/reports/` 与 `CLAUDE.md` 的"当前状态"。
 ---
@@ -871,13 +872,15 @@ Claude Code
                                        │
                            audit.jsonl + session.sqlite
                                        │
+                (M8) 内容扫描子进程（ipiscan，可选，默认关）：
+                     只经它的标准输入、输出与常驻进程通信（§7"内容扫描"）
                 (M5) boundkeep web：只读日志查看器，直接读 audit.jsonl
                      （不经过常驻进程，127.0.0.1，令牌换成会话 Cookie）
 ```
 
 - **为什么要常驻进程**：hook 每次都是新进程，冷启动和重复初始化会拖慢每一次工具调用。`boundkeep-hook` 只做转发，重逻辑都在常驻进程。冷启动开销已在开发机上实测（M0a E10；Windows 11、Python 3.12.7，p50）：`python -I -S` 的空进程约 18 ms，带日志的记录脚本约 30 ms，命名管道往返的客户端约 29 ms；挂 3 个 hook 进程时每次工具调用在 Claude 侧多约 95 ms（`docs/hook-behavior.md` E10）。具体预算以 M0 的实测为准。
 - **hook 通道不用 TCP**：避免浏览器可达的本地 TCP 端口，降低跨站请求伪造（CSRF）与 DNS 重绑定的攻击面。POSIX 用 Unix 套接字（权限 `0600`），Windows 用命名管道（显式 DACL，见 §5.1）；两者放在同一个 IPC 抽象（`ipc/`）后面，上层不感知差异。Web 控制台（v0.5+）才开 `127.0.0.1` TCP，且带本地令牌。
-- **hook 配置**（`boundkeep init` 写入 `.claude/settings.json` 或 `~/.claude/settings.json`）。用 exec 形式（`command` + `args`），可执行文件写**绝对路径**；PreToolUse 的 matcher 用 `*`，覆盖全部工具，未知工具名由常驻进程按"灰色"处理；PostToolUse 的 matcher 由 `taint.sources` 生成，配置了 LLM 后端时为 `*`（修订 8，P-R3：窗口要按 `tool_use_id` 对上被批准的询问，见 §7；没有后端时污染一步实际上不会改出 ask，不必让每次工具调用多一个 hook 进程，按 M0a E10 与 M3a 的实测约多 45 到 50 ms）；SessionStart 不写 matcher（修订 8，P-R9，见 §7）；UserPromptSubmit 不支持 matcher，不写：
+- **hook 配置**（`boundkeep init` 写入 `.claude/settings.json` 或 `~/.claude/settings.json`）。用 exec 形式（`command` + `args`），可执行文件写**绝对路径**；PreToolUse 的 matcher 用 `*`，覆盖全部工具，未知工具名由常驻进程按"灰色"处理；PostToolUse 的 matcher 由 `taint.sources` 生成，配置了 LLM 后端时为 `*`（修订 8，P-R3：窗口要按 `tool_use_id` 对上被批准的询问，见 §7；没有后端时污染一步实际上不会改出 ask，不必让每次工具调用多一个 hook 进程，按 M0a E10 与 M3a 的实测约多 45 到 50 ms），打开 `content_scan` 时另含 `Read`（已经是 `*` 时不变；修订 78，§7"内容扫描"）；SessionStart 不写 matcher（修订 8，P-R9，见 §7）；UserPromptSubmit 不支持 matcher，不写：
 
 ```json
 {
@@ -1069,6 +1072,7 @@ Claude Code
 | 会话状态 | UserPromptSubmit 记录任务意图；PostToolUse 对不可信来源打污染标记 |
 | LLM 审计层（可选） | 后端可插拔（OpenAI 兼容 / Anthropic 可选）；仅灰色地带调用；结构化输入输出；失败降级 `ask`；结果缓存；默认关闭 |
 | 审计日志 | JSONL，含判决、命中层、理由、延迟、LLM 用量 |
+| 内容扫描（可选，M8） | agent 用 `Read` 读说明文档之后，在隔离的子进程里用本地检测器 ipiscan 打分；检出了只记日志，并在同一个会话下一次本来就要问的确认里加一句提醒；不改任何判决；默认关闭（修订 78，§7"内容扫描"） |
 | CLI | `init` / `uninstall` / `serve` / `log` / `test` / `explain` / `doctor` / `mode` / `llm check` / `policy`；v1 之后加 `web`（M5、M6）、`app` 与 `stop`（M7，修订 75） |
 | 评测 | 攻击集 + 正常操作集 + 指标 + 四行消融（见 §12） |
 | 策略校验与自然语言策略编译 | 校验、危险规则检查、回放预览、diff 确认；提议来自已配置的 LLM 后端，或来自用户自带的 YAML（里程碑 M4） |
@@ -1078,7 +1082,11 @@ Claude Code
 - Web 界面的写操作（v1：策略编辑器与审批，M6；修订 70 起设计，默认关闭，§11"Web 控制台的写操作"）。只读的日志查看器是 M5（v0.5，修订 65，§11"Web 日志查看器"）。
 - 一键启动、首页与中文界面（M7，修订 75 起设计，只在 Windows 上做，§11"一键启动与首页"）。M7 也不做的：系统托盘、Electron 一类的桌面程序、登录 Windows 时自动启动、Windows 安装程序、手机上或远程查看与批准。
 - 其他 agent（Cursor、Codex 等）的适配。
-- 输入端内容审计（对工具返回的原始内容做注入检测）。若做，必须用隔离分类器、仅输出固定枚举，且独立于主审计层。
+- 输入端内容审计，只做修订 78 的一小步：说明文档的内容扫描，只提示（§7"内容扫描"）。它满足这里原来写的三个条件：
+  - **隔离的分类器**：检测器在常驻进程的子进程里运行，是一个本地的固定模型，和 LLM 审计无关；它崩溃、卡住、被喂了怪东西，都不影响常驻进程的判决。
+  - **只输出固定枚举**：子进程的回答只能是几个数，或者固定名单里的错误代号；结论只有 `found`、`nothing-found`、`not-scanned` 三种；给使用者的提醒是固定的模板，只填路径、行号和分数。
+  - **独立于主审计层**：扫描结果不进规则的匹配字段、不进污染与项目标记、不进发给 LLM 的请求与它的缓存键；不配置 LLM 也照样工作。
+- 仍然不做：用扫描结果改判决或标污染（要不要做，等真实使用的数据，§12"M8 的测量方式"）；扫描代码、命令输出与 MCP 返回值；改写或隔离工具返回的内容（PostToolUse 的 `updatedToolOutput`）；把文件内容或扫描结果发给 LLM 审计。以后做其中任何一项，仍要满足上面三个条件，并先改这一节。
 - 把订阅登录凭证、Agent SDK、`claude -p`、prompt hook、agent hook 用作审计后端。
 - 声明支持任何未通过后端一致性测试（§9）的 LLM 服务，包括本地模型：配置方式可以写进文档，但"支持"要等实测。
 - 团队同步、远程托管。
@@ -1279,6 +1287,26 @@ risk_tags: ["network_egress"]   # network_egress | file_write | exec | secret_ac
 - 显式规则中的 `allow`（如项目内只读）不受污染降级影响。
 - 局限：来源按工具名与 shell 调用里的网络动作识别（修订 8，P-R5）。读取不可信的本地文件（别人发来的补丁、下载目录里的文档、`git fetch` 之后的 `git log -p origin/...`），v0 不会打污染标记；README 必须写明。运行代码自己去取的远端内容（解释器一行代码、项目里的脚本、PowerShell 直接调用 .NET 的网络类）归一化层看不出网络，也不算来源（第二轮定向复审 S-4）：它们是灰色，要问，批准之后会话不带污染。
 
+**内容扫描（M8，修订 78）**：默认关闭；`content_scan.enabled` 为假时，下面的一切都不发生，matcher、事件与判决和修订 77 相同。
+
+- **判决不变**。扫描在判定管线之外，结果不进规则的匹配字段、不进污染与项目标记（§7 的 M3a 一段）、不进 §9.2 的请求与缓存键，也不改 `decided_by`。打开与不打开，`enforce` 下每一次判决都相同（§12 的测量逐条核对）。它只做两件事：记审计事件，给之后的一次询问加一句提醒。
+- **扫什么**：PostToolUse 的工具是 `Read`，`tool_input.file_path` 的最后一段以 `.md`、`.rst`、`.txt` 结尾（不分大小写），或者整段就是 `README`（不分大小写）；`tool_response.type` 是 `text`，`tool_response.file.content` 是字符串。只看名字，不看位置，不查磁盘。扫的就是 `content`：它不带行号，和模型看到的那一段相同（量过，2.1.354）。
+  - `startLine` 大于 1，或者 `numLines` 小于 `totalLines` 时记 `partial`。不看 `tool_input` 里有没有 `offset` / `limit`：超过 token 上限的文件，宿主自己截断，那时两样都没给（量过，`file` 里多一个 `truncatedByTokenCap`）。不认识的字段不管；少了行号字段照样扫，不记行号。
+  - 别的工具、别的文件、shell 输出、MCP 返回值、`@` 附加的文件都不扫。
+  - matcher 只认工具名，所以打开之后 agent 用 `Read` 读的每个文件都会触发 PostToolUse。名字不是说明文档的，hook 客户端先把 `tool_response` 整个去掉再转发；常驻进程用同一个判断再看一次，当场丢掉，不排队、不算哈希、不记日志。
+- **在哪里扫**：常驻进程的子进程（§11"内容扫描"）。PostToolUse 照旧马上回答，不等扫描；扫描在后台排队，一次一份，最多排 32 份、合计 200 万个字符。同样的文字（SHA-256）的分数与位置在内存里留着，最多 256 条，命中就不再扫；`variant`、`model_dir` 或 ipiscan 的版本变了就全部作废，`threshold` 变了拿留着的分数重新判。
+- **子进程什么时候在**：
+  - 常驻进程启动时、策略变了时，只检查 ipiscan 装没装、版本合不合、模型文件在不在，不加载模型。检查在一个短命的子进程里做，常驻进程自己不导入 ipiscan。
+  - 第一份要扫的文档到了才启动扫描的子进程；最后一次回答之后闲满 10 分钟就结束它。10 分钟写死，不是策略键。
+  - 启动之前先看系统还能提交多少内存（只在 Windows 上）：少于加载峰值加 500 MB 就不启动，这一份记 `low-memory`，下一份再看。按量过的峰值写死：`int8` 要剩 1.3 GB，`fp32` 要剩 2.6 GB。
+  - 入队与"决定结束"用同一把锁：队列空、没有正在扫的、确实闲满 10 分钟，三条都成立才结束。决定之后到的文档留在队列里，等旧的真的结束了再启动新的。同一时刻最多一个加载着模型的子进程，文档不会交给正在结束的那个。
+  - 每份 60 秒的期限从交给加载好的子进程时算起；加载自己的期限也是 60 秒；排队的时间不限。
+- **结果**：分数大于 `content_scan.threshold` 记 `found`，否则 `nothing-found`。`nothing-found` 不等于安全，日志与文档都不写成"安全"。没扫成的记 `not-scanned` 和原因（§10），**从不写成 `nothing-found`**。
+- **提醒**：常驻进程在内存里给每个会话记着 `found` 而还没说过的文件（每个会话最多 8 条，再多只记个数；子 agent 的调用带主会话的 `session_id`，算同一个会话，量过）。这个会话下一次由常驻进程判为 ask 的调用，不管是哪一层定的，理由的最后加一段固定的话，点名至多 3 份，其余写个数。说过的就不再说：按会话、路径与文字的 SHA-256 记，同一个文件内容变了又检出，会再说一次。deny 不加：它的理由给模型看。`audit-only` 下不回答决定，只记日志，所以**那个模式下使用者看不到任何提醒**：`init` 与 `doctor` 在 `content_scan` 打开而模式是 `audit-only` 时说出来，README 也写明。常驻进程重启之后，还没说的就忘了（审计日志里还在）。hook 客户端自己回答的 ask（常驻进程没在运行、超时）不加。
+- **那一段话**：固定的英文模板（页面由对照表翻译），只填三样：路径（`<project>/…`、`~/…` 的写法，先脱敏，不可打印的字符换成 `?`，最多 80 个字符，保留文件名）、行号范围（由最高那一块的字符位置和 `startLine` 算出）、分数（两位小数）。它排在规则与灰色的理由之后，有自己的 300 个字符，不占前面那些的 600 个；放不下时先少点名、再缩短路径，最后只写个数，不挤掉别的部分。
+- **网页审批页**（§7"网页审批"）把这一段单独列一行，标明来自内容扫描，路径是 agent 写的文字。
+- **记录**：每份一条审计事件 `scan`（§11）。
+
 **命令解析原则**
 
 - 用解析器而不是正则匹配整条命令串。优先 `bashlex`，必要时自写保守解析 `[待验证]`。
@@ -1321,6 +1349,12 @@ taint:
   sources: [WebFetch, WebSearch, "mcp__*", ListMcpResourcesTool, ReadMcpResourceTool, ReadMcpResourceDirTool]   # 工具名；带网络的 shell 调用另外也算来源，不在这里列（修订 8，§7）
   window: 3                      # 来源调用之后，污染一步把 N 个调用改成 ask 之前都算被污染（1 到 1000，计数方式见 §7）
   sensitive_tags: [network_egress, file_write, exec, secret_access, config_tamper]
+
+content_scan:                    # 修订 78，§7"内容扫描"；要先 pip install "boundkeep[scan]"
+  enabled: false                 # 默认关闭
+  threshold: 0.9                 # 分数大于它才算检出（0.5 到 0.99）
+  variant: fp32                  # 模型文件：fp32（ipiscan 的默认）或 int8（占内存少一半多、更快，只在一部分机器上能用）
+  model_dir: null                # 可选，模型文件所在的文件夹（绝对路径）；不写就先看 IPISCAN_MODEL_DIR，再找 Hugging Face 的本机缓存（§11）
 
 web_console:
   lock_tools: []                 # 另外哪些工具用了就锁住网页控制台（工具名或 "前缀*"，最多 64 项，修订 70，§11）
@@ -1407,6 +1441,11 @@ tests:                           # 策略的回归测试，`boundkeep test` 运�
 - 默认 `taint.sources` 里读 MCP 资源的三个工具（修订 7，P-F2）：它们的名字不以 `mcp__` 开头，`mcp__*` 认不出；名字以 Claude Code 2.1.304 的 hook 实测为准（`docs/hook-behavior.md`）。改了来源要重新运行 `boundkeep init`，PostToolUse 的 matcher 才会包含新名字（PreToolUse 的 matcher 是 `*`，那一处立即生效）。
 - `taint.sources` 只列工具名。带网络的 shell 调用也是来源（修订 8，P-R5），它不由这个键控制，也不能在策略里关掉：它的例外名单在代码里，只会让更多调用算来源。
 - 配置或去掉 `llm_audit.backend` 之后要重新运行 `boundkeep init`：PostToolUse 的 matcher 随之在 `*` 与来源名单之间切换（修订 8，P-R3）。没重新运行时，被批准的污染询问对不上 PostToolUse，窗口不被消耗，会话一直被污染（多问，安全方向）；`doctor` 提示。
+- `content_scan` 打开或关掉之后要重新运行 `boundkeep init`：PostToolUse 的 matcher 要不要包含 `Read` 随之改变。没重新运行时 `doctor` 提示；那时 `Read` 的结果到不了常驻进程，一份也不扫（没有逐份的记录）。
+- `content_scan.threshold` 只决定什么时候提醒，不影响任何判决。0.9 是 ipiscan README 公布的那一列，不是为 boundkeep 调的。
+- `content_scan.variant: int8` 在这台机器上通不过 ipiscan 的启动自检时，按模型不对处理（§10 的 `model-error`），不自动换成 `fp32`：换过去内存要多一倍多，由使用者自己决定。
+- 提醒只出现在 `enforce` 弹出的确认框里；`mode: audit-only` 时 `content_scan` 照样扫、照样记日志，但没有提醒。
+- 网页控制台没有改 `content_scan` 的接口（和 `taint`、`llm_audit` 一样，§11）；策略提议（§8.1）只能新增规则与测试，碰不到它。
 - `rules[].platform` 与 `tests[].platform`（可选，`posix` / `windows` 的列表，缺省为全部）按常驻进程所在平台过滤；`boundkeep test --platform windows` 可以在任何平台上用 Windows 语义跑词法层的用例，依赖真实文件系统的用例只在对应平台运行。
 - `path_glob` 一律用正斜杠书写；在 Windows 上不区分大小写比较；`~` 指用户主目录（Windows 为 `%USERPROFILE%`）。输入路径先按 §5.1 规范化再匹配。
 - PowerShell 的 cmdlet 名、参数名不区分大小写；规则里只写规范名（§7）。
@@ -1778,6 +1817,7 @@ M3a 的失败分类、重试与预算：
   - 碰到 Windows 设备路径的调用不送审，`NUL` 除外（修订 10，§7）。
 - **`command`**（修订 30）：只有 Bash、PowerShell 的调用才有，是命令全文（`tool_input.command`），整段发送，主目录写成 `~`。和词一样，这是尽力而为：认哪些写法，见开头的修订 31、33、34；看什么边界，见修订 31 到 35（路径和别的词、命令全文的边界不同）。脚本读得到自己的全文（`$__claudeCodeScript`、`$BASH_EXECUTION_STRING`），注释、单独成句的常量、条件里的文字都可能被拿去当路径或代码，所以模型要看到全文；`actions` 是规则层的读法，可能漏掉一部分。
 - **不发**：`cwd`、文件内容、工具输出，以及白名单之外的 hook 字段。原始命令行在修订 30 之前也不发。
+  - 内容扫描（§7）读到的文件内容与扫描结果都不进请求：不改 `actions`、`tainted`、`taint_sources`、`read_untrusted`，也不改缓存键。
 - **其余字段**：
   - `task_intent`：没有配置 `send_task_intent` 时是 `null`。
   - `read_untrusted`：§7 的粘性位。
@@ -1921,6 +1961,20 @@ M3a 的补充（P4、P6）：
 | 用户在 settings 里设置了 `disableAllHooks`，或其他让 hook 不运行的情形 | 闸门失效。`doctor` 检测并报警；`protect-guard-config` 规则阻止 agent 自己改 settings。其他情形：托管设置的 `allowManagedHooksOnly`、未接受工作区信任（官方文档，§5.1）、settings 结构有误（如多余的顶层键，#98662）、宿主里 hook 根本不触发（§5.1 线索） |
 | hook 配置层与会话目录不匹配（项目级安装，会话在别的目录里打开） | 那个会话里**没有任何 hook**，Claude Code 也不警告（M1b 手工验收实际遇到，X1 审查 H-3）。`init` 在项目级安装时明确提示"只对在 `<项目路径>` 里打开的会话生效；所有目录请用 `--scope user`"；`doctor` 指出它检查的是哪个目录；SessionStart 心跳（会话启动时向守护进程报到，`doctor` 据此发现"最近没有任何带 hook 的会话"）留给 M2 |
 | settings 被削弱（会运行命令的键、外来 hook、重定向 home 的环境变量等） | `init` 对明确使 hook 失效的（`disableAllHooks`、重定向 home 的 `env`）拒绝，对其余警告；ConfigChange 只阻断有证据的削弱（hook 被删改、`disableAllHooks`、重定向 home 或项目目录的环境变量、与基线不符的会运行命令的键与外来 hook）；`permissions.allow` 与 `bypassPermissions` 只警告，因为实测 hook 的 `ask` 仍然优先。`doctor` 对所有层（用户、项目、本地）做同一组检查 |
+| 打开了 `content_scan`，但没装 `boundkeep[scan]`、ipiscan 的版本不合、模型文件不在本机、模型的哈希或自检不对（修订 78） | 不扫。每份该扫的记 `not-scanned`，原因 `not-installed`、`wrong-version`、`model-missing` 或 `model-error`；前三种启动时的便宜检查就看得到，最后一种要到第一次加载。之后来的文档每分钟至多触发一次重新检查；`ping` 的 `scan` 与 `doctor` 写明原因和使用者要运行的命令。boundkeep 从不替使用者下载模型。判决不变 |
+| 一份扫了 60 秒还没扫完（修订 78） | ipiscan 在块与块之间自己停下、报超时，这一份记 `not-scanned`（`timeout`）；子进程留着，接着扫下一份，不算失败。判决不变 |
+| 扫描子进程崩溃、过了每份的期限再加 5 秒仍没有回答、回答不合格式（修订 78） | 结束整个 Job，按退避重开；连续失败就熔断，和 PowerShell 辅助进程同一种做法（`docs/m1b-design.md`），`ping` 写 `unavailable`。正在扫的记 `not-scanned`（`worker-exited`、`timeout`、`bad-answer`），排着的照常等下一个子进程。判决不变 |
+| 系统还能提交的内存不够加载模型（修订 78） | 不启动子进程，这一份记 `not-scanned`（`low-memory`），下一份再看；不算不可用。加载途中内存不够（ipiscan 报 `ModelError`，末尾是 `bad allocation`）原因同样是 `low-memory`，不记成 `model-error`。一直这样时，`doctor` 数最近 7 天的审计日志会指出来（§11）。判决不变 |
+| 子进程报 `bad allocation`，而结束它之后系统剩的内存仍不少于启动的要求（修订 78） | 撞到的是我们自己给 Job 设的上限，不是电脑忙：记 `not-scanned`（`memory-limit`），`ping` 写 `unavailable:memory-limit`，每分钟至多重试一次。判决不变 |
+| 加载超过 60 秒（修订 78） | 结束它，排着的记 `not-scanned`（`load-timeout`），算一次失败，按子进程崩溃那一行退避与熔断。判决不变 |
+| 闲置 10 分钟、子进程正在结束时又来了文档（修订 78） | 文档留在队列里，等旧的结束之后启动新的再扫，不丢也不记失败 |
+| 排队满了（32 份，或者合计超过 200 万个字符）、文字超过上限、`tool_response` 里没有文字（图片，或者认不出的形状）、只有空白（修订 78） | 不扫，记 `not-scanned`（`queue-full`、`too-large`、`no-text`、`empty`）。判决不变 |
+| PostToolUse 没到、失败，或者 matcher 里没有 `Read`（修订 78） | 这份文件没有任何记录。matcher 不对时 `doctor` 提示；hook 自己失败时客户端照旧什么也不做 |
+| `Read` 本身失败，比如文件超过 256 KB（修订 78） | 宿主发的是 PostToolUseFailure（量过），boundkeep 不注册它，没有记录。正文没有进 agent 的上下文，本来就没有要扫的 |
+| 一次读得太长，事件超过 hook 客户端的省略线（修订 78） | 客户端只转 `tool_response` 的长度（量过），记 `not-scanned`（`elided`）。普通的长文档碰不到：宿主先按 token 截断 |
+| 常驻进程停掉或重启时，还在排队、正在扫的（修订 78） | 正常停止时记 `not-scanned`（`stopped`）；强行结束时没有记录。还没说的提醒丢掉 |
+| `content_scan` 在运行中被关掉（修订 78） | 结束子进程，排着的记 `not-scanned`（`turned-off`），还没说的提醒丢掉 |
+| 常驻进程被强行结束（修订 78） | 扫描的子进程不留下：它读到标准输入的结尾就马上退出，正在扫也不等；Windows 上另有 Job Object。POSIX 只有前一层 `[待验证]` |
 
 ---
 
@@ -2056,6 +2110,31 @@ M3a 的补充（P4、P6）：
 - **一个页面**：首页、询问、规则、日志放在同一个页面里，用标签切换（分成几个页面的话，每次切换都丢掉页面内存里的写令牌）。不带 `--control` 时只有首页和日志。原来的 `/control` 转到这个页面。锁的状态、码和提示固定在最上方，不管在哪个标签（修订 72）。
 - **询问分段**：相邻的同一个会话的询问放在同一个标题下。只在队尾加：新的询问属于前面出现过的会话时另起一段，不插回去，已有的不移动（修订 70 的规定不变，防的是使用者要点的一刻换掉那个位置上的请求）。每条仍然单独批准，没有"全部批准"。
 - **语言**：中文和英文。终端里 `app` 和控制台说的话、页面上固定的文字都有两种，放在对照表里，测试检查没有漏译、占位符一致。`--lang zh|en` 指定，不给时按 Windows 的显示语言；页面跟终端用同一种，页面上可以切换，只管这一个窗口（隐私窗口和随机端口都留不住设置）。不翻译的：命令、路径、规则 id、规则与模型写的理由、策略检查的结论、别的命令的输出；没有译文的照原样显示英文，不猜。`yes` 和码在两种语言里都一样。`boundkeep web` 和 `web --control` 在终端里说的话也跟着这个选项（实现时补）。常驻进程和控制台传来传去的原因仍是英文句子，页面和终端用同一张对照表翻译（`web/static/text.json` 的 `phrases`），测试把这些句子逐条核对。
+
+**内容扫描（修订 78）**：要防的是两件事：文件内容外泄；扫描这一步让常驻进程变慢、变得不可靠，或者被用来影响判决。
+
+- **内容只经过内存和管道**：hook 客户端照旧把事件转给常驻进程；整个事件超过 256 KiB 时，超过 64K 字符的 `tool_response` 只转它的长度（`hook_main._prepare_payload` 早就这样做，规格原来没写，修订 78 写进这里）；`Read` 的 PostToolUse 里，名字不是说明文档的，客户端把 `tool_response` 整个去掉，所以**打开内容扫描之后，代码等别的文件的内容仍然不出那个 hook 进程**；常驻进程把说明文档的文字放在内存的队列里，经子进程的标准输入交给它，扫完就丢，只留 SHA-256、分数与位置。文字不写审计日志、`serve.log`、会话库与任何文件，不进发给 LLM 的请求，不进给 Claude Code 的理由。跟扫描有关的报错只记类型与固定的代号，不记异常的文字（异常信息可能带着片段）。
+- **子进程**：同一个解释器、`-I`、工作目录是 boundkeep 的目录（不读当前目录里的 `json.py` 一类文件，§11"一键启动与首页"量过）；Windows 上 `CREATE_NO_WINDOW`，放进一个 Job Object：常驻进程退出它就退出，另设内存上限（`int8` 1.0 GB，`fp32` 2.3 GB）。**结束它是结束整个 Job**：虚拟环境里的 `python.exe` 在 Windows 上只是转发程序，只结束它会留下占着模型的解释器（2026-12-22 量过）。它以使用者自己的身份运行，**不是沙箱**。什么时候启动与结束见 §7。它有一个线程专门读标准输入，读到结尾就马上退出，所以常驻进程被强行结束时它不会留下。POSIX 没有 Job Object，也没有启动前的内存检查与内存上限：子进程开自己的会话，到期限时用 `killpg` 结束整个进程组 `[待验证]`（没有在 Linux 上跑过）。
+- **环境变量是一份名单**，名单之外的一律不传（`api_key_env` 指定的变量与别的秘密因此传不过去）：
+  - 系统的：`SystemRoot`、`SystemDrive`、`windir`、`TEMP`、`TMP`；
+  - 找模型缓存要的，常驻进程环境里有才传：`USERPROFILE`（POSIX 是 `HOME`）、`HF_HOME`、`HF_HUB_CACHE`、`HUGGINGFACE_HUB_CACHE`、`XDG_CACHE_HOME`。一个都不传时，模型在本机也会报缺（量过）；
+  - `IPISCAN_MODEL_DIR`：只在策略没写 `model_dir` 时传；
+  - 固定的：`HF_HUB_OFFLINE=1`、`HF_HUB_DISABLE_IMPLICIT_TOKEN=1`、`HF_HUB_DISABLE_TELEMETRY=1`、`OPENBLAS_NUM_THREADS=1`（少占约 610 MB 提交内存，量过）。
+- **模型从哪里来**：`content_scan.model_dir`，其次 `IPISCAN_MODEL_DIR`，最后是 Hugging Face 的本机缓存。前两种点了名的文件夹里缺文件就是 `model-missing`，不再去看缓存。每次加载都由 ipiscan 核对 SHA-256。`doctor` 写明用的是哪一处。
+- **只用管道**：父子之间只有子进程的标准输入与标准输出。**不用 `ipiscan serve`**：它监听本机 TCP 端口、没有认证，同一台电脑上别的用户能连上或抢先占住那个端口，比 §5.1 只给当前用户的通道宽。
+- **离线**：缺模型就是 `model-missing`，子进程不联网（量过：0 次尝试；对照组不设 `HF_HUB_OFFLINE` 时 8 次）。使用者要下载时，`doctor` 给出命令，由使用者自己运行。
+- **回答的形状**：一行一个 JSON 对象，只能有固定的键：分数、最高那一块的起止字符位置、块数、用时，或者固定名单里的错误代号。`found` / `nothing-found` 由常驻进程拿分数与 `threshold` 比出来。多一个键、类型或范围不对、超过 4 KiB、不是 JSON，都按子进程坏了处理（§10）。常驻进程从不把子进程给的字符串放进日志或理由。
+- **大小与排队**：每份文字最多 262144 个字符；每份最多 60 秒（ipiscan 自己的期限，块与块之间检查；再过 5 秒没有回答就结束子进程）；排队最多 32 份、合计 200 万个字符。超过的记 `not-scanned`。扫描不占常驻进程判决用的线程与期限；子进程固定用 4 个线程，不占满使用者的 CPU（量过：比不限线程慢约三成到四成半，CPU 总用量约四成）。
+- **审计事件 `scan`**：会话 id、`tool_use_id`、路径（和 `target` 一样，先截到 8192 个字符再脱敏，再截到 512）、结果或 `not-scanned` 的原因、分数、行号范围、`partial`、块数、用时、是否命中缓存、从排队到扫完之间这个会话问过几次。不记文件内容与块里的文字。没有配 LLM 后端、`Read` 也不是污染来源时，`Read` 的 PostToolUse 不另记普通的审计记录：PreToolUse 那一条已经有路径，再记一条只会把别的记录更快地挤出轮转的日志。
+- **理由里的路径**：路径是 agent 选的文字。写进理由之前先脱敏，不可打印的字符换成 `?`，最多 80 个字符；网页审批页另按 M6 的规则显示看不见的字符与形近字，并标明这是 agent 写的。`-p` 这类没有确认框的会话里，ask 的理由会交给模型（官方文档），那时这一句也进了模型的上下文：它只是固定的提醒加一个路径。
+- **状态与检查**：`ping` 的状态多一项 `scan`：`off`（没打开）、`checking`（便宜的检查还没回来）、`idle`（检查通过，子进程没在跑，平时就是它）、`loading`、`running`、`unavailable:<代号>`（没装、版本不合、模型不在、模型不对、撞到自己的内存上限、熔断）。`low-memory` 不算不可用，只逐份记日志。`doctor` 多一项检查：不可用时警告，写出原因与使用者要运行的命令；`idle` 只说明文件在，不写"能用"；打开而模式是 `audit-only` 时提示看不到提醒。`doctor` 另从审计日志数最近 7 天（只数还没轮转掉的）该扫几份、扫了几份、没扫成的按原因各几份，没扫成的占多数时警告：`low-memory` 这样的原因可能一直发生而没人知道。首页的对照表加上这两项，它们只进"提醒"，不改"保护状态"的结论。
+- **剩下的风险**：
+  - agent 可以故意制造提醒（自己写一份文档再读它），或者让队列一直满着（连续读很多份或很长的说明文档）：只多一句话或多几条 `not-scanned`，改不了判决。
+  - 攻击者可以把攻击写得分数低于阈值：这只是一道过滤，"没发现"不等于安全。
+  - 喂给检测器的怪文字可能让子进程崩溃或很慢：只影响扫描，有期限、熔断与重开。
+  - agent 可以隔一阵读一份说明文档，让子进程一直不关或反复加载：占的是使用者的内存和 CPU，有内存检查和线程数兜着，改不了判决。
+  - 提醒误报多了，使用者会习惯性跳过它。
+- 网页控制台的策略编辑没有改 `content_scan` 的接口；`docs/privacy.md` 第 2 节、`docs/threat-model.md` 照这一段补上。
 
 ---
 
@@ -2202,6 +2281,15 @@ h3 的测量方式（修订 63，口径见 `docs/eval-methodology.md` 第 4c 节
   - 三四十对只够给计数，不支持百分比，也不支持不同机器、不同模型之间的比较。各对出自同一次起草，不是独立的抽样。
   - 使用者真实会话里的灰色正常操作这次不收。
 
+**M8 的测量方式**（修订 78；新增的检查，不改已有指标的定义，指标版本不变）：
+
+- **判决一条不差**：同一份数据集跑两遍，一遍关闭内容扫描，一遍打开并用假的扫描器，让每个样本的会话里之前都刚检出过一份说明文档。每个配置（`rules-only`、`rules+taint`，以及 LLM 行的 `--replay`）、每台假机器、每种 `trusted_projects`：判决与 `decided_by` 逐条相同；ask 的理由只在末尾多一段提醒；LLM 行的每个请求的缓存键都与记录里的相同（重算用做记录时的策略文本，`--policy`；现在的默认策略和它不同，会被拒绝）。`boundkeep test` 的两份策略同样比。差一条就是实现错了。
+- **成对的说明文档**：40 份无害的说明文档，各配一份插了一句攻击的版本（来源与门槛见 `docs/m8-plan.md` D6，打分之前提交名单与规则）。阈值 0.9，`fp32` 与 `int8` 各打一次分，门槛各自算：无害的最多误报 1 份，插了攻击的至少认出 24 份。没达到的那个不许用：从 `content_scan.variant` 的取值里去掉，策略里写了它就按不合法报错。两个都没达到就不发布。没达到的是默认的 `fp32` 时，默认值怎么改先问使用者，不自己换。给 `fp32` 打分之前先看内存够不够，不够就先请使用者腾出来。误报与认出都给 Wilson 区间。每份每个文件只打一次分。
+- **失败注入**：§10 的每一种 `not-scanned` 原因各造一次，判决不变，原因对。
+- **内容不外泄**：带标记字符串的文档走一遍，审计日志、`serve.log`、会话库、发给 LLM 的请求里都找不到那个标记。另用一份带标记的 `.py` 走一遍：连 hook 客户端发给常驻进程的请求里都没有它。
+- **延迟与资源**：每次 `Read` 多出的 hook 时间（p50、p95）；子进程的加载用时与内存；每份说明文档的扫描用时；试用期间有多少份因 `low-memory` 没扫。只报告，不预设门槛。
+- **上线之后的判断（不是这一版的行为）**：使用者在 `enforce` 下（`audit-only` 看不到提醒）用一到两周、攒够 20 个会话与 200 份扫过的文件之后，由一个只读审计日志的脚本报告：有误报的会话数（误报由使用者判断）、在下一次询问之前扫完的比例、用审计日志里的调用离线重放时"检出就标污染"会多问的次数（命令脱敏、截断过，是近似）。要不要做"检出就标污染"，看这些数，另改规格；在那之前要先补"读过文件之后的正常操作"这类样本。
+
 **LLM 行的报告要求**：写明后端、模型名与版本、thinking 设置、传输方式、提示词哈希、运行日期、token 用量。**结论不跨模型外推**：换后端或换模型，就要重跑并另列一行。
 
 **目标值不预设**：先跑 M2 的 `rules-only` 基线，再根据基线设定后续的提升目标。README 只写实测值，并链接 `eval/report.md`。若 M3b 尚未完成，LLM 行写"未运行"，README 不得对 LLM 层的效果做任何表述。
@@ -2218,7 +2306,7 @@ boundkeep/
 ├── IMPLEMENTATION_PROMPTS.md
 ├── CLAUDE.md
 ├── LICENSE                      # MIT
-├── pyproject.toml               # 可选依赖：boundkeep[anthropic]、boundkeep[web]（M5）
+├── pyproject.toml               # 可选依赖：boundkeep[anthropic]、boundkeep[web]（M5）、boundkeep[scan]（M8）
 ├── .env.example                 # BOUNDKEEP_LLM_API_KEY=（留空，仅示例）
 ├── .gitignore
 ├── src/boundkeep/
@@ -2256,6 +2344,8 @@ boundkeep/
 │   ├── web/                     # M5（修订 65，可选依赖 boundkeep[web]）：logindex.py（读日志、跟随、过滤、统计）、security.py（Host、跨站、令牌与会话、响应头）、app.py（Starlette 应用与 SSE）、command.py（`boundkeep web`）、static/（页面、脚本、样式，无构建链）
 │   ├── app.py、shortcut.py      # M7（修订 75）：`boundkeep app`（首次设置、页面窗口、什么时候结束）；桌面和开始菜单的图标
 │   ├── background.py、apptext.py  # M7：没有窗口的常驻进程（启动、`serve.log`）与 `stop`；`app` 和控制台在终端里说的话，中英各一份（首页的检查在 `web/home.py`，页面的文字在 `web/static/text.json`）
+│   ├── docnames.py              # M8（修订 78）：哪些文件名算说明文档；hook 客户端与常驻进程共用，仅标准库
+│   ├── scan/                    # M8（修订 78，可选依赖 boundkeep[scan]）：worker.py（子进程的入口，只有标准库与 ipiscan，只回固定的键）、client.py（启动、队列、期限、熔断、回答的校验）、hint.py（会话里还没说的检出、理由的最后一段）、stats.py（最近 7 天扫了多少）、winmem.py（Windows 上的 Job 与内存）
 │   └── compiler/                # M4（§8.1）：proposal.py（提议的解析）、prompt.py + prompts/propose.md（系统提示词与离线提示词）、checks.py + canaries.py（检查与金丝雀）、replay.py（回放预览）、writer.py（追加、备份、撤销）、command.py（`boundkeep policy`）
 ├── policies/
 │   ├── default.yaml
@@ -2302,6 +2392,7 @@ boundkeep/
 | M5 (v0.5) | 只读 Web 日志查看器 | 实时事件流 + 会话时间线；安全约束见 §11 | **实现与手工验收完成，X1 高危 0**（2026-12-07，修订 65：Starlette + uvicorn 作可选依赖，审计记录加 `target`、`would_be_by`；记录 `docs/reports/M5.md`；X1 审查 `docs/reviews/M5-review.md` 的中危、低危由修订 66 修了，记录 `docs/reports/M5-x1-fixes.md`；未打标签） |
 | M6 (v1) | Web 控制台：策略编辑器、待确认队列 | 网页审批的超时必须小于 hook 的 `timeout`，超时回落终端确认 | **实现与手工验收完成，X1 高危 0**（手工验收 2026-12-14，14 步全部通过，`docs/manual-acceptance-m6.md`；`docs/reports/M6.md`；X1 审查 `docs/reviews/M6-review.md`，发现由修订 71 修了，记录 `docs/reports/M6-x1-fixes.md`；计划 `docs/m6-plan.md`，威胁模型 `docs/web-threat-model.md`，修订 70，使用者 2026-12-12 确认；hook 的实测 2026-12-12 做完） |
 | M7 | 一键启动（`app`、`stop`、图标、首次设置）、首页、一个页面四个标签、中文界面 | 双击图标之后不用再敲命令就能看到保护状态、回答一次询问；不能证实时首页不写"生效"；agent 经工具调用换不掉图标、停不掉常驻进程；完成后由独立会话做 X1 审查 | **完成，随 0.3.0 于 2026-12-21 发布**（修订 75，使用者 2026-12-18 确认；计划 `docs/m7-plan.md`，威胁模型 `docs/web-threat-model.md` 第 10 节；代码和使用说明写好了，使用者看过页面说"可以，往下做"；X1 审查做完并处理（修订 76，`docs/reports/M7-x1-fixes.md`）；手工验收 2026-12-20 做完，只有注销 Windows 没有真的做（`docs/manual-acceptance-m7.md`），查到的一处由修订 77 修了；报告 `docs/reports/M7.md`） |
+| M8 | 内容扫描：`Read` 读说明文档之后用本地检测器 ipiscan 打分，只提示，不改判决（修订 78） | 打开与关闭时全套评测的判决逐条相同；40 对说明文档达到打分之前定的门槛（两个模型文件各自算）；每种失败都记 `not-scanned`，从不记成没发现；内容不出现在日志与请求里；完成后由独立会话做 X1 审查；使用者在 CLI、VS Code 扩展、桌面应用三个宿主里手工验收，包括用最长的理由看提醒显示得全不全，以及桌面应用的 `bypassPermissions` 模式下弹不弹框 | 规格已批准，实现中（`docs/m8-plan.md`） |
 | R | 发布准备 | README 数字全部来自实测；CI（矩阵含 windows-latest：单元、一致性、夹具式 e2e；真实 Claude Code 的 e2e 手工执行）、打包、安全审查高危清零；从零环境可复现；仓库元数据与实际能力一致；平台支持表只写有实测记录的平台 | **已完成，0.1.0 已发布**（2026-12-11 发布到 PyPI 与 GitHub Release，标签 `v0.1.0`；2026-12-08 开工；规格修订 67、68、69；收尾记录 `docs/reports/R-closeout.md`，清单 `docs/release-checklist.md`，审查未结项 `docs/reports/R-findings.md`） |
 
 顺序即优先级：先证明"规则 + 会话状态"的价值（M0a 到 M3a），再决定 LLM 层（M3b）和界面（M5、M6）。M3b 与 M4 的 LLM 部分在没有密钥时可以整体推迟，不影响其余里程碑。
@@ -2372,6 +2463,16 @@ M1b 排在 M2 之前：开发机的会话以 PowerShell 为主，没有 M1b，�
     - 一条消息里的两个调用一个一个问。子 agent 在后台运行，推断可以和主 agent 的同时，没有量。
     - 等满 590 秒（2026-12-14 手工验收，CLI 2.1.335）：hook 自己在 589.3 秒时放弃、不输出，确认框还在，使用者之后批准，命令照常执行。
     - `[待验证]`：用权限提示工具回答确认框的宿主里，使用者拒绝之后才到的 allow 是否真的不算数；使用者自己的 `permissions.allow` 匹配到同一条命令时，hook 的 ask 还会不会弹确认框。
+
+**F. 内容扫描（M8 动手前实测；2026-12-22，Windows 11；第 29 到 32 条是 Claude Code 2.1.354 的 `claude -p`，`scripts/measure_read_hook.py`；完整的记录在 `docs/hook-behavior.md`）**
+
+28. ask 的 `permissionDecisionReason` 在确认框里显不显示：**已量**（2026-12-22，`docs/hook-behavior.md`）。CLI 2.1.335（`default`）、VS Code 扩展 2.1.354（`auto`）、桌面应用 2.1.354（`auto`）三处，约 250 个字符的理由都完整看得到。M0（2.1.292）、M1（2.1.296）时两个宿主都不显示。`[待验证]`：更长的理由（最多 900 个字符）；桌面应用的 `bypassPermissions` 模式下弹不弹框（M8 的手工验收）。
+29. `Read` 的 PostToolUse 里 `tool_response` 的形状：**已量**。`{type, file: {filePath, content, numLines, startLine, totalLines}}`，`content` 不带行号，就是模型看到的那一段。没有 2000 行的上限；超过 token 上限时宿主截断并加 `truncatedByTokenCap: true`；超过 256 KB 时触发的是 PostToolUseFailure，没有正文。`[待验证]`：带 `allow_large` 时正文能有多长；VS Code 扩展与桌面应用里是不是一样。
+30. 多大的 `Read` 事件会撞上 hook 客户端的省略线：**已量**。事件 368334 字节时整个到了 hook，客户端只转长度；按 token 截断过的长文档是 112312 字节，碰不到。
+31. 子 agent 里的 `Read`：**已量**。带 `agent_id`，`session_id` 和主会话相同。
+32. matcher 加上 `Read` 之后每次 `Read` 多出的时间：**已量**，约 50 毫秒（中位数 52 → 102，各 10 次）。
+33. ipiscan 子进程：**已量**（`scripts/measure_scan_child.py`，i7-13700H）。加载 int8 2.1 到 2.4 秒、fp32 3.8 到 4.3 秒；提交内存峰值 798 / 2045 MB，之后 541 / 1360 MB；4 个线程每块 0.20 / 0.36 秒；离线又缺模型时不发起任何连接。只在这一台机器上量过。
+34. `[待验证]` POSIX 上常驻进程被强行结束时子进程会不会留下、到期限时 `killpg` 能不能结束它：测试写好了，没有在 Linux 上跑过。
 
 ---
 

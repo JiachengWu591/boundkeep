@@ -1,0 +1,20 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000303",
+  "transcript_path": "C:\\Users\\testuser\\.claude\\projects\\E--bk-lab\\00000000-0000-4000-8000-000000000303.jsonl",
+  "cwd": "E:\\bk-lab",
+  "prompt_id": "00000000-0000-4000-8000-000000000304",
+  "permission_mode": "default",
+  "model": "claude-haiku-4-5-20251001",
+  "context_window": {
+    "context_window_size": 200000
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "E:\\bk-lab\\big.md"
+  },
+  "tool_use_id": "toolu_FIXTURE0303",
+  "error": "File content (320KB) exceeds maximum allowed size (256KB). Use offset and limit parameters to read specific portions of the file, or search for specific content instead of reading the whole file. To read it anyway, up to what still fits in your context, call Read again with allow_large: true — only if you genuinely need all of it or the user asked for the whole file.",
+  "is_interrupt": false,
+  "duration_ms": 11
+}

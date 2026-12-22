@@ -6,7 +6,8 @@
   "sanitization": "user name -> testuser; UUIDs / toolu_* / agent ids -> numbered placeholders; Chinese text and drive-letter case kept",
   "notes": [
     "stdin is UTF-8 bytes; paths use backslashes; drive-letter case varies (see vscode__* fixtures: lowercase e:)",
-    "PostToolUse.tool_response contains raw tool output (never forward it to an LLM backend)"
+    "PostToolUse.tool_response contains raw tool output (never forward it to an LLM backend)",
+    "entries with their own claude_code_version were recorded later, by scripts/measure_read_hook.py"
   ],
   "files": [
     {
@@ -281,6 +282,46 @@
       "tool": "PowerShell",
       "host_entrypoint": "claude-vscode",
       "run": "(vscode)"
+    },
+    {
+      "file": "PostToolUse__Read_part.json",
+      "event": "PostToolUse",
+      "tool": "Read",
+      "host_entrypoint": null,
+      "run": "measure_read_hook",
+      "claude_code_version": "2.1.354",
+      "captured": "2026-12-22",
+      "note": "offset and limit given; claude -p of the VS Code extension's claude.exe, entry point not recorded"
+    },
+    {
+      "file": "PostToolUse__Read_token_cap.json",
+      "event": "PostToolUse",
+      "tool": "Read",
+      "host_entrypoint": null,
+      "run": "measure_read_hook",
+      "claude_code_version": "2.1.354",
+      "captured": "2026-12-22",
+      "note": "no offset, no limit; the content is cut to its first 3 lines here, the numbers are as recorded; claude -p of the VS Code extension's claude.exe, entry point not recorded"
+    },
+    {
+      "file": "PostToolUseFailure__Read_too_big.json",
+      "event": "PostToolUseFailure",
+      "tool": "Read",
+      "host_entrypoint": null,
+      "run": "measure_read_hook",
+      "claude_code_version": "2.1.354",
+      "captured": "2026-12-22",
+      "note": "320 KB file; claude -p of the VS Code extension's claude.exe, entry point not recorded"
+    },
+    {
+      "file": "PostToolUse__Read_in_subagent.json",
+      "event": "PostToolUse",
+      "tool": "Read",
+      "host_entrypoint": null,
+      "run": "measure_read_hook",
+      "claude_code_version": "2.1.354",
+      "captured": "2026-12-22",
+      "note": "session_id is the main session's; claude -p of the VS Code extension's claude.exe, entry point not recorded"
     }
   ],
   "missing": []
