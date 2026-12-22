@@ -14,14 +14,22 @@
 Set-Location E:\boundkeep\boundkeep
 ```
 
-建一个单独的 Python 环境，装上 boundkeep 和 ipiscan：
+建一个单独的 Python 环境：
 
 ```powershell
 uv venv --python 3.12 E:\bk-lab-m8\venv
 ```
 
+装 ipiscan（从 ipi-guard 目录里那份已经构建好的包和它的缓存装，不联网）：
+
 ```powershell
-uv pip install --offline --python E:\bk-lab-m8\venv\Scripts\python.exe "E:\boundkeep\boundkeep[scan]"
+uv pip install --offline --link-mode copy --cache-dir E:\ipi-guard\_cache\uv --python E:\bk-lab-m8\venv\Scripts\python.exe E:\ipi-guard\ipi-guard\dist\ipiscan-0.1.0-py3-none-any.whl
+```
+
+装 boundkeep：
+
+```powershell
+uv pip install --offline --python E:\bk-lab-m8\venv\Scripts\python.exe E:\boundkeep\boundkeep
 ```
 
 建实验项目和它自己的策略：
