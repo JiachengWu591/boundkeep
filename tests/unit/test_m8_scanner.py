@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -204,6 +204,20 @@ def test_after_ten_idle_minutes_the_child_ends_and_the_next_document_starts_one(
     assert rig.scan("score 0.6")[0].result == NOTHING_FOUND
     assert len(rig.starts()) == 2
     assert client.Times().idle == 600
+
+
+def test_the_wait_for_an_answer_ends_by_itself(rig: Rig) -> None:
+    """The timer that ends a child is the first way out; a child whose pipe stays open although it
+    was ended (something else holds the other end) is the reason for the second."""
+
+    class Open:
+        lines: ClassVar[list[bytes]] = []
+        ended = False
+
+    began = time.monotonic()
+    with pytest.raises(client._Late):
+        rig.scanner._line(Open(), rig.scanner._clock() + 0.2)  # type: ignore[arg-type]
+    assert time.monotonic() - began < 2
 
 
 def test_the_ten_minutes_begin_again_with_every_document(make: Callable[..., Rig]) -> None:
