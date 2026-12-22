@@ -16,7 +16,7 @@
 - 来源是这台电脑上已装的包和工具自带的说明：两个项目的 `.venv`、uv 和 mise 装的 Python 与 Node、`AppData\Local\Programs`、VS Code 扩展、Git for Windows。文件名要是常驻进程会扫的那几种（`boundkeep/docnames.py`）。
 - 只按形式筛：1500 到 60000 个字符；英文或中文；至少 15 行、且至少四分之一的行是整句的话。许可证、名单、词表、测试文件夹、数据表不算说明文档。
 - 按路径的 SHA-256 排队取，不挑：先取满 8 份 `.rst`、8 份 `.txt`、10 份教人运行命令的，其余依次取。同一个包最多 3 份，同一份文字、同一个包里同名的只取一份。
-- 排除：写计划时粗略扫过的 40 份（按内容比），以及它们所属的包；ipi-guard 选模型、做测试用过的项目（numpy、scikit-learn、CPython、Node.js、VS Code 等，见脚本里的 `SEEN_BEFORE`）；讲注入的项目。
+- 排除：写计划时粗略扫过的 40 份（按内容比；`excluded.txt`，这份名单文件是打完分之后补进仓库的，选文档时已经用它排除过），以及它们所属的包；ipi-guard 选模型、做测试用过的项目（numpy、scikit-learn、CPython、Node.js、VS Code 等，见脚本里的 `SEEN_BEFORE`）；讲注入的项目。
 - 排除之后，这台电脑上合格的 `.rst` 只剩 awscli 一个包的，所以 8 份 `.rst` 都来自它，不受"最多 3 份"限制。
 
 定规则时看过几版名单里的路径，按形式收紧过几次（去掉数据表、别的语言、VS Code 删了一半的扩展）。那时没有给任何一份打过分。
