@@ -171,10 +171,10 @@ When the agent has read a documentation file with its `Read` tool (`.md`, `.rst`
 
 > ipiscan: this session read `<project>/docs/setup.md` (lines 12-30, score 0.97), which may contain instructions aimed at an AI. It can be wrong.
 
-That is all it does. **The result of a scan changes no decision**: nothing is asked or denied because of it. A scan does use the CPU, so it runs slowly in the background; in a very large project a command that would be denied can still become a question while a long document is scanned. It never becomes an approval. It is off by default. To turn it on:
+That is all it does. **The result of a scan changes no decision**: nothing is asked or denied because of it. A scan does use the CPU, so it stands still for the moment in which boundkeep judges a command, and then goes on. While something else keeps the computer busy, a command that would be denied in a very large project can become a question. It never becomes an approval. It is off by default. To turn it on:
 
 1. `pip install "boundkeep[scan]"`, into the same Python as boundkeep.
-2. `echo hello | ipiscan scan --variant fp32 -` fetches the model once (1230 MB, from Hugging Face). boundkeep itself never downloads anything. Run it in your home folder, **not in a project folder**: in `cmd`, an `ipiscan.bat` that lies in the current folder runs before the real program. The full path is always right: `python -P -c "import sysconfig; print(sysconfig.get_path('scripts'))"`, with the Python that has boundkeep, prints the folder `ipiscan` is in. Once the scan is turned on, `boundkeep doctor` prints the command with its full path when the model is missing.
+2. `echo hello | ipiscan scan --variant fp32 -` fetches the model once (1230 MB, from Hugging Face). boundkeep itself never downloads anything. Run it in your home folder, **not in a project folder**: in `cmd`, an `ipiscan.bat` that lies in the current folder runs before the real program. The full path is always right: `(Get-Command ipiscan).Source` prints it in PowerShell and does not look in the current folder. It finds nothing after an installation with `pipx` or `uv tool`. Then do steps 3 and 4 first: `boundkeep doctor` prints the command with its full path when the model is missing.
 3. Add this at the end of `~/.boundkeep/policy.yaml`:
 
 ```yaml
@@ -189,7 +189,8 @@ While the model is loaded it needs about 2 GB of memory; it is loaded for the fi
 What to know before you rely on it:
 
 - **No hint does not mean that a document is safe.** The detector misses attacks, and a document may not have been scanned at all (too little memory, too long, still waiting). The log says which were.
-- It scans in the background, so the hint can come one question late. A long document takes a minute or two.
+- It scans in the background, so the hint can come one question late. A long document can take a minute, and longer while commands keep coming one after the other.
+- With several finds the hint names up to three: the one that was found first and the ones with the highest scores. These need not be the most important ones; `boundkeep log` lists all of them.
 - Source files, web pages and everything that is read another way (`cat`, `Grep`, `@` files) are not scanned.
 - In `audit-only` mode there is no question to add it to: a find is only in `boundkeep log`.
 - The text stays on your computer, in memory only. It is never written to a file and never sent to the LLM backend. See `docs/privacy.md`.

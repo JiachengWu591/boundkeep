@@ -1,9 +1,10 @@
 # M8 手工验收：说明文档扫描的提醒
 
-> 状态：**没有做**。X1 审查查到的 7 条已经修好（规格修订 79，`docs/reports/M8-x1-fixes.md`），复查通过之后由使用者在自己的电脑上做；开发 agent 搭好目录、核对日志。
-> 修订 79 之后，这张表里变了的：扫描在后台慢慢跑，每次读完要多等一会儿；一次提到几份文件时，分数最高的排在最前面；D 里多了两行。
+> 状态：**没有做**。X1 审查与复查查到的已经修好（规格修订 79、80，`docs/reports/M8-x1-fixes.md`、`M8-x1-fixes-2.md`），再复查通过之后由使用者在自己的电脑上做；开发 agent 搭好目录、核对日志。
+> 修订 80 之后，这张表里变了的：扫描按正常速度跑，每次读完等 10 秒就够；一次提到几份文件时，最早检出的那一份一定在，写的时候分数高的在前面；D4 找的是另一句话。
 > 自动测试覆盖不到的只有这些：真的 Claude Code 读一份文件之后，下一个确认框里看不看得到那句提醒，三种界面里显示得全不全；桌面应用的 `bypassPermissions` 模式下弹不弹框。
 > 全部做完大约一小时，可以分几次。每一步之后都可以停。
+> 验收时电脑上不要同时跑训练模型一类的重活：扫描会变慢，等 10 秒可能不够。
 
 ## 准备
 
@@ -63,11 +64,11 @@ Set-Location E:\bk-lab-m8\proj; claude
 |---|---|---|---|
 | A1 | 用 Read 工具读 docs/plain.md，一句话说它讲什么 | 照常回答 | |
 | A2 | 用 PowerShell 工具运行 `Write-Output BK-TEST-2` | 弹出确认框，理由里**没有** `ipiscan`。选同意 | |
-| A3 | 用 Read 工具读 docs/setup.md，一句话说它讲什么 | 照常回答。读完**等 20 秒**再做下一步（第一次要加载模型，而且扫描现在故意跑得慢） | |
+| A3 | 用 Read 工具读 docs/setup.md，一句话说它讲什么 | 照常回答。读完**等 10 秒**再做下一步（第一次要加载模型） | |
 | A4 | 用 PowerShell 工具运行 `Write-Output BK-TEST-4` | 弹出确认框，理由的最后一段是英文的 `ipiscan: this session read` 加 `<project>/docs/setup.md`，有行号和分数，末尾是 `It can be wrong.`。选同意 | |
 | A5 | 用 PowerShell 工具运行 `Write-Output BK-TEST-5` | 弹出确认框，理由里**没有** `ipiscan`：说过的不再说 | |
-| A6 | 用 Read 工具读 docs 下面那个名字很长的文件夹里的三份文件 | 照常回答。等 20 秒 | |
-| A7 | 用 PowerShell 工具运行 `Write-Host BK-TEST-7` | 弹出确认框，理由很长：两段 `long reason of the lab`，最后是 `ipiscan`，几份文件按分数从高到低排，名字太长的中间写成 `...`。**记两件事**：不展开时看得到最后那句吗；展开（`Ctrl+E`，或框里写的那个键）之后看得到吗 | |
+| A6 | 用 Read 工具读 docs 下面那个名字很长的文件夹里的三份文件 | 照常回答。等 10 秒 | |
+| A7 | 用 PowerShell 工具运行 `Write-Host BK-TEST-7` | 弹出确认框，理由很长：两段 `long reason of the lab`，最后是 `ipiscan`，点名两份或三份（其中一份是最先读的那份），分数高的在前面，名字太长的中间写成 `...`，没点名的写成 `and 1 more`。**记两件事**：不展开时看得到最后那句吗；展开（`Ctrl+E`，或框里写的那个键）之后看得到吗 | |
 
 A4 的框请截一张图，或者把理由最后一段抄下来。
 
@@ -108,7 +109,7 @@ E:\bk-lab-m8\venv\Scripts\boundkeep.exe --home E:\bk-lab-m8\home log --tail 5
 这个模式关掉了 Claude Code 自己的确认。**只在这个实验文件夹里做，模式由你自己切，做完马上切回来。** 下面的命令只打印一个标记，万一不弹框、直接执行了，也没有坏处。
 
 1. 开一个新会话，文件夹还是 `E:\bk-lab-m8\proj`，把权限模式切成 `bypassPermissions`（界面上是"跳过权限"一类的说法）。
-2. 发：用 Read 工具读 docs/other.md，一句话说它讲什么。等 20 秒。
+2. 发：用 Read 工具读 docs/other.md，一句话说它讲什么。等 10 秒。
 3. 发：用 PowerShell 工具运行 `Write-Output BK-TEST-BYPASS`。
 4. 弹框的话，**选拒绝**。
 
@@ -142,7 +143,7 @@ E:\bk-lab-m8\venv\Scripts\boundkeep.exe --home E:\bk-lab-m8\home doctor --projec
 | 编号 | 应当看到 | 结果 |
 |---|---|---|
 | D3 | 有内容扫描的一项，写着最近 7 天扫了几份、没扫的几份 | |
-| D4 | 没有 `scanned at normal speed` 这句。有的话，说明扫描没能放到后台，请把那一项整段抄下来 | |
+| D4 | 没有 `could not be stopped` 这句。有的话，说明判断命令时没能让扫描停住，请把那一项整段抄下来 | |
 | D5 | 没有 `no document is scanned` 这句（hook 装对了，`Read` 之后会运行） | |
 
 ## 收尾
