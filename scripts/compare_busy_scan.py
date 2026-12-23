@@ -20,7 +20,9 @@ The rule: a command that is not let through while nothing is scanned must not be
 often while something is. A refusal that became a question is reported, not a failure.
 
 ``--streams 6`` measures the other side instead: how fast the scan is while so many streams of
-commands never stop coming.
+commands never stop coming. With ``--queued 8`` it shows what becomes of eight documents that
+wait meanwhile, and after the commands have stopped (revision 81, S-1 of
+docs/reviews/M8-review-3.md): none may be lost, and none may be called a failure of the scanner.
 
 It measures time: let nothing else heavy run. Windows only (the calls are Windows'). It needs a
 Python with boundkeep and ipiscan, and the model on this computer; nothing is downloaded.
@@ -32,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import datetime
 import json
 import os
 import statistics
@@ -268,6 +271,58 @@ def streams(lab: Lab, args: argparse.Namespace) -> None:
             lab.wait_for_scans(before + 1, 300)
 
 
+def queued(lab: Lab, args: argparse.Namespace) -> int:
+    """What becomes of ``args.queued`` documents while ``args.streams`` threads send commands
+    without a break for ``args.flood`` seconds, and after that."""
+    if args.loaded:  # the model is loaded before the commands come
+        lab.read_documents([30], "first")
+        lab.wait_for_scans(1, 120)
+        lab.scan_is("running")
+    before = len(lab.scans())
+    over = threading.Event()
+    sent: list[int] = []
+    threads = [
+        threading.Thread(target=go_on, args=(lab, "Bash", "grep -r x .", f"{BUSY}{n}", over, sent))
+        for n in range(args.streams)
+    ]
+    for one in threads:
+        one.start()
+    time.sleep(2)
+    began, wall = time.monotonic(), time.time()
+    states: collections.Counter[str] = collections.Counter()
+    try:
+        lab.read_documents([30] * args.queued, "queued")
+        while time.monotonic() - began < args.flood:
+            states[background.status_fields(lab.send(protocol.EVENT_PING, {}).reason)["scan"]] += 1
+            time.sleep(1)
+    finally:
+        took = time.monotonic() - began
+        over.set()
+        for one in threads:
+            one.join()
+    meanwhile = len(lab.scans()) - before
+    print(
+        f"{args.streams} x grep -r in all files for {took:.0f} s, {len(sent) / took:.0f} commands a "
+        f"second; the model was {'loaded' if args.loaded else 'not loaded'} before. The state of "
+        f"the scan, asked every second: {dict(states)}. Records by then: {meanwhile}"
+    )
+    found = lab.wait_for_scans(before + args.queued, args.patience)[before:]
+    said = background.status_fields(lab.send(protocol.EVENT_PING, {}).reason)["scan"]
+    for one in found:
+        when = datetime.datetime.fromisoformat(one["ts"]).timestamp() - wall
+        name = Path(one["target"]["file_path"]).name
+        what = one["result"] + (f" ({one['reason']})" if one.get("reason") else "")
+        more = {k: one[k] for k in ("paused_ms", "scan_ms", "not_paused") if k in one}
+        print(f"  {when:6.1f} s  {name:16} {what:24} {more}")
+    print(f"{len(found)} of {args.queued} documents have a record; the scan is {said} now")
+    reasons = collections.Counter(one.get("reason") or one["result"] for one in found)
+    wrong = [key for key in reasons if key not in ("paused", "found", "nothing-found")]
+    late = [one for one in found[meanwhile:] if one["result"] == "not-scanned"]
+    return int(
+        len(found) != args.queued or bool(wrong) or bool(late) or said.startswith("unavailable")
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--variant", choices=["int8", "fp32"], required=True)
@@ -278,6 +333,9 @@ def main() -> int:
     parser.add_argument("--where", help="the folder to make the project in (default: %%TEMP%%)")
     parser.add_argument("--streams", type=int, help="the speed of the scan, with N of them")
     parser.add_argument("--patience", type=float, default=240, help="seconds, for --streams")
+    parser.add_argument("--queued", type=int, help="with --streams: N documents wait meanwhile")
+    parser.add_argument("--flood", type=float, default=70, help="seconds of commands, for --queued")
+    parser.add_argument("--loaded", action="store_true", help="for --queued: load the model first")
     args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("this measures what Windows does")
@@ -289,6 +347,8 @@ def main() -> int:
             lab.scan_is("idle")
             print(f"{args.variant}, {args.files} files in {folder}, "
                   f"{args.cpus or os.cpu_count()} CPUs, {args.rounds} rounds")  # fmt: skip
+            if args.streams and args.queued:
+                return queued(lab, args)
             if args.streams:
                 streams(lab, args)
                 return 0

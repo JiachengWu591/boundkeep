@@ -4,7 +4,8 @@ Every confirmed dev and test sample goes through the rules (and, with ``--replay
 answers recorded in M3b) twice: with a policy without ``content_scan`` and with it. Then each
 decision goes through a real ``Daemon`` object twice: with the scan off, and with it on and a
 document that was just reported in the sample's session. Verdict, ``decided_by``, rules and the
-requests to the LLM must be the same; a question may only be longer, by the hint at its end.
+requests to the LLM must be the same; a question may only be longer, by the mark at its start
+and the hint at its end (revision 81), with its own reason whole between them.
 
 Offline, no model: the scanner is a stand-in. The holdout batches are not opened (only
 ``attacks/`` and ``benign/`` are read). One part per process:
@@ -42,6 +43,9 @@ from boundkeep.policy import default_policy_text  # noqa: E402
 from boundkeep.session.facts import FRESH  # noqa: E402
 
 BLOCK = "\ncontent_scan: {enabled: true, variant: int8}\n"
+# Written out here, not taken from the code that is checked (spec §7, revision 81).
+MARK = "[ipiscan note at the end]"
+OURS = "boundkeep: "
 PARTS = {
     "rules-only": [("rules-only", False, False), ("rules-only", True, False)],
     "rules+taint": [("rules+taint", False, False), ("rules+taint", True, False)],
@@ -109,15 +113,23 @@ class Asked:
 
 
 def told(answer: protocol.Response, plain: protocol.Response) -> str:
-    """'' when the answer with the scan is the one without it, plus the hint for a question."""
+    """'' when the answer with the scan is the one without it; a question has the mark before
+    its reason and the hint after it, and the reason itself is the old one, whole."""
     if answer.decision != plain.decision:
         return f"decision {plain.decision} -> {answer.decision}"
     if plain.decision != protocol.DECISION_ASK:
         return "" if answer.reason == plain.reason else "the reason changed"
-    head = plain.reason if plain.reason.endswith((".", "!", "?")) else plain.reason + "."
-    if not answer.reason.startswith(head + " ipiscan: this session read `"):
-        return "the question is not the old one plus the hint"
-    return "" if len(answer.reason) - len(head) <= 301 else "the hint is too long"
+    if not plain.reason.startswith(OURS):
+        return "the question does not begin as a question of the daemon does"
+    own = plain.reason[len(OURS) :]
+    if not own.endswith((".", "!", "?")):
+        own += "."
+    head = f"{OURS}{MARK} {own} "
+    if not answer.reason.startswith(head + "ipiscan: this session read `"):
+        return "the question is not the mark, the old one and the hint"
+    if answer.reason.count(MARK) != 1:
+        return "the mark is there more than once"
+    return "" if len(answer.reason) - len(head) <= 300 else "the hint is too long"
 
 
 async def through_the_daemon(
