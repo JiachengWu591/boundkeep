@@ -212,7 +212,7 @@ def test_the_wait_for_an_answer_ends_by_itself(rig: Rig) -> None:
 
     class Open:
         lines: ClassVar[list[bytes]] = []
-        ended = False
+        ended = talked = False
 
     began = time.monotonic()
     with pytest.raises(client._Late):
@@ -279,7 +279,7 @@ def test_the_interpreter_is_in_the_job_with_its_limit(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``python.exe`` of a virtual environment only starts the interpreter; both must end."""
-    added: list[int] = []
+    added: list[int] = []  # only what was started: the child has no say in it (review MS-7)
     real = winmem.LimitedJob.add
 
     def add(self: winmem.LimitedJob, pid: int) -> None:
@@ -292,7 +292,8 @@ def test_the_interpreter_is_in_the_job_with_its_limit(
     child = rig.scanner._child
     assert child is not None
     assert child._job is not None
-    assert added[-2:] == [child._proc.pid, pid]  # by its own number: no matter who was faster
+    assert added[-1] == child._proc.pid
+    assert len(added) == 2  # the check, and this one
     assert alive(pid)
     monkeypatch.setattr(child._proc, "kill", lambda: None)  # the job alone must be enough
     child.kill()
@@ -311,13 +312,14 @@ def test_the_job_limits_memory(tmp_path: Path) -> None:
     for limit in (200 << 20, 600 << 20):
         proc = subprocess.Popen(
             [sys.executable, "-I", "-c", code],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=winmem.CREATE_SUSPENDED,
         )  # fmt: skip
         assert proc.stdout is not None
         assert proc.stdin is not None
         job = winmem.LimitedJob(limit)
         job.add(proc.pid)
-        job.add(int(proc.stdout.readline()))
+        winmem.resume(proc.pid)
+        assert int(proc.stdout.readline())
         out, _ = proc.communicate(b"\n", timeout=20)
         said.append(out.strip())
         job.close()
@@ -428,8 +430,8 @@ def test_loading_that_does_not_end(make: Callable[..., Rig]) -> None:
         rig.scanner.submit(doc(f"score 0.{i}"))
     assert reasons(rig.wait(3)) == [(NOT_SCANNED, "load-timeout")] * 3  # those that waited, too
     assert rig.scanner._failures == 1
-    assert client.Times().load == 60
-    assert client.Times().document == 60
+    assert client.Times().load == 120
+    assert client.Times().document == 300
 
 
 @pytest.mark.parametrize("hello", ["no json", '{"pid": 0}', '{"pid": "1"}', '{"pid": 1, "x": 2}'])

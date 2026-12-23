@@ -558,7 +558,8 @@ def test_what_the_content_scan_found_is_a_line_of_its_own(
         daemon._scanner = InstantScanner(str(running.rig.home), daemon._scanned)
         daemon._scanner.configure(on())
         unlock(running, page)
-        daemon._scanner.submit(doc("INJECTED", "E:\\proj\\<img src=x>\u202e.md", session="sess-1"))
+        name = "<img src=x>\u202e\u0443.md"
+        daemon._scanner.submit(doc("INJECTED", f"E:\\proj\\{name}", session="sess-1"))
         ask(running, {"command": "npm test"})
         card = page.locator(".card")
         card.wait_for()
@@ -568,5 +569,8 @@ def test_what_the_content_scan_found_is_a_line_of_its_own(
         assert "<img src=x>" in text
         assert "\u202e" not in text
         assert card.locator("img").count() == 0
+        # the letter that passes for a "y" is named, as in a command (X1 review of M8, MS-4)
+        twice = card.locator("dt", has_text="Look twice").locator("xpath=following-sibling::dd[1]")
+        assert "U+0443" in twice.inner_text()
     finally:
         running.stop()

@@ -534,7 +534,7 @@ def test_doctor_does_not_promise_that_it_works(rig: Rig) -> None:
     [
         ("not-installed", "not installed", '-m pip install "boundkeep[scan]"'),
         ("wrong-version", "does not fit", "--upgrade"),
-        ("model-missing", "not on this computer", "ipiscan scan --variant fp32 -"),
+        ("model-missing", "not on this computer", "scan --variant fp32 -"),
         ("model-error", "refuses", "prints why"),
         ("memory-limit", "own memory limit", "report it"),
         ("worker-exited", "again and again", "tries again by itself"),
@@ -610,7 +610,7 @@ def test_doctor_looks_whether_the_hook_gets_the_reads(tmp_path: Path) -> None:
 
 def test_the_home_page_reminds_and_judges_as_before(rig: Rig) -> None:
     def look(scan: str) -> list[dict[str, Any]]:
-        return home._scan_notes(str(rig.home), scan)
+        return home._scan_notes(str(rig.home), scan, None, [])
 
     assert look("off") == look("-") == look("idle") == look("running") == []
     [note] = look("unavailable:model-missing")
@@ -629,7 +629,14 @@ def test_the_page_has_words_for_all_of_it(repo_root: Path) -> None:
     table = json.loads(
         (repo_root / "src/boundkeep/web/static/text.json").read_text(encoding="utf-8")
     )
-    for key in ("n-scan-unavailable", "n-scan-missed", "e-scan", "scan-hint", "d-scan-result"):
+    for key in (
+        "n-scan-no-hook",
+        "n-scan-unavailable",
+        "n-scan-missed",
+        "e-scan",
+        "scan-hint",
+        "d-scan-result",
+    ):
         assert set(table["texts"][key]) == {"en", "zh"}
     known = {phrase["en"] for phrase in table["phrases"]}
     from boundkeep.scan.client import UNAVAILABLE

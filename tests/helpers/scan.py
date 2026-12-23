@@ -16,7 +16,9 @@ from boundkeep.scan.document import FOUND, NOT_SCANNED, NOTHING_FOUND, Document,
 
 # Speaks like scan/worker.py. ``plan.json`` next to it says how it starts; the text of a document
 # says what to do with it: "score 0.97", "error timeout", "say {...}" (N: the number of the
-# request), "exit", "hang", "last" (answers and never reads again).
+# request), "exit", "hang", "last" (answers and never reads again), "flood" (answers and goes on
+# writing), "twice ..." (answers, then writes that as well), "endless" (one line without an end),
+# "later" (answers, and a moment later begins to write without being asked).
 WORKER = r"""
 import json, os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +46,18 @@ for line in sys.stdin.buffer:
     if word == "exit": os._exit(3)
     if word == "hang": time.sleep(600)
     if word == "slow": time.sleep(float(rest)); word, rest = "score", "0.5"
+    if word == "flood":
+        while True: sys.stdout.buffer.write((json.dumps(good) + "\n").encode() * 1000)
+    if word == "later":
+        say(json.dumps(good))
+        time.sleep(0.7)
+        while True: sys.stdout.buffer.write(b"not asked for\n" * 1000)
+    if word == "endless":
+        while True: sys.stdout.buffer.write(b"x" * 100000)
+    if word == "twice":
+        sys.stdout.buffer.write((json.dumps(good) + "\n" + rest + "\n").encode())
+        sys.stdout.buffer.flush()
+        continue
     if word == "last":
         say(json.dumps(good))
         time.sleep(600)
