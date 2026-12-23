@@ -3,10 +3,11 @@ scanner that answers at once. No test needs ipiscan or a model."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,8 @@ from boundkeep.scan.document import FOUND, NOT_SCANNED, NOTHING_FOUND, Document,
 # says what to do with it: "score 0.97", "error timeout", "say {...}" (N: the number of the
 # request), "exit", "hang", "last" (answers and never reads again), "flood" (answers and goes on
 # writing), "twice ..." (answers, then writes that as well), "endless" (one line without an end),
-# "later" (answers, and a moment later begins to write without being asked).
+# "later" (answers, and a moment later begins to write without being asked), "spin 0.5" (uses the
+# CPU for so many seconds, then answers 0.97).
 WORKER = r"""
 import json, os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +48,10 @@ for line in sys.stdin.buffer:
     if word == "exit": os._exit(3)
     if word == "hang": time.sleep(600)
     if word == "slow": time.sleep(float(rest)); word, rest = "score", "0.5"
+    if word == "spin":
+        until = time.process_time() + float(rest)
+        while time.process_time() < until: sum(range(2000))
+        word, rest = "score", "0.97"
     if word == "flood":
         while True: sys.stdout.buffer.write((json.dumps(good) + "\n").encode() * 1000)
     if word == "later":
@@ -153,6 +159,8 @@ class InstantScanner:
         self.fails = ""  # a reason: nothing is scanned
         self.closed = False
         self.state = ""
+        self.judged = 0  # decisions that asked for silence
+        self.inside = 0  # and those that are being made right now
 
     @property
     def enabled(self) -> bool:
@@ -160,6 +168,15 @@ class InstantScanner:
 
     def configure(self, settings: ContentScan) -> None:
         self.settings = settings if settings.enabled else None
+
+    @contextlib.contextmanager
+    def judging(self) -> Iterator[None]:
+        self.judged += 1
+        self.inside += 1
+        try:
+            yield
+        finally:
+            self.inside -= 1
 
     def submit(self, document: Document) -> None:
         self.seen.append(document)

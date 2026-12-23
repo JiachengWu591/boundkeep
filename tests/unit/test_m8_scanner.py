@@ -430,8 +430,8 @@ def test_loading_that_does_not_end(make: Callable[..., Rig]) -> None:
         rig.scanner.submit(doc(f"score 0.{i}"))
     assert reasons(rig.wait(3)) == [(NOT_SCANNED, "load-timeout")] * 3  # those that waited, too
     assert rig.scanner._failures == 1
-    assert client.Times().load == 120
-    assert client.Times().document == 300
+    assert client.Times().load == 60
+    assert client.Times().document == 180
 
 
 @pytest.mark.parametrize("hello", ["no json", '{"pid": 0}', '{"pid": "1"}', '{"pid": 1, "x": 2}'])

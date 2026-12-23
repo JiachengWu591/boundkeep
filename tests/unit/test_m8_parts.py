@@ -208,17 +208,22 @@ def test_several_finds() -> None:
     finds = [ONE, Find("~/b.md", 0.9999, (4, 4)), Find("C.txt", 0.91)]
     assert sentence(finds, 0) == (
         "ipiscan: this session read files that may contain instructions aimed at an AI: "
-        "`<project>/docs/setup.md` (lines 12-30, score 0.97); `~/b.md` (line 4, score 0.99); "
+        "`~/b.md` (line 4, score 0.99); `<project>/docs/setup.md` (lines 12-30, score 0.97); "
         "`C.txt` (score 0.91). It can be wrong."
-    )
+    )  # the highest score first
     assert "`C.txt` (score 0.91); and 7 more. It" in sentence([*finds, *finds[:2]], 5)
 
 
-def test_a_long_sentence_names_fewer_then_shorter_then_none() -> None:
+def test_a_long_sentence_names_two_with_shorter_paths_then_one_then_none() -> None:
     long = [Find("<project>/" + c * 60 + ".md", 0.95, (1000, 2000)) for c in "abc"]
     text = sentence(long, 0)
     assert len(text) <= MAX_HINT_CHARS
+    assert text.count("`") == 4  # two, with shorter paths, rather than one (revision 80)
+    assert "and 1 more" in text
+    wide = [Find(f"{c}.md", 0.95, (10**40, 10**41)) for c in "abc"]
+    text = sentence(wide, 0)
     assert text.count("`") == 2
+    assert "`a.md`" in text
     assert "and 2 more" in text
     for count in range(1, 9):
         for size in (5, 30, 75, 300, 9000):

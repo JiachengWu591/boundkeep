@@ -1,5 +1,6 @@
-"""The seven findings of the X1 review of M8 (docs/reviews/M8-review.md, spec revision 79), and
-MS-10: the highest score is named first. The page's side of MS-4 is in ``test_m6_browser.py``."""
+"""The findings MS-2 to MS-7 of the X1 review of M8 (docs/reviews/M8-review.md, spec revision 79).
+MS-1 (a scan that keeps the CPU busy) and MS-10 (who is named) are in ``test_m8_x1_fixes2.py``, the
+page's side of MS-4 in ``test_m6_browser.py``."""
 
 from __future__ import annotations
 
@@ -19,11 +20,11 @@ import pytest
 
 from boundkeep import doctor, install, lookalike, settings_io
 from boundkeep.policy.schema import ContentScan
-from boundkeep.scan import client, stats, winmem
-from boundkeep.scan.document import FOUND, NOT_SCANNED, NOTHING_FOUND, Outcome
-from boundkeep.scan.hint import MAX_WAITING, Find, Hints, shown_path
+from boundkeep.scan import client, winmem
+from boundkeep.scan.document import FOUND, NOT_SCANNED, NOTHING_FOUND
+from boundkeep.scan.hint import shown_path
 from boundkeep.web import home
-from tests.helpers.scan import QUICK, Rig, doc, on, wait_for
+from tests.helpers.scan import QUICK, Rig, on, wait_for
 from tests.unit.test_m8_daemon import SCRIPT, checks
 from tests.unit.test_m8_daemon import Rig as DaemonRig
 from tests.unit.test_m8_scanner import alive, reasons
@@ -43,133 +44,6 @@ def make(tmp_path: Path) -> Iterator[Callable[..., Rig]]:
     yield made
     for rig in rigs:
         rig.scanner.close()
-
-
-# -- MS-1: in the background -----------------------------------------------------------------
-
-
-def query(pid: int) -> tuple[int, bool]:
-    """The priority class of a process and whether it is in the power saving mode, asked of the
-    system and not of the code under test."""
-    import ctypes
-
-    lib = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
-    lib.OpenProcess.restype = ctypes.c_void_p
-    process = ctypes.c_void_p(lib.OpenProcess(0x1000, False, pid))
-    assert process.value
-    state = (ctypes.c_uint32 * 3)(1, 0, 0)
-    known = lib.GetProcessInformation(process, 4, ctypes.byref(state), 12)
-    priority = int(lib.GetPriorityClass(process))
-    lib.CloseHandle(process)
-    return priority, bool(known and state[1] & 1 and state[2] & 1)
-
-
-@windows
-def test_the_interpreter_itself_runs_in_the_background(make: Callable[..., Rig]) -> None:
-    rig = make()
-    rig.scanner.configure(on())
-    [one] = rig.scan("score 0.97")
-    assert query(rig.starts()[0]["pid"]) == (0x4000, True)
-    assert one.not_slowed == ()
-    assert query(os.getpid())[1] is False  # and this process does not
-
-
-@windows
-def test_it_is_in_the_background_before_it_loads_the_model(make: Callable[..., Rig]) -> None:
-    rig = make()
-    rig.plan(load_s=2)
-    rig.scanner.configure(on())
-    rig.scanner.submit(doc("score 0.97"))
-    wait_for(lambda: bool(rig.starts()), "the child to be told what to load")
-    assert query(rig.starts()[0]["pid"]) == (0x4000, True)
-    assert rig.scanner.status() == "loading"
-    rig.wait(1)
-
-
-@windows
-@pytest.mark.parametrize("missing", [("priority",), ("power",), ("priority", "power")])
-def test_what_the_system_does_not_take_is_said_and_scanned_all_the_same(
-    make: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch, missing: tuple[str, ...]
-) -> None:
-    if "priority" in missing:
-        monkeypatch.setattr(winmem, "_PRIORITY", 0)  # the job does not ask for it then
-        monkeypatch.setattr(winmem, "BELOW_NORMAL", 0x40)  # the tests may run at a low priority
-    if "power" in missing:
-        monkeypatch.setattr(winmem, "_POWER_THROTTLING", 999)  # what an old Windows answers to
-    rig = make()
-    rig.scanner.configure(on())
-    first, again = rig.scan("score 0.97", "score 0.97")
-    assert (first.result, first.not_slowed) == (FOUND, missing)
-    assert again.cached
-    assert again.not_slowed == ()  # nothing ran
-
-
-@windows
-def test_a_windows_without_the_call(make: Callable[..., Rig]) -> None:
-    job = winmem.LimitedJob(1 << 30)
-
-    class Old:
-        def __getattr__(self, name: str) -> Any:
-            raise AttributeError(name)
-
-    real, job._lib = job._lib, Old()
-    assert job._save_power(1) is False
-    job._lib = real
-    job.close()
-
-
-def test_posix_uses_the_low_priority_of_the_system(monkeypatch: pytest.MonkeyPatch) -> None:
-    now = {"nice": 0}
-
-    def put(which: int, group: int, value: int) -> None:
-        assert (which, group) == (1, 77)
-        now["nice"] = value
-
-    monkeypatch.setattr(os, "PRIO_PGRP", 1, raising=False)
-    monkeypatch.setattr(os, "getpriority", lambda which, group: now["nice"], raising=False)
-    monkeypatch.setattr(os, "setpriority", put, raising=False)
-    assert client._be_nice(77) == ()
-    assert now["nice"] == client.NICENESS
-    now["nice"] = 15  # nicer already: not made any less so
-    assert client._be_nice(77) == ()
-    assert now["nice"] == 15
-
-    def refuse(which: int, group: int, value: int) -> None:
-        raise PermissionError
-
-    now["nice"] = 0
-    monkeypatch.setattr(os, "setpriority", refuse)
-    assert client._be_nice(77) == ("priority",)
-    monkeypatch.setattr(os, "setpriority", lambda which, group, value: None)  # and nothing changes
-    assert client._be_nice(77) == ("priority",)
-    monkeypatch.delattr(os, "setpriority")
-    assert client._be_nice(77) == ("priority",)
-
-
-def test_the_limits_leave_room_for_what_was_measured() -> None:
-    times = client.Times()
-    assert times.document >= 2 * 127  # fp32, 25,000 rare characters, in the background
-    assert times.load >= 2 * 8.1
-    assert times.grace >= 10 * 0.95  # one chunk
-
-
-def test_the_log_and_doctor_say_that_it_ran_at_normal_speed(tmp_path: Path) -> None:
-    rig = DaemonRig(tmp_path)
-    assert len(checks(rig)) == 1
-    for n, missing in enumerate([("power",), ("priority", "power"), ()]):
-        rig.daemon._scanned(
-            doc("x", f"E:\\proj\\{n}.md"),
-            Outcome(NOTHING_FOUND, digest=str(n), score=0.1, chunks=1, ms=3, not_slowed=missing),
-        )
-    kept = [one.get("not_slowed") for one in rig.records("scan")]
-    assert kept == [["power"], ["priority", "power"], None]
-    said = [one for one in rig.messages if "background" in one]
-    assert said == ["content scan: it does not run in the background (power)"]  # once
-    slow = checks(rig)[-1]
-    assert slow.status == "warn"
-    assert slow.detail.startswith("2 of these were scanned at normal speed")
-    assert "not_slowed" in slow.fix
-    assert stats.count(str(rig.home)).not_slowed == 2
 
 
 # -- MS-2: in the job from the start ---------------------------------------------------------
@@ -307,33 +181,6 @@ def test_what_is_a_name_stays_a_name() -> None:
         assert shown_path(f"E:\\proj\\{name}", "E:\\proj", "", windows=True) == f"<project>/{name}"
 
 
-# -- MS-10: the highest score first ----------------------------------------------------------
-
-
-def test_the_highest_score_is_named_first() -> None:
-    hints = Hints()
-    for name, score in (("a", 0.91), ("b", 0.92), ("c", 0.99), ("d", 0.93), ("e", 0.93)):
-        hints.found("s", name, "x", Find(f"<project>/{name}.md", score))
-    text = hints.asked("s")
-    named = [text.index(f"/{name}.md") for name in ("c", "d", "e")]
-    assert named == sorted(named)  # the same score: the one that was read first
-    assert "/a.md" not in text
-    assert "/b.md" not in text
-    assert "and 2 more" in text
-
-
-def test_the_highest_score_is_kept_when_there_are_too_many() -> None:
-    hints = Hints()
-    for i in range(MAX_WAITING + 5):
-        hints.found("s", str(i), "x", Find(f"{i}.md", 0.91))
-    hints.found("s", "last", "x", Find("last.md", 0.99))
-    entry_ = hints._sessions["s"]
-    assert (len(entry_.waiting), entry_.more) == (MAX_WAITING, 6)
-    text = hints.asked("s")
-    assert text.index("last.md") < text.index("0.md")
-    assert f"and {MAX_WAITING + 6 - 3} more" in text
-
-
 # -- MS-5, MS-8: commands to copy ------------------------------------------------------------
 
 ODD = ["plain", "with space", "\u4e2d\u6587", "\u4e2d\u6587 \u7a7a\u683c (1) & o'x"]
@@ -411,7 +258,8 @@ def test_the_readmes_warn_and_say_how_to_get_the_full_path(repo_root: Path, name
     at = text.index("ipiscan scan --variant fp32 -")
     around = text[at - 900 : at + 900]
     assert "ipiscan.bat" in around
-    assert "sysconfig.get_path('scripts')" in around
+    assert "(Get-Command ipiscan).Source" in around
+    assert "python -P -c" not in text  # that name is looked for in the current folder as well
 
 
 # -- MS-6: the hook does not run after a Read ------------------------------------------------
@@ -575,16 +423,23 @@ def test_a_line_that_never_ends_is_cut(make: Callable[..., Rig]) -> None:
 
 @windows
 def test_the_child_cannot_have_another_process_ended(make: Callable[..., Rig]) -> None:
-    bystander = subprocess.Popen([sys.executable, "-I", "-c", "input()"], stdin=subprocess.PIPE)
-    before = query(bystander.pid)
+    echo = "while True: print(input(), flush=True)"
+    bystander = subprocess.Popen(
+        [sys.executable, "-I", "-c", echo], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+    assert bystander.stdin is not None
+    assert bystander.stdout is not None
     try:
         rig = make()
         rig.plan(hello=json.dumps({"pid": bystander.pid}))
         rig.scanner.configure(on())
         assert reasons(rig.scan("score 0.97")) == [(NOT_SCANNED, "bad-answer")]
+        with rig.scanner.judging():  # nor is it stopped while a call is judged
+            bystander.stdin.write(b"still here\n")
+            bystander.stdin.flush()
+            assert bystander.stdout.readline().strip() == b"still here"
         rig.scanner.close()
         assert bystander.poll() is None
-        assert query(bystander.pid) == before  # and it was not slowed down either
     finally:
         bystander.kill()
         bystander.wait()
