@@ -1,4 +1,4 @@
-"""The daemon's side of the content scan (spec §7, §10 and §11 "内容扫描", revision 78).
+"""The daemon's side of the content scan (spec §7, §10 and §11 "内容扫描", revisions 78 to 80).
 
 One thread of its own does everything that takes time: the cheap check at the start, loading the
 model when the first document comes, one document after the other, and ending the child after ten
@@ -8,6 +8,8 @@ idle minutes. ``submit`` only queues, so no hook and no decision ever waits for 
 lock, and only this thread ends a child on its own account: a document that comes in later waits in
 the queue until the old child is gone and is then given to a new one. Nothing is handed to a child
 that is being ended, and there is never more than one.
+
+While a call is judged (``judging``) the child stands still, whatever it is doing; see ``pause``.
 
 What the child says is checked like the answer of a stranger (``read_answer``): numbers in their
 ranges or a code of a fixed list. Its words never reach a log or a question.
@@ -40,6 +42,7 @@ from boundkeep.scan.document import (
     Outcome,
     lines_of,
 )
+from boundkeep.scan.pause import Group, Pause
 
 MB: Final = 1024 * 1024
 WORKER: Final = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
@@ -50,7 +53,6 @@ MAX_CACHED: Final = 256
 MAX_ANSWER_BYTES: Final = 4096
 MAX_UNREAD: Final = 1  # lines of the child nobody has read yet: it answers when it is asked
 THREADS: Final = 4
-NICENESS: Final = 10  # POSIX
 MAX_FAILURES: Final = 5  # in a row; then only one try a minute
 
 # Measured (docs/m8-plan.md 6.1, Windows 11, i7-13700H): loading takes 798 MB of commit with int8
@@ -111,11 +113,11 @@ class Times:
     """Seconds; tests use shorter ones."""
 
     idle: float = 600.0
-    # Measured in the background (revision 79, i7-13700H): the longest text one ``Read`` brings
-    # takes 75 s with int8 and 127 s with fp32, loading 5 s and 8 s.
-    document: float = 300.0  # ipiscan's own limit, looked at between two chunks
+    # Measured (i7-13700H): the longest text one ``Read`` brings takes 43 s with int8 and 74 s with
+    # fp32, loading at most 6 s and 4.4 s. The time the child stands still counts too.
+    document: float = 180.0  # ipiscan's own limit, looked at between two chunks
     grace: float = 30.0  # on top of it, then the child is ended
-    load: float = 120.0
+    load: float = 60.0
     check: float = 60.0
     retry: float = 60.0  # between two tries while it is unavailable
     backoff: float = 0.5  # after a failure; doubles
@@ -206,21 +208,6 @@ def read_answer(line: bytes, n: int, size: int) -> Answer | Loaded | str:
     )
 
 
-def _be_nice(group: int) -> tuple[str, ...]:
-    """POSIX: a low priority for a process group; what did not work (not tried on Linux yet, spec
-    §16 item 34)."""
-    get, put = getattr(os, "getpriority", None), getattr(os, "setpriority", None)
-    if get is None or put is None:
-        return ("priority",)
-    which = getattr(os, "PRIO_PGRP", 1)
-    with contextlib.suppress(OSError):
-        if get(which, group) < NICENESS:
-            put(which, group, NICENESS)
-        if get(which, group) >= NICENESS:
-            return ()
-    return ("priority",)
-
-
 class _Child:
     """One process of ``worker.py`` with its limits. ``kill`` may be called by any thread; the
     rest belongs to the scanner's own.
@@ -239,15 +226,15 @@ class _Child:
         cwd: str,
         worker: str,
         cond: threading.Condition,
+        pause: Pause,
     ) -> None:
         self.settings = settings
         self.lines: deque[bytes] = deque()
         self.ended = False
         self.talked = False  # it wrote more than it was asked for, and was ended for that
-        self.not_slowed: tuple[str, ...] = ()  # what of running in the background did not work
         self.why = ""  # set by whoever ends it for a reason of their own
         self.asked = 0
-        self._cond = cond
+        self._cond, self._pause = cond, pause
         self._mutex = threading.Lock()
         self._closed = False
         self._job = winmem.LimitedJob(limit) if sys.platform == "win32" else None
@@ -274,8 +261,6 @@ class _Child:
             if self._job is not None:
                 self._job.add(self._proc.pid)
                 winmem.resume(self._proc.pid)
-            else:
-                self.not_slowed = _be_nice(self._proc.pid)
         except OSError:
             self.finish()
             raise
@@ -283,14 +268,15 @@ class _Child:
 
     def met(self, pid: int) -> None:
         """The interpreter says its own number: it may not be the process that was started. It is
-        only looked for in the job, and from now on it runs in the background. Raises ``OSError``
-        when there is no such process."""
+        only looked for in the job, and from now on it stands still while a call is judged. Raises
+        ``OSError`` when there is no such process."""
         if self._job is None:
+            self._pause.attach(Group(self._proc.pid), self.kill)
             return
-        missing = self._job.slow_down(pid)
-        if missing is None:
+        found = self._job.interpreter(pid)
+        if found is None:
             raise _Bad  # a process of somebody else (review MS-7)
-        self.not_slowed = missing
+        self._pause.attach(found, self.kill)
 
     def _read(self) -> None:
         source = self._proc.stdout
@@ -341,6 +327,7 @@ class _Child:
     def finish(self) -> None:
         """End it and wait until it is gone, so that its memory is free again."""
         self.kill()
+        self._pause.detach()
         with contextlib.suppress(subprocess.TimeoutExpired):
             self._proc.wait(10)
         with self._mutex:
@@ -377,6 +364,7 @@ class ContentScanner:
         self._free_commit = free_commit
         self._clock = clock
         self._cond = threading.Condition()
+        self._pause = Pause()
         self._thread: threading.Thread | None = None
         self._closed = False
         self._settings: ContentScan | None = None  # None: turned off
@@ -399,6 +387,11 @@ class ContentScanner:
     @property
     def enabled(self) -> bool:
         return self._settings is not None
+
+    def judging(self) -> contextlib.AbstractContextManager[None]:
+        """Around the part of a decision that this computer makes: the scan stands still
+        meanwhile. Never raises, never waits for the scan."""
+        return self._pause.judging() if self.enabled else contextlib.nullcontext()
 
     def configure(self, settings: ContentScan) -> None:
         """The policy's ``content_scan``, whenever a policy was loaded. Never waits."""
@@ -537,19 +530,21 @@ class ContentScanner:
             if found is not None:
                 self._cache.move_to_end(digest)
         cached = found is not None
-        not_slowed: tuple[str, ...] = ()
+        not_paused = ""
         if found is None:
+            self._pause.problem()  # what was before is not this document's
             try:
                 found = self._ask(document.text)
             except _NotScanned as failed:
-                self._tell(document, Outcome(NOT_SCANNED, failed.reason, digest))
+                missed = self._pause.problem()
+                self._tell(document, Outcome(NOT_SCANNED, failed.reason, digest, not_paused=missed))
                 return
             except Exception:
                 self._tell(document, Outcome(NOT_SCANNED, "worker-exited", digest))
                 raise
+            not_paused = self._pause.problem()
             with self._cond:
                 child = self._child
-                not_slowed = child.not_slowed if child is not None else ()
                 if (
                     child is not None
                     and self._settings is not None
@@ -572,7 +567,7 @@ class ContentScanner:
                 chunks=found.chunks,
                 ms=0 if cached else found.ms,
                 cached=cached,
-                not_slowed=not_slowed,
+                not_paused=not_paused,
             ),
         )
 
@@ -659,6 +654,7 @@ class ContentScanner:
             cwd=self._home,
             worker=self._worker,
             cond=self._cond,
+            pause=self._pause,
         )
         with self._cond:
             self._child, self._ready = child, False

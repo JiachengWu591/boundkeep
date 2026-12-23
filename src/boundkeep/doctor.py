@@ -1025,16 +1025,16 @@ def check_content_scan(home: str, daemon_status: str) -> list[Check]:
                 else "",
             )
         )
-    if counts.not_slowed:
+    if counts.not_paused:
         checks.append(
             Check(
                 name,
                 WARN,
-                f"{counts.not_slowed} of these were scanned at normal speed: the system did not "
-                "take the low priority or the power saving mode",
-                "nothing is wrong with the results. While a long document is scanned, a command "
-                "that would be denied in a very large project can become a question; the 'scan' "
-                "records of the audit log say what did not work (not_slowed)",
+                f"for {counts.not_paused} of these the scan could not be stopped, or not started "
+                "again, while a tool call was judged",
+                "nothing is wrong with the scores. While a long document is scanned, a command "
+                "that would be denied in a very large project can then become a question; the "
+                "'scan' records of the audit log say what went wrong (not_paused)",
             )
         )
     return checks

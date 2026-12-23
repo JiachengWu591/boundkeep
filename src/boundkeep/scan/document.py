@@ -48,8 +48,8 @@ class Outcome:
     chunks: int | None = None
     ms: int | None = None
     cached: bool = False
-    # what of running in the background did not work: ``priority``, ``power`` (revision 79)
-    not_slowed: tuple[str, ...] = ()
+    # why it did not stand still while a call was judged, a code of ``pause`` (revision 80)
+    not_paused: str = ""
 
 
 def told(record: Mapping[str, Any]) -> str:

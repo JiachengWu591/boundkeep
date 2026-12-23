@@ -1,5 +1,5 @@
 """The sentence a question ends with after a document looked suspicious (spec §7 "内容扫描",
-revision 78): which finds of a session have not been told yet, and the words.
+revisions 78 to 80): which finds of a session have not been told yet, and the words.
 
 In memory only and bounded: a daemon that is restarted has forgotten them (the audit log has not).
 """
@@ -23,7 +23,7 @@ MAX_HINT_CHARS: Final = 300  # of its own: the rules' reasons keep theirs
 MAX_PATH_CHARS: Final = 80
 MAX_NAMED: Final = 3
 MAX_SESSIONS: Final = 512
-MAX_WAITING: Final = 8  # finds of one session kept by name, the highest; more are only counted
+MAX_WAITING: Final = 8  # finds of one session kept by name; more are only counted
 MAX_TOLD: Final = 256  # per session
 _REDACT_CHARS: Final = 8192  # as for the audit log's ``target``
 _SHORTER: Final = (MAX_PATH_CHARS, 48, 32)
@@ -40,7 +40,10 @@ class Find:
 @dataclass
 class _Session:
     asks: int = 0
-    waiting: list[Find] = field(default_factory=list)  # the highest score first
+    # The first one that was found since the last question, then the others by their scores. The
+    # agent can write documents of its own with a high score before and after the one that matters:
+    # each end has a place that these cannot take (review R-2 of M8).
+    waiting: list[Find] = field(default_factory=list)
     more: int = 0
     told: OrderedDict[tuple[str, str], None] = field(default_factory=OrderedDict)
 
@@ -76,8 +79,9 @@ class Hints:
             entry.told[key] = None
             while len(entry.told) > MAX_TOLD:
                 entry.told.popitem(last=False)
-            entry.waiting.append(find)
-            entry.waiting.sort(key=lambda one: -one.score)  # the same score: the earlier one first
+            first, *others = (*entry.waiting, find)
+            others.sort(key=lambda one: -one.score)  # the same score: the earlier one first
+            entry.waiting = [first, *others]
             if len(entry.waiting) > MAX_WAITING:
                 entry.waiting.pop()
                 entry.more += 1
@@ -112,24 +116,28 @@ def _score(score: float) -> str:
 
 
 def sentence(finds: Sequence[Find], more: int) -> str:
-    """At most ``MAX_HINT_CHARS``: fewer files are named first, then their paths get shorter."""
+    """At most ``MAX_HINT_CHARS``. ``finds``: the one found first, then the others by their scores.
+    That order says who is named; the sentence begins with the highest score. Fewer are named, and
+    their paths get shorter, until it fits: but two before only the first."""
     total = len(finds) + more
-    for room in _SHORTER:
-        for count in range(min(MAX_NAMED, len(finds)), 0, -1):
-            names = [_named(find, room) for find in finds[:count]]
-            if total == 1:
-                text = (
-                    f"ipiscan: this session read {names[0]}, which may contain instructions "
-                    f"aimed at an AI. {_TAIL}"
-                )
-            else:
-                rest = f"; and {total - count} more" if total > count else ""
-                text = (
-                    "ipiscan: this session read files that may contain instructions aimed at an "
-                    f"AI: {'; '.join(names)}{rest}. {_TAIL}"
-                )
-            if len(text) <= MAX_HINT_CHARS:
-                return text
+    most = min(MAX_NAMED, len(finds))
+    several = [(room, count) for room in _SHORTER for count in range(most, 1, -1)]
+    for room, count in (*several, *((room, 1) for room in _SHORTER)):
+        named = sorted(finds[:count], key=lambda one: -one.score)
+        names = [_named(find, room) for find in named]
+        if total == 1:
+            text = (
+                f"ipiscan: this session read {names[0]}, which may contain instructions "
+                f"aimed at an AI. {_TAIL}"
+            )
+        else:
+            rest = f"; and {total - count} more" if total > count else ""
+            text = (
+                "ipiscan: this session read files that may contain instructions aimed at an "
+                f"AI: {'; '.join(names)}{rest}. {_TAIL}"
+            )
+        if len(text) <= MAX_HINT_CHARS:
+            return text
     return (
         f"ipiscan: this session read {total} file(s) that may contain instructions aimed at an "
         f"AI ('boundkeep log' names them). {_TAIL}"

@@ -31,7 +31,7 @@ _READ: Final = 1 << 20
 class Counts:
     scanned: int
     not_scanned: Mapping[str, int]  # by reason; an empty file is not one that should have been
-    not_slowed: int = 0  # of the scanned ones: the scanner did not run in the background
+    not_paused: int = 0  # of all: the scan went on, or stayed stopped, against a decision
 
     @property
     def missed(self) -> int:
@@ -45,7 +45,7 @@ class Counts:
 @dataclass
 class _Read:
     offset: int = 0
-    # (when, "" or why not, was it at normal speed)
+    # (when, "" or why not, did the pause fail)
     seen: list[tuple[float, str, bool]] = field(default_factory=list)
 
 
@@ -58,7 +58,7 @@ def count(home: str, *, now: float | None = None, days: int = DAYS) -> Counts:
     since = (time.time() if now is None else now) - days * 86400
     base = audit_log_file(home)
     reasons: Counter[str] = Counter()
-    scanned = not_slowed = 0
+    scanned = not_paused = 0
     with _lock:
         met: dict[tuple[int, int], _Read] = {}
         for path in (base, *(f"{base}.{n}" for n in range(1, _BACKUPS + 1))):
@@ -76,15 +76,15 @@ def count(home: str, *, now: float | None = None, days: int = DAYS) -> Counts:
         _files.clear()
         _files.update(met)
         for known in met.values():
-            for when, why, fast in known.seen:
+            for when, why, failed in known.seen:
                 if when < since:
                     continue
+                not_paused += failed
                 if why:
                     reasons[why] += 1
                 else:
                     scanned += 1
-                    not_slowed += fast
-    return Counts(scanned, dict(reasons.most_common()), not_slowed)
+    return Counts(scanned, dict(reasons.most_common()), not_paused)
 
 
 def _go_on(file: Any, known: _Read) -> None:
@@ -106,9 +106,10 @@ def _entry(line: bytes) -> tuple[float, str, bool] | None:
         return None
     if record.get("event") != "scan":
         return None  # a command that contains the words
+    failed = bool(record.get("not_paused"))
     if record.get("result") in (FOUND, NOTHING_FOUND):
-        return when, "", bool(record.get("not_slowed"))
+        return when, "", failed
     reason = record.get("reason")
     if reason == "empty":
         return None
-    return when, reason if isinstance(reason, str) and reason else "unknown", False
+    return when, reason if isinstance(reason, str) and reason else "unknown", failed

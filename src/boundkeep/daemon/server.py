@@ -458,7 +458,7 @@ class Daemon:
         self._stopped_by: str | None = None
         self._missed_retry_at = float("-inf")
         self._hints = scan_hint.Hints()
-        self._said_not_slowed = False
+        self._said_not_paused = False
         self._scanner = scanner_factory(self._home, self._scanned)
 
     @property
@@ -738,12 +738,14 @@ class Daemon:
             record["cached"] = outcome.cached
         if outcome.lines is not None:
             record["lines"] = list(outcome.lines)
-        if outcome.not_slowed:  # a busy scan can slow decisions down (review MS-1 of M8)
-            record["not_slowed"] = list(outcome.not_slowed)
-            if not self._said_not_slowed:
-                self._said_not_slowed = True
-                what = ", ".join(outcome.not_slowed)
-                self._report(f"content scan: it does not run in the background ({what})")
+        if outcome.not_paused:  # a busy scan can slow decisions down (review MS-1 of M8)
+            record["not_paused"] = outcome.not_paused
+            if not self._said_not_paused:
+                self._said_not_paused = True
+                self._report(
+                    "content scan: it could not be stopped, or not started again, while a call "
+                    f"was judged ({outcome.not_paused})"
+                )
         record["partial"] = document.partial
         record["asks_before"] = max(0, self._hints.asks(document.session) - document.asks)
         if not self._log.append(record):
@@ -958,6 +960,7 @@ class Daemon:
             auditor=auditor,
             session_start_expected=self._session_start_expected(),
             console=view,
+            judging=self._scanner.judging,
         )
         if view is None and self._web.view() is not None:  # opened while the LLM was asked
             decision = pipeline.opened_meanwhile(decision)
