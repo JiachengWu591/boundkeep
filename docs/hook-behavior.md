@@ -494,7 +494,7 @@ M8 的提醒写在 ask 的理由里，所以先要知道使用者看不看得到
 - 使用者的原话："三个都看到一整句话"。版本和模式由协调会话从会话记录里取。
 - **和 M0（2.1.292）、M1（2.1.296）的结果不同**：那时两个宿主的确认框里都没有 hook 的理由。旧记录照旧留着，它们说的是那两个版本。是哪个版本变的没有查。官方文档（hooks 页，2026-12-21 读）写的是 "can be shown to the user in the permission prompt"。
 - 没有记录的：是在默认视图里看到的还是展开之后；比约 250 个字符更长的理由显示得全不全。
-- 未测：`bypassPermissions` 模式下弹不弹框，放进 M8 的手工验收（`docs/m8-plan.md` 第 7 节）。日志里最后一次触发是 06:46:30，桌面应用的 `auto` 模式，没有一次触发是这个模式下的。
+- 未测：`bypassPermissions` 模式下弹不弹框，放进 M8 的手工验收（`docs/m8-plan.md` 第 7 节）。（2026-12-23 量了，见下面"M8 手工验收里量到的"。）日志里最后一次触发是 06:46:30，桌面应用的 `auto` 模式，没有一次触发是这个模式下的。
 - 桌面应用第一次有了实测：PreToolUse 对 `PowerShell` 与 `Bash` 都触发，ask 会弹确认框。只有这一件事，不算支持（`docs/platforms.md`）。
 
 ## `Read` 交给 PostToolUse 的内容（2026-12-22，Claude Code 2.1.354，Windows 11，`claude -p`，Haiku 4.5；M8，规格 §16 第 29 到 32 条）
@@ -510,6 +510,23 @@ M8 的提醒写在 ask 的理由里，所以先要知道使用者看不看得到
 - **子 agent 的 `Read`**：事件带 `agent_id`、`agent_type`，`session_id` 和主会话相同。
 - **PostToolUse 的 matcher 加上 `Read`**：从调用到结果的中位数由 52 毫秒变成 102 毫秒，每次多约 50 毫秒（各 10 次，按会话流里的时间戳算；脚本自己计时是 52 和 103）。
 - 事件比 2.1.291 多两个顶层字段：`model`、`context_window`。
+
+## M8 手工验收里量到的（2026-12-23，Windows 11，使用者操作，协调会话从会话记录与审计日志核对）
+
+真的 boundkeep（`m8-content-scan` 的 `76ab13b`）装在一次性目录 `E:\bk-lab-m8`，模型 `int8`，模式 `enforce`。逐项结果在 `docs/manual-acceptance-m8.md`。这里只记宿主的行为。
+
+| 宿主 | Claude Code | 权限模式 |
+|---|---|---|
+| 交互式 CLI（`cli`） | 2.1.335 | `default` |
+| VS Code 扩展（`claude-vscode`） | 2.1.357（途中由 2.1.355 自动更新） | `default`（第一个会话里有一次调用是 `auto`） |
+| 桌面应用 Code 标签（`claude-desktop`） | 2.1.355 | `auto`，另一个会话 `bypassPermissions` |
+
+- **长的理由**（约 870 个字符）：终端里全部显示，不展开和展开后都看得到最后一句。VS Code 扩展与桌面应用把 hook 的理由放在一个约 9 行高、可以滚动的框里：不滚动只看得到前一半，滚动后完整。扩展的样式：`.hookReasonText` 是 `max-height: 6.75em`（新外观、面板不窄时 `12.4em`），`overflow-y: auto`。短的理由（二百三十多个字符）三处都全部看得到。规格修订 81 因此在理由开头加了一个标记。
+- **桌面应用的 `auto` 模式**：hook 的 ask 弹确认框，由使用者回答（会话记录里是 `permissionDecision: {"decision":"accept","source":"user_temporary","grantScope":"once"}`，从 hook 回答到调用开始隔了 23 秒、46 秒）。和 2026-12-07 在 CLI 引擎里量到的一致：auto 的分类器不替使用者批准 hook 的 ask。
+- **桌面应用的 `bypassPermissions` 模式**：会话记录的 `permissionMode` 与审计日志的 `permission_mode` 都是 `bypassPermissions`，时间对得上。同一条命令发了两次，hook 的 ask 两次都弹确认框；第一次使用者同意，命令执行；第二次拒绝，命令没有执行（`toolDenialBeforeRun: true, toolDenialByPerson: true`）。这个模式下本来就放行的调用（读一份文件）不弹框。
+- **改已经发出的消息会换 `session_id`**（VS Code 扩展，看到两次）：改完之后来一个 `SessionStart`，`source` 是 `resume`，`session_id` 是新的；boundkeep 把污染来源记成 `inherited:resume`。桌面应用里一次普通的 resume 没有换编号（`source` 同样是 `resume`），和 E9 一致。所以 `source: resume` 分不出这两种。审计日志只记 `session_id`、`source`、`cwd`，那个事件里有没有上一个会话的编号这次看不到；已有的 `SessionStart` 夹具（`startup`、`resume`、`compact`、`clear`）里都没有这样的字段。
+- **没有测**：终端与 VS Code 扩展里的 `auto`、`bypassPermissions`；桌面应用的默认模式（这台电脑上新会话实际是 `auto`）；终端与桌面应用里改消息。
+- 每项一到两次观察，版本如上表；不算对桌面应用的支持（`docs/platforms.md`）。
 
 ## 与官方文档的差异
 

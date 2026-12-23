@@ -138,8 +138,10 @@ Support is claimed only where it has been run for real (`docs/platforms.md`):
 | Windows 11 (native) | Claude Code VS Code extension | PowerShell | Supported: manual acceptance of milestones M0, M1 and M1b (October 2026, from Claude Code 2.1.292) and of the web console (December 2026, 2.1.346) |
 | Windows 11 (native) | Claude Code CLI (interactive) | PowerShell | Supported: same (the web console with 2.1.335) |
 | Windows 11 (native) | Any | Git Bash | Not claimed: hooks fire and the Bash parser is tested, but no acceptance run |
-| Windows 11 (native) | Desktop app | | Not tested |
+| Windows 11 (native) | Desktop app | PowerShell | Not claimed: only the questions of the content scan were tried by hand (December 2026, 2.1.355) |
 | WSL 2, Linux, macOS | | | Design goal, not tested with Claude Code |
+
+Permission modes: `auto` and `bypassPermissions` were tried by hand in the desktop app only (2.1.355, Windows, December 2026). In both, a question of boundkeep still opened the prompt, and in `bypassPermissions` the command did not run after it was refused. In the terminal and in the VS Code extension these two modes were not tried.
 
 Automated smoke runs with a real Claude Code use the CLI engine (`claude -p`, Windows, PowerShell tool); the latest was Claude Code 2.1.335 on 2026-12-07.
 
@@ -171,6 +173,8 @@ When the agent has read a documentation file with its `Read` tool (`.md`, `.rst`
 
 > ipiscan: this session read `<project>/docs/setup.md` (lines 12-30, score 0.97), which may contain instructions aimed at an AI. It can be wrong.
 
+Such a question also begins with the mark `[ipiscan note at the end]`. A terminal shows the whole reason. The VS Code extension and the desktop app show it in a small box that scrolls, and when the reason is long the sentence is below the edge of that box: **when you see the mark, scroll down.**
+
 That is all it does. **The result of a scan changes no decision**: nothing is asked or denied because of it. A scan does use the CPU, so it stands still for the moment in which boundkeep judges a command, and then goes on. While something else keeps the computer busy, a command that would be denied in a very large project can become a question. It never becomes an approval. It is off by default. To turn it on:
 
 1. `pip install "boundkeep[scan]"`, into the same Python as boundkeep.
@@ -189,7 +193,8 @@ While the model is loaded it needs about 2 GB of memory; it is loaded for the fi
 What to know before you rely on it:
 
 - **No hint does not mean that a document is safe.** The detector misses attacks, and a document may not have been scanned at all (too little memory, too long, still waiting). The log says which were.
-- It scans in the background, so the hint can come one question late. A long document can take a minute, and longer while commands keep coming one after the other.
+- It scans in the background, so the hint can come one question late. A long document can take a minute, and longer while commands keep coming one after the other. While they come without any break the scan waits: a document whose time runs out then is logged as `not-scanned (paused)`, and the others are scanned when the commands stop.
+- The hint belongs to a session. When you edit a message you have already sent in VS Code, Claude Code goes on under a new session id: a document that was read before is not mentioned there any more, and one that was mentioned can be mentioned again. `boundkeep log` has every one of them.
 - With several finds the hint names up to three: the one that was found first and the ones with the highest scores. These need not be the most important ones; `boundkeep log` lists all of them.
 - Source files, web pages and everything that is read another way (`cat`, `Grep`, `@` files) are not scanned.
 - In `audit-only` mode there is no question to add it to: a find is only in `boundkeep log`.
