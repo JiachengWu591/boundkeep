@@ -1,5 +1,6 @@
 """The sentence a question ends with after a document looked suspicious (spec §7 "内容扫描",
-revisions 78 to 80): which finds of a session have not been told yet, and the words.
+revisions 78 to 81): which finds of a session have not been told yet, the words, and the mark
+such a question begins with.
 
 In memory only and bounded: a daemon that is restarted has forgotten them (the audit log has not).
 """
@@ -28,6 +29,11 @@ MAX_TOLD: Final = 256  # per session
 _REDACT_CHARS: Final = 8192  # as for the audit log's ``target``
 _SHORTER: Final = (MAX_PATH_CHARS, 48, 32)
 _TAIL: Final = "It can be wrong."
+# A question that ends with the sentence begins with this (revision 81). Two hosts show a reason
+# in a box of nine lines that scrolls: what a long reason ends with is below its edge. Nothing in
+# it is anybody else's word.
+MARK: Final = "[ipiscan note at the end]"
+OURS: Final = "boundkeep: "  # what a reason of the daemon begins with
 
 
 @dataclass(frozen=True)
@@ -142,6 +148,18 @@ def sentence(finds: Sequence[Find], more: int) -> str:
         f"ipiscan: this session read {total} file(s) that may contain instructions aimed at an "
         f"AI ('boundkeep log' names them). {_TAIL}"
     )
+
+
+def added(reason: str, told: str) -> str:
+    """The reason of a question as the user reads it: the mark, the reason of the rules, whole
+    and unchanged, then the sentence ``told``. Without a sentence it is the reason and nothing
+    else. The mark and the sentence have their own room: neither takes any of the reason's."""
+    if not told:
+        return reason
+    head, rest = (OURS, reason[len(OURS) :]) if reason.startswith(OURS) else ("", reason)
+    if rest and rest[-1] not in ".!?":
+        rest += "."
+    return head + " ".join(part for part in (MARK, rest, told) if part)
 
 
 def shortened_path(path: str, room: int) -> str:

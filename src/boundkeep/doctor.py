@@ -52,6 +52,7 @@ from boundkeep.policy.schema import (
     ContentScan,
 )
 from boundkeep.scan import stats as scan_stats
+from boundkeep.scan.document import PAUSED as SCAN_PAUSED
 from boundkeep.session.marks import ALL_LOCATIONS
 from boundkeep.session.store import SessionStore, SessionStoreError
 
@@ -964,6 +965,20 @@ def _scan_help(code: str, scan: ContentScan) -> str:
     )
 
 
+def _missed_help(counts: scan_stats.Counts) -> str:
+    """What to make of the documents that were not scanned."""
+    said = []
+    if counts.mostly_missed:
+        said.append("most were not scanned, so no hint says nothing about them")
+    if SCAN_PAUSED in counts.not_scanned:
+        said.append(
+            f"'{SCAN_PAUSED}': tool calls were judged one after the other without a "
+            "break, and the scan stands still while a call is judged; nothing is wrong with "
+            "the scanner, and it goes on when the calls stop coming"
+        )
+    return "; ".join(said)
+
+
 def check_content_scan(home: str, daemon_status: str) -> list[Check]:
     """The content scan (revision 78): is it usable, would anybody see its hints, and how many
     documents were really scanned lately. Nothing to say while it is off, the default."""
@@ -1020,9 +1035,7 @@ def check_content_scan(home: str, daemon_status: str) -> list[Check]:
                 f"in the last {scan_stats.DAYS} days (as far as the audit log goes back) "
                 f"{counts.scanned} of {due} documents were scanned"
                 + (f"; not scanned: {reasons}" if reasons else ""),
-                "most were not scanned, so no hint says nothing about them"
-                if counts.mostly_missed
-                else "",
+                _missed_help(counts),
             )
         )
     if counts.not_paused:

@@ -146,13 +146,9 @@ def _now() -> str:
 
 
 def shown_reason(decision: pipeline.Decision) -> str:
-    """The reason as the user reads it: the rules' own, then what the content scan adds."""
-    if not decision.hint:
-        return decision.reason
-    reason = decision.reason
-    if reason and reason[-1] not in ".!?":
-        reason += "."
-    return f"{reason} {decision.hint}".strip()
+    """The reason as the user reads it: the rules' own, and around it what the content scan
+    adds (a mark before it, the sentence after it)."""
+    return scan_hint.added(decision.reason, decision.hint)
 
 
 def build_record(
@@ -738,6 +734,8 @@ class Daemon:
             record["cached"] = outcome.cached
         if outcome.lines is not None:
             record["lines"] = list(outcome.lines)
+        if outcome.paused_ms:  # it stood still for decisions meanwhile (revision 81)
+            record["paused_ms"] = outcome.paused_ms
         if outcome.not_paused:  # a busy scan can slow decisions down (review MS-1 of M8)
             record["not_paused"] = outcome.not_paused
             if not self._said_not_paused:

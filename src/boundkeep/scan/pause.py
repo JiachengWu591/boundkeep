@@ -9,6 +9,9 @@ fails nor waits for it; what went wrong is kept for the record of the document (
 The scan always goes on again: when the last of several decisions ends, however it ends, and at the
 latest ``MOST_S`` after a decision began. A thread of its own looks after that, so that it does not
 depend on a decision that hangs.
+
+``held_s`` says for how long a child has stood still: time that ran out while calls were judged
+is not the scanner's failure (revision 81, review S-1).
 """
 
 from __future__ import annotations
@@ -101,6 +104,8 @@ class Pause:
         self._target: Target | None = None
         self._end: Callable[[], None] = lambda: None
         self._held = False
+        # (the seconds a child has stood still, all of them; since when one does right now)
+        self._stood: tuple[float, float | None] = (0.0, None)
         self._problem = ""
         self._watcher: threading.Thread | None = None
 
@@ -141,17 +146,34 @@ class Pause:
             return True
         if not wanted:
             said = self._call(target.go)
-            self._held = said == FAILED
+            self._hold(said == FAILED)
             return not self._held
         if not target.able:
             self._problem = NO_CALL
             return True
         said = self._call(target.stop)
-        self._held = said == DONE
+        self._hold(said == DONE)
         if said == FAILED:
             self._problem = FAILED
             self._call(target.go)  # should a part of it stand still
         return True
+
+    def _hold(self, held: bool) -> None:
+        """Under the lock: the target stands still from now on, or no longer does."""
+        if held != self._held:
+            total, since = self._stood
+            now = self._clock()
+            if held:
+                self._stood = (total, now)
+            else:
+                self._stood = (total + max(0.0, now - (now if since is None else since)), None)
+            self._held = held
+
+    def held_s(self) -> float:
+        """For how long a child has stood still for decisions, all in all and up to this moment.
+        Only differences of it mean something. Never waits: no lock is taken."""
+        total, since = self._stood
+        return total if since is None else total + max(0.0, self._clock() - since)
 
     @staticmethod
     def _call(what: Callable[[], str]) -> str:
@@ -184,7 +206,8 @@ class Pause:
         """The child has been ended. It is told to go on all the same, in case it has not."""
         with self._lock:
             target, held = self._target, self._held
-            self._target, self._held = None, False
+            self._target = None
+            self._hold(False)
             if target is not None:
                 if held:
                     self._call(target.go)

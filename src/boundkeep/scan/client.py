@@ -1,4 +1,4 @@
-"""The daemon's side of the content scan (spec §7, §10 and §11 "内容扫描", revisions 78 to 80).
+"""The daemon's side of the content scan (spec §7, §10 and §11 "内容扫描", revisions 78 to 81).
 
 One thread of its own does everything that takes time: the cheap check at the start, loading the
 model when the first document comes, one document after the other, and ending the child after ten
@@ -10,6 +10,9 @@ the queue until the old child is gone and is then given to a new one. Nothing is
 that is being ended, and there is never more than one.
 
 While a call is judged (``judging``) the child stands still, whatever it is doing; see ``pause``.
+The limits go by the clock all the same. A step that runs out of time while the child stood still
+for most of it is nobody's failure (``PAUSED``): nothing is counted against the scanner, and what
+waits in the queue goes on waiting (revision 81, review S-1 of M8).
 
 What the child says is checked like the answer of a stranger (``read_answer``): numbers in their
 ranges or a code of a fixed list. Its words never reach a log or a question.
@@ -38,6 +41,7 @@ from boundkeep.scan.document import (
     FOUND,
     NOT_SCANNED,
     NOTHING_FOUND,
+    PAUSED,
     Document,
     Outcome,
     lines_of,
@@ -364,7 +368,7 @@ class ContentScanner:
         self._free_commit = free_commit
         self._clock = clock
         self._cond = threading.Condition()
-        self._pause = Pause()
+        self._pause = Pause(clock=clock)
         self._thread: threading.Thread | None = None
         self._closed = False
         self._settings: ContentScan | None = None  # None: turned off
@@ -373,6 +377,7 @@ class ContentScanner:
         self._child: _Child | None = None
         self._ready = False  # the child has loaded the model
         self._check_wanted = False
+        self._check_at = 0.0  # not before: a check that was held up is tried again later
         self._checking = False
         self._code = ""  # why it is unavailable
         self._retry_at = 0.0
@@ -466,7 +471,7 @@ class ContentScanner:
         self._cache.clear()
         self._version = None
         self._code, self._retry_at, self._failures, self._start_at = "", 0.0, 0, 0.0
-        self._check_wanted = False
+        self._check_wanted, self._check_at = False, 0.0
 
     def _next(self) -> tuple[str, Any]:
         """What to do now; waits until there is something."""
@@ -481,21 +486,22 @@ class ContentScanner:
                     self._settings is None or _model(child.settings) != _model(self._settings)
                 ):
                     return "end", None
-                if self._check_wanted:
+                now = self._clock()
+                if self._check_wanted and self._check_at <= now:
                     self._check_wanted, self._checking = False, True
                     return "check", self._settings
-                now = self._clock()
-                until: float | None = None
+                waits = [self._check_at] if self._check_wanted else []
                 if self._queue:
                     # after a failure the next child waits a little, and the documents with it
-                    until = now if child is not None or self._code else self._start_at
-                    if until <= now:
+                    start = now if child is not None or self._code else self._start_at
+                    if start <= now:
                         return "scan", self._queue.popleft()
+                    waits.append(start)
                 elif child is not None:
-                    until = self._rest_at
-                    if until <= now:
+                    if self._rest_at <= now:
                         return "end", None
-                self._cond.wait(None if until is None else until - now)
+                    waits.append(self._rest_at)
+                self._cond.wait(min(waits) - now if waits else None)
 
     # -- the scanner's thread ----------------------------------------------------------------
 
@@ -530,19 +536,26 @@ class ContentScanner:
             if found is not None:
                 self._cache.move_to_end(digest)
         cached = found is not None
-        not_paused = ""
+        not_paused, stood_ms = "", 0
         if found is None:
             self._pause.problem()  # what was before is not this document's
+            held = self._pause.held_s()
             try:
                 found = self._ask(document.text)
             except _NotScanned as failed:
-                missed = self._pause.problem()
-                self._tell(document, Outcome(NOT_SCANNED, failed.reason, digest, not_paused=missed))
+                outcome = Outcome(
+                    NOT_SCANNED,
+                    failed.reason,
+                    digest,
+                    not_paused=self._pause.problem(),
+                    paused_ms=self._stood_ms(held),
+                )
+                self._tell(document, outcome)
                 return
             except Exception:
                 self._tell(document, Outcome(NOT_SCANNED, "worker-exited", digest))
                 raise
-            not_paused = self._pause.problem()
+            not_paused, stood_ms = self._pause.problem(), self._stood_ms(held)
             with self._cond:
                 child = self._child
                 if (
@@ -568,12 +581,35 @@ class ContentScanner:
                 ms=0 if cached else found.ms,
                 cached=cached,
                 not_paused=not_paused,
+                paused_ms=stood_ms,
             ),
         )
+
+    def _stood_ms(self, held: float) -> int:
+        return int((self._pause.held_s() - held) * 1000)
+
+    def _stood_still(self, began: float, held: float) -> bool:
+        """Did the scan stand still, for decisions, for half of the time since ``began`` or more?
+        ``held``: what ``held_s`` said then."""
+        took = self._clock() - began
+        return took > 0 and (self._pause.held_s() - held) * 2 >= took
+
+    def _held_up(self, began: float, held: float) -> bool:
+        """A step ran out of time. Was that because calls were judged for most of it? Then it is
+        nobody's failure (review S-1 of M8): the child is ended all the same, because it would
+        answer when nobody listens any more, but nothing is counted against the scanner and
+        what waits in the queue stays there."""
+        with self._cond:
+            child = self._child
+        if (child is not None and child.why) or not self._stood_still(began, held):
+            return False
+        self._end_child()
+        return True
 
     def _ask(self, text: str) -> Answer:
         child = self._ready_child()
         child.asked += 1
+        began, held = self._clock(), self._pause.held_s()
         try:
             said = self._exchange(
                 child,
@@ -583,6 +619,8 @@ class ContentScanner:
                 self._times.document + self._times.grace,
             )
         except _Late:
+            if self._held_up(began, held):
+                raise _NotScanned(PAUSED) from None
             raise self._failed(child, "timeout") from None
         except _Gone:
             raise self._failed(child, "worker-exited") from None
@@ -594,8 +632,8 @@ class ContentScanner:
                 self._rest_at = self._clock() + self._times.idle
         if isinstance(said, Answer):
             return said
-        if said == "timeout":
-            raise _NotScanned("timeout")
+        if said == "timeout":  # the child's own clock went on while it stood still
+            raise _NotScanned(PAUSED if self._stood_still(began, held) else "timeout")
         if said == "input":
             raise _NotScanned("no-text")
         raise self._refused(child, str(said))
@@ -617,10 +655,13 @@ class ContentScanner:
         if not self._memory_for(settings):
             raise _NotScanned("low-memory")
         limit = LIMITS[settings.variant]
+        began, held = self._clock(), self._pause.held_s()
         try:
             child = self._start("scan", settings, limit)
             said = self._configure_child(child, self._times.load)
         except _Late:
+            if self._held_up(began, held):
+                raise _NotScanned(PAUSED) from None
             self._drop_waiting("load-timeout")
             raise self._failed(self._child, "load-timeout") from None
         except (_Gone, OSError):
@@ -633,6 +674,8 @@ class ContentScanner:
         with self._cond:
             self._ready, self._code = True, ""
             self._rest_at = self._clock() + self._times.idle
+            if self._check_at:  # a check that was held up: loading has answered what it asks
+                self._check_wanted, self._check_at = False, 0.0
         return child
 
     def _memory_for(self, settings: ContentScan) -> bool:
@@ -765,10 +808,15 @@ class ContentScanner:
         code = "worker-exited"
         said: Answer | Loaded | str | None = None
         child: _Child | None = None
+        again = False
+        began, held = self._clock(), self._pause.held_s()
         try:
             child = self._start("check", settings, CHECK_LIMIT)
             said = self._configure_child(child, self._times.check)
-        except (_Late, _Gone, _Bad, OSError):
+        except _Late:
+            # held up by decisions: that says nothing about ipiscan (review S-1 of M8)
+            again = self._stood_still(began, held)
+        except (_Gone, _Bad, OSError):
             pass
         finally:
             self._end_child()
@@ -780,7 +828,10 @@ class ContentScanner:
         with self._cond:
             self._checking = False
             asked_for = self._settings is not None and _model(self._settings) == _model(settings)
-            if asked_for and not self._check_wanted and not (child is not None and child.why):
+            mine = asked_for and not self._check_wanted and not (child is not None and child.why)
+            if mine and again:  # still "checking": once more, later
+                self._check_wanted, self._check_at = True, self._clock() + self._times.retry
+            elif mine:
                 self._code = code
                 # what the check could not say, the next document finds out
                 self._retry_at = self._clock() + (self._times.retry if said is not None else 0.0)

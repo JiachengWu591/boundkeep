@@ -17,6 +17,9 @@ from boundkeep.docnames import is_document
 FOUND: Final = "found"
 NOTHING_FOUND: Final = "nothing-found"  # which is not "safe": the detector misses attacks
 NOT_SCANNED: Final = "not-scanned"
+# A reason of NOT_SCANNED: the time ran out while calls were judged and the scan stood still.
+# Not a failure of the scanner (revision 81).
+PAUSED: Final = "paused"
 
 MAX_CHARS: Final = 262_144
 MAX_ID_CHARS: Final = 200
@@ -50,6 +53,8 @@ class Outcome:
     cached: bool = False
     # why it did not stand still while a call was judged, a code of ``pause`` (revision 80)
     not_paused: str = ""
+    # for how long the scan stood still for decisions while this was the scanner's work (81)
+    paused_ms: int = 0
 
 
 def told(record: Mapping[str, Any]) -> str:
