@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -830,7 +831,7 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             if event == "PostToolUse" and matcher != wanted:
                 wrong.append(layer.name)
                 web = web or approval
-                reads.add("Read" in re.split(r"[^A-Za-z0-9_]+", str(matcher)))
+                reads.add(runs_after_read(matcher))
                 break
     if wrong:
         why = (
@@ -848,6 +849,8 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             else "it is not the one taint.sources gives: a source call it leaves out does not "
             "mark the session after it ran"
         )
+        if policy.content_scan.enabled and False in reads and "no document" not in why:
+            why += "; and it does not contain Read: no document is scanned"
         checks.append(
             Check(
                 "taint-sources",
@@ -857,6 +860,21 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             )
         )
     return checks
+
+
+def runs_after_read(matcher: str | None) -> bool:
+    """Does a hook with this matcher run after a ``Read``? The content scan needs it."""
+    return matcher in (None, "", "*") or "Read" in re.split(r"[^A-Za-z0-9_]+", str(matcher))
+
+
+def reads_reach_us(layer: Layer) -> bool | None:
+    """Does our PostToolUse hook in this settings file run after a ``Read``? None: there is none."""
+    matchers = [
+        matcher
+        for event, matcher, _hook in ownhook.own_hooks_in(layer.doc.data if layer.doc else None)
+        if event == "PostToolUse"
+    ]
+    return any(map(runs_after_read, matchers)) if matchers else None
 
 
 def check_web_approval(layers: list[Layer], daemon_status: str) -> list[Check]:
@@ -888,9 +906,8 @@ def check_web_approval(layers: list[Layer], daemon_status: str) -> list[Check]:
 
 _STATUS_SCAN = re.compile(r"(?:^|; )scan=([a-z-]+)(?::([a-z-]+))?")
 _DAEMON_AGAIN = "then 'boundkeep stop' and start the daemon again"
-# What ipiscan itself says, in its own words, which the daemon never passes on. The first time it
-# fetches the model (the user's own command; boundkeep never downloads one).
-_IPISCAN_TRY = "echo hello | ipiscan scan --variant {variant} -"
+# A program in the current folder can take the place of the real one (review MS-5 of M8).
+_ELSEWHERE = "from a folder that is no project"
 
 
 _SCAN_WORDS = {
@@ -907,30 +924,43 @@ def scan_words(code: str) -> str:
     return _SCAN_WORDS.get(code, "the scanner failed again and again")
 
 
+def ipiscan_line(variant: str) -> str:
+    """The command that lets ipiscan itself say what is wrong, in its own words, which the daemon
+    never passes on. The first time it fetches the model (the user's own command; boundkeep never
+    downloads one)."""
+    name = "ipiscan.exe" if os.name == "nt" else "ipiscan"
+    program = os.path.join(sysconfig.get_path("scripts"), name)
+    if os.path.isfile(program):
+        return install.run_line(program, f"scan --variant {variant} -", before="echo hello | ")
+    start = f'-P -c "import ipiscan.cli; ipiscan.cli.main()" scan --variant {variant} -'
+    return install.run_line(sys.executable, start, before="echo hello | ")
+
+
 def _scan_help(code: str, scan: ContentScan) -> str:
     """What the user can do about ``unavailable:<code>``."""
-    pip = f"{install.quoted(sys.executable)} -m pip install"
-    try_it = _IPISCAN_TRY.format(variant=scan.variant)
+    try_it = ipiscan_line(scan.variant)
     size = "366 MB" if scan.variant == "int8" else "1230 MB"
-    if code == "not-installed":
-        return f'run {pip} "boundkeep[scan]", {_DAEMON_AGAIN}'
-    if code == "wrong-version":
-        return f'run {pip} --upgrade "boundkeep[scan]", {_DAEMON_AGAIN}'
+    if code in ("not-installed", "wrong-version"):
+        # -P: no ``pip.py`` of the current folder
+        how = "-P -m pip install --upgrade" if code == "wrong-version" else "-P -m pip install"
+        line = install.run_line(sys.executable, f'{how} "boundkeep[scan]"')
+        return f"run this {_ELSEWHERE}, {_DAEMON_AGAIN}: {line}"
     if code == "model-missing":
         if scan.model_dir:
             return "put them into content_scan.model_dir, or remove model_dir from the policy"
         return (
-            f"boundkeep never downloads them: '{try_it}', run by you, fetches the {scan.variant} "
-            f"model ({size}) once. With IPISCAN_MODEL_DIR set, only that folder counts"
+            "boundkeep never downloads them, and with IPISCAN_MODEL_DIR set only that folder "
+            f"counts. This, run by you {_ELSEWHERE}, fetches the {scan.variant} model ({size}) "
+            f"once: {try_it}"
         )
     if code == "model-error":
         other = "set content_scan.variant: fp32; " if scan.variant == "int8" else ""
-        return f"{other}'{try_it}' prints why"
+        return f"{other}this, run {_ELSEWHERE}, prints why: {try_it}"
     if code == "memory-limit":
         return "please report it, with the versions of ipiscan and onnxruntime"
     return (
-        f"'{try_it}' shows whether ipiscan works here; the daemon tries again by itself, at most "
-        "once a minute, when a document is read"
+        "the daemon tries again by itself, at most once a minute, when a document is read; this, "
+        f"run {_ELSEWHERE}, shows whether ipiscan works here: {try_it}"
     )
 
 
@@ -993,6 +1023,18 @@ def check_content_scan(home: str, daemon_status: str) -> list[Check]:
                 "most were not scanned, so no hint says nothing about them"
                 if counts.mostly_missed
                 else "",
+            )
+        )
+    if counts.not_slowed:
+        checks.append(
+            Check(
+                name,
+                WARN,
+                f"{counts.not_slowed} of these were scanned at normal speed: the system did not "
+                "take the low priority or the power saving mode",
+                "nothing is wrong with the results. While a long document is scanned, a command "
+                "that would be denied in a very large project can become a question; the 'scan' "
+                "records of the audit log say what did not work (not_slowed)",
             )
         )
     return checks

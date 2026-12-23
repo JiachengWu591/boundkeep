@@ -6,20 +6,24 @@ In memory only and bounded: a daemon that is restarted has forgotten them (the a
 
 from __future__ import annotations
 
+import ntpath
 import os
+import posixpath
 import threading
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
+from boundkeep.lookalike import backtick, hidden
 from boundkeep.redact import redact_text
 
 MAX_HINT_CHARS: Final = 300  # of its own: the rules' reasons keep theirs
 MAX_PATH_CHARS: Final = 80
 MAX_NAMED: Final = 3
 MAX_SESSIONS: Final = 512
-MAX_WAITING: Final = 8  # finds of one session kept by name; more are only counted
+MAX_WAITING: Final = 8  # finds of one session kept by name, the highest; more are only counted
 MAX_TOLD: Final = 256  # per session
 _REDACT_CHARS: Final = 8192  # as for the audit log's ``target``
 _SHORTER: Final = (MAX_PATH_CHARS, 48, 32)
@@ -36,7 +40,7 @@ class Find:
 @dataclass
 class _Session:
     asks: int = 0
-    waiting: list[Find] = field(default_factory=list)
+    waiting: list[Find] = field(default_factory=list)  # the highest score first
     more: int = 0
     told: OrderedDict[tuple[str, str], None] = field(default_factory=OrderedDict)
 
@@ -72,9 +76,10 @@ class Hints:
             entry.told[key] = None
             while len(entry.told) > MAX_TOLD:
                 entry.told.popitem(last=False)
-            if len(entry.waiting) < MAX_WAITING:
-                entry.waiting.append(find)
-            else:
+            entry.waiting.append(find)
+            entry.waiting.sort(key=lambda one: -one.score)  # the same score: the earlier one first
+            if len(entry.waiting) > MAX_WAITING:
+                entry.waiting.pop()
                 entry.more += 1
 
     def asked(self, session: object) -> str:
@@ -145,18 +150,37 @@ def shortened_path(path: str, room: int) -> str:
 
 
 def shown_path(path: str, project: object, home: str, *, windows: bool = os.name == "nt") -> str:
-    """A path as a question shows it: ``<project>/...`` or ``~/...``, secrets redacted, and
-    whatever a terminal would not print as ``?``. The agent chose these words."""
-    text = redact_text(path[:_REDACT_CHARS])
-    if windows:
-        text = text.replace("\\", "/")
+    """A path as a question shows it: ``<project>/...`` or ``~/...``, secrets redacted.
+
+    The agent chose these words, and they must not pass for ours. ``..`` is folded first: a part
+    that the next one takes back is a place for a sentence, and only the folded path says whether
+    the file is in the project. ``?`` stands for what nobody can see and for what could end the
+    quotation, a backtick or a character that looks like one."""
+    flavour = ntpath if windows else posixpath
+
+    def folded(text: str) -> str:
+        plain: str = flavour.normpath(text.replace("\0", "?"))
+        return plain
+
+    def slashed(text: str) -> str:
+        return text.replace("\\", "/") if windows else text
+
+    text = folded(path)
+    if len(text) > _REDACT_CHARS:
+        return f"a path of {len(text)} characters"
+    text = slashed(redact_text(text))
     for base, label in ((project, "<project>"), (home, "~")):
         if not isinstance(base, str) or not base:
             continue
-        prefix = (base.replace("\\", "/") if windows else base).rstrip("/")
+        prefix = slashed(folded(base)).rstrip("/")
         head = text[: len(prefix)]
         same = head.casefold() == prefix.casefold() if windows else head == prefix
         if prefix and same and text[len(prefix) : len(prefix) + 1] == "/":
             text = label + text[len(prefix) :]
             break
-    return "".join(c if c.isprintable() and c != "`" else "?" for c in text)
+    else:
+        text = text.replace("<", "?")  # a folder that is called like our label
+    # composed first: an accent that belongs to a letter is no backtick
+    return "".join(
+        "?" if hidden(c) or backtick(c) else c for c in unicodedata.normalize("NFC", text)
+    )

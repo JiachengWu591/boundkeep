@@ -323,6 +323,7 @@
     "n-llm-key": {"en": "An LLM audit is configured, but boundkeep in the background has no key for it. Calls no rule decides are asked.", "zh": "配置了 LLM 审计，但是后台的 boundkeep 没有拿到密钥。没有规则管的调用都会问你。"},
     "n-llm-paused": {"en": "While this window is open the LLM audit is paused: calls no rule decides are all asked. It goes on when you close the window.", "zh": "这个窗口开着的时候 LLM 审计是停的，没有规则管的调用都会问你。关掉窗口就恢复。"},
     "n-marks": {"en": "{count} project(s) are marked: a session that had read untrusted content wrote there. Development tools ask again in them.", "zh": "有 {count} 个项目带着标记：读过不可信内容的会话在那里写过东西，所以那里的开发工具会再问一次。"},
+    "n-scan-no-hook": {"en": "The document scan is on, but the hook in {path} does not run after a file was read: no document is scanned. Run init again. This changes nothing about the protection.", "zh": "打开了文档扫描，但是 {path} 里的 hook 在读完文件之后不运行，所以一份文档都没有扫描。再运行一次 init 就好。这不影响保护。"},
     "n-scan-unavailable": {"en": "Documents the agent reads are not scanned: {why}. This changes nothing about the protection.", "zh": "agent 读的说明文档没有扫描：{why}。这不影响保护。"},
     "n-scan-missed": {"en": "Most documents the agent read in the last {days} days were not scanned ({count} of {due}). This changes nothing about the protection.", "zh": "最近 {days} 天 agent 读的说明文档多数没有扫描（{due} 份里有 {count} 份）。这不影响保护。"},
     "n-icon-changed": {"en": "The icon {path} was changed since boundkeep made it. Do not open it before you know where it leads.", "zh": "图标 {path} 被改过，不是 boundkeep 建的那个了。弄清楚它指向哪里之前，不要打开它。"},

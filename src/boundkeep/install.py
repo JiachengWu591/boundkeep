@@ -939,6 +939,22 @@ def quoted(path: str) -> str:
     return "'" + path.replace("'", "'\\''") + "'"
 
 
+def run_line(program: str, arguments: str, *, before: str = "") -> str:
+    """A command line for a person to run ``program``, given by its full path: a bare name would
+    run a file of that name in the current folder first (``cmd``; review MS-5 of M8).
+
+    PowerShell runs a quoted path only after ``&``, which ``cmd`` does not take (both measured):
+    a path that needs quotes gets a line for each of the two."""
+    if program and all(ch.isalnum() or ch in "\\/:._-" for ch in program):
+        return f"{before}{program} {arguments}"
+    if os.name != "nt":
+        return f"{before}{quoted(program)} {arguments}"
+    return (
+        f"{before}& {quoted(program)} {arguments}  (in PowerShell), or  "
+        f'{before}"{program}" {arguments}  (in cmd)'
+    )
+
+
 def project_folder(settings_path: str) -> str:
     """The folder of a project-level install (above ``.claude/settings.json``)."""
     return os.path.dirname(os.path.dirname(settings_path))

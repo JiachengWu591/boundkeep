@@ -194,7 +194,8 @@ const bkControl = (function () {
     // the description of a shell command is for reading: what it says is not run
     const shell = item.tool === "Bash" || item.tool === "PowerShell";
     const skip = (key, value) => (shell && key === "description" ? undefined : value);
-    const odd = lookalikes([JSON.stringify(item.input, skip), item.cwd, item.project_dir].join(" "));
+    // the hint is not the input: its file names are the agent's words as well
+    const odd = lookalikes([JSON.stringify(item.input, skip), item.cwd, item.project_dir, item.hint].join(" "));
     add("odd", odd ? t("fact-odd-text", { chars: odd }) : null);
     const author = bkText.has("author-" + item.author) ? "author-" + item.author : "author-other";
     const why = item.why.replace(/^boundkeep(?: \([^)]*\))?: /, "");

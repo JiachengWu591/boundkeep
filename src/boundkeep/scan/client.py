@@ -48,7 +48,9 @@ MAX_QUEUED: Final = 32
 MAX_QUEUED_CHARS: Final = 2_000_000
 MAX_CACHED: Final = 256
 MAX_ANSWER_BYTES: Final = 4096
+MAX_UNREAD: Final = 1  # lines of the child nobody has read yet: it answers when it is asked
 THREADS: Final = 4
+NICENESS: Final = 10  # POSIX
 MAX_FAILURES: Final = 5  # in a row; then only one try a minute
 
 # Measured (docs/m8-plan.md 6.1, Windows 11, i7-13700H): loading takes 798 MB of commit with int8
@@ -109,9 +111,11 @@ class Times:
     """Seconds; tests use shorter ones."""
 
     idle: float = 600.0
-    document: float = 60.0  # ipiscan's own limit, looked at between two chunks
-    grace: float = 5.0  # on top of it, then the child is ended
-    load: float = 60.0
+    # Measured in the background (revision 79, i7-13700H): the longest text one ``Read`` brings
+    # takes 75 s with int8 and 127 s with fp32, loading 5 s and 8 s.
+    document: float = 300.0  # ipiscan's own limit, looked at between two chunks
+    grace: float = 30.0  # on top of it, then the child is ended
+    load: float = 120.0
     check: float = 60.0
     retry: float = 60.0  # between two tries while it is unavailable
     backoff: float = 0.5  # after a failure; doubles
@@ -202,9 +206,28 @@ def read_answer(line: bytes, n: int, size: int) -> Answer | Loaded | str:
     )
 
 
+def _be_nice(group: int) -> tuple[str, ...]:
+    """POSIX: a low priority for a process group; what did not work (not tried on Linux yet, spec
+    §16 item 34)."""
+    get, put = getattr(os, "getpriority", None), getattr(os, "setpriority", None)
+    if get is None or put is None:
+        return ("priority",)
+    which = getattr(os, "PRIO_PGRP", 1)
+    with contextlib.suppress(OSError):
+        if get(which, group) < NICENESS:
+            put(which, group, NICENESS)
+        if get(which, group) >= NICENESS:
+            return ()
+    return ("priority",)
+
+
 class _Child:
     """One process of ``worker.py`` with its limits. ``kill`` may be called by any thread; the
-    rest belongs to the scanner's own."""
+    rest belongs to the scanner's own.
+
+    On Windows it is started suspended and runs only once it is in the job: whatever it starts is
+    in there too. The ``python.exe`` of a virtual environment starts the real interpreter, and
+    that one cannot be put into the job afterwards (review MS-2 of M8)."""
 
     def __init__(
         self,
@@ -220,6 +243,8 @@ class _Child:
         self.settings = settings
         self.lines: deque[bytes] = deque()
         self.ended = False
+        self.talked = False  # it wrote more than it was asked for, and was ended for that
+        self.not_slowed: tuple[str, ...] = ()  # what of running in the background did not work
         self.why = ""  # set by whoever ends it for a reason of their own
         self.asked = 0
         self._cond = cond
@@ -227,7 +252,7 @@ class _Child:
         self._closed = False
         self._job = winmem.LimitedJob(limit) if sys.platform == "win32" else None
         extra: dict[str, Any] = (
-            {"creationflags": subprocess.CREATE_NO_WINDOW}
+            {"creationflags": subprocess.CREATE_NO_WINDOW | winmem.CREATE_SUSPENDED}
             if sys.platform == "win32"
             else {"start_new_session": True}
         )
@@ -246,17 +271,26 @@ class _Child:
                 self._job.close()
             raise
         try:
-            self.limit(self._proc.pid)
+            if self._job is not None:
+                self._job.add(self._proc.pid)
+                winmem.resume(self._proc.pid)
+            else:
+                self.not_slowed = _be_nice(self._proc.pid)
         except OSError:
             self.finish()
             raise
         threading.Thread(target=self._read, name="boundkeep-scan-read", daemon=True).start()
 
-    def limit(self, pid: int) -> None:
-        """Under the memory limit, and to be ended with the rest. The process that was started
-        may only be the launcher of a virtual environment: the interpreter says its own number."""
-        if self._job is not None:
-            self._job.add(pid)
+    def met(self, pid: int) -> None:
+        """The interpreter says its own number: it may not be the process that was started. It is
+        only looked for in the job, and from now on it runs in the background. Raises ``OSError``
+        when there is no such process."""
+        if self._job is None:
+            return
+        missing = self._job.slow_down(pid)
+        if missing is None:
+            raise _Bad  # a process of somebody else (review MS-7)
+        self.not_slowed = missing
 
     def _read(self) -> None:
         source = self._proc.stdout
@@ -269,11 +303,15 @@ class _Child:
                 line = b""
             whole = line.endswith(b"\n")
             with self._cond:
-                if line:
+                if line and len(self.lines) >= MAX_UNREAD:
+                    self.talked, whole = True, False  # and not read any further
+                elif line:
                     self.lines.append(line)
                 if not whole:
                     self.ended = True
                 self._cond.notify_all()
+        if self.talked:
+            self.kill()
 
     def send(self, value: Mapping[str, Any]) -> None:
         pipe = self._proc.stdin
@@ -499,6 +537,7 @@ class ContentScanner:
             if found is not None:
                 self._cache.move_to_end(digest)
         cached = found is not None
+        not_slowed: tuple[str, ...] = ()
         if found is None:
             try:
                 found = self._ask(document.text)
@@ -510,6 +549,7 @@ class ContentScanner:
                 raise
             with self._cond:
                 child = self._child
+                not_slowed = child.not_slowed if child is not None else ()
                 if (
                     child is not None
                     and self._settings is not None
@@ -532,6 +572,7 @@ class ContentScanner:
                 chunks=found.chunks,
                 ms=0 if cached else found.ms,
                 cached=cached,
+                not_slowed=not_slowed,
             ),
         )
 
@@ -569,6 +610,8 @@ class ContentScanner:
             child, settings = self._child, self._settings
             code = self._code if self._clock() < self._retry_at else ""
         if child is not None:
+            if child.talked:
+                raise self._failed(child, "bad-answer")
             if not child.ended:
                 return child
             self._end_child()  # it went away while nobody asked it anything
@@ -630,7 +673,7 @@ class ContentScanner:
             pid = hello["pid"] if set(hello) == {"pid"} else 0
         except (ValueError, TypeError, RecursionError):
             raise _Bad from None
-        child.limit(_count(pid, 1, 2**32 - 1))
+        child.met(_count(pid, 1, 2**32 - 1))
         settings = child.settings
         config = {
             "variant": settings.variant,
@@ -661,6 +704,8 @@ class ContentScanner:
     def _line(self, child: _Child, until: float) -> bytes:
         with self._cond:
             while True:
+                if child.talked:
+                    raise _Bad
                 if child.lines:
                     return child.lines.popleft()
                 if child.ended:

@@ -31,6 +31,7 @@ _READ: Final = 1 << 20
 class Counts:
     scanned: int
     not_scanned: Mapping[str, int]  # by reason; an empty file is not one that should have been
+    not_slowed: int = 0  # of the scanned ones: the scanner did not run in the background
 
     @property
     def missed(self) -> int:
@@ -44,7 +45,8 @@ class Counts:
 @dataclass
 class _Read:
     offset: int = 0
-    seen: list[tuple[float, str]] = field(default_factory=list)  # (when, "" or why not)
+    # (when, "" or why not, was it at normal speed)
+    seen: list[tuple[float, str, bool]] = field(default_factory=list)
 
 
 _lock = threading.Lock()
@@ -56,7 +58,7 @@ def count(home: str, *, now: float | None = None, days: int = DAYS) -> Counts:
     since = (time.time() if now is None else now) - days * 86400
     base = audit_log_file(home)
     reasons: Counter[str] = Counter()
-    scanned = 0
+    scanned = not_slowed = 0
     with _lock:
         met: dict[tuple[int, int], _Read] = {}
         for path in (base, *(f"{base}.{n}" for n in range(1, _BACKUPS + 1))):
@@ -74,14 +76,15 @@ def count(home: str, *, now: float | None = None, days: int = DAYS) -> Counts:
         _files.clear()
         _files.update(met)
         for known in met.values():
-            for when, why in known.seen:
+            for when, why, fast in known.seen:
                 if when < since:
                     continue
                 if why:
                     reasons[why] += 1
                 else:
                     scanned += 1
-    return Counts(scanned, dict(reasons.most_common()))
+                    not_slowed += fast
+    return Counts(scanned, dict(reasons.most_common()), not_slowed)
 
 
 def _go_on(file: Any, known: _Read) -> None:
@@ -95,7 +98,7 @@ def _go_on(file: Any, known: _Read) -> None:
                 known.seen.append(one)
 
 
-def _entry(line: bytes) -> tuple[float, str] | None:
+def _entry(line: bytes) -> tuple[float, str, bool] | None:
     try:
         record = json.loads(line)
         when = datetime.datetime.fromisoformat(record["ts"]).timestamp()
@@ -104,8 +107,8 @@ def _entry(line: bytes) -> tuple[float, str] | None:
     if record.get("event") != "scan":
         return None  # a command that contains the words
     if record.get("result") in (FOUND, NOTHING_FOUND):
-        return when, ""
+        return when, "", bool(record.get("not_slowed"))
     reason = record.get("reason")
     if reason == "empty":
         return None
-    return when, reason if isinstance(reason, str) and reason else "unknown"
+    return when, reason if isinstance(reason, str) and reason else "unknown", False
