@@ -97,7 +97,9 @@ def test_the_next_question_says_it_once(rig: Rig) -> None:
     rig.read()
     asked = rig.ask()
     assert asked.decision == "ask"
-    assert asked.reason.startswith(plain.rstrip("."))
+    # revision 81: a mark, then the reason as it was, then the sentence
+    own = plain.removeprefix(hint.OURS).rstrip(".")
+    assert asked.reason.startswith(f"{hint.OURS}{hint.MARK} {own}")
     assert SAYS in asked.reason
     assert asked.reason.endswith("It can be wrong.")
     assert rig.ask().reason == plain
@@ -182,8 +184,8 @@ def test_a_long_reason_keeps_all_of_its_own_words(
     monkeypatch.setattr(rig.daemon, "_review", review)
     rig.read(path="E:\\proj\\" + "d" * 300 + ".md")
     reason = rig.ask().reason
-    assert reason.startswith("r" * 600 + ". ipiscan: ")
-    assert len(reason) <= 600 + 2 + hint.MAX_HINT_CHARS
+    assert reason.startswith(hint.MARK + " " + "r" * 600 + ". ipiscan: ")
+    assert len(reason) <= len(hint.MARK) + 1 + 600 + 2 + hint.MAX_HINT_CHARS
 
 
 def test_a_hint_that_fails_leaves_the_question(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

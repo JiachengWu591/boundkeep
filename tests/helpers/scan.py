@@ -20,7 +20,8 @@ from boundkeep.scan.document import FOUND, NOT_SCANNED, NOTHING_FOUND, Document,
 # request), "exit", "hang", "last" (answers and never reads again), "flood" (answers and goes on
 # writing), "twice ..." (answers, then writes that as well), "endless" (one line without an end),
 # "later" (answers, and a moment later begins to write without being asked), "spin 0.5" (uses the
-# CPU for so many seconds, then answers 0.97).
+# CPU for so many seconds, then answers 0.97), "tardy 0.3 timeout" (waits so long, then says the
+# error).
 WORKER = r"""
 import json, os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
@@ -48,6 +49,7 @@ for line in sys.stdin.buffer:
     if word == "exit": os._exit(3)
     if word == "hang": time.sleep(600)
     if word == "slow": time.sleep(float(rest)); word, rest = "score", "0.5"
+    if word == "tardy": time.sleep(float(rest.split()[0])); word, rest = "error", rest.split()[1]
     if word == "spin":
         until = time.process_time() + float(rest)
         while time.process_time() < until: sum(range(2000))

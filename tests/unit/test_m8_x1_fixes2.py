@@ -414,6 +414,7 @@ def test_a_child_that_stands_still_can_be_ended(make: Callable[..., Rig], how: s
 def test_when_calls_never_stop_coming_it_is_not_scanned_and_said_so(
     make: Callable[..., Rig],
 ) -> None:
+    """Revision 81 calls it ``paused``, not ``timeout`` (test_m8_x1_fixes3.py has the rest)."""
     rig = make(times=dataclasses.replace(QUICK, document=0.6, grace=0.4))
     assert rig.scan("score 0.5")[0].result == NOTHING_FOUND
     over = threading.Event()
@@ -429,7 +430,7 @@ def test_when_calls_never_stop_coming_it_is_not_scanned_and_said_so(
     wait_for(lambda: rig.scanner._pause._held, "the first decision")
     try:
         rig.scanner.submit(doc("spin 0.5"))
-        assert reasons(rig.wait(2)[1:]) == [(NOT_SCANNED, "timeout")]
+        assert reasons(rig.wait(2)[1:]) == [(NOT_SCANNED, "paused")]
     finally:
         over.set()
         for one in judges:

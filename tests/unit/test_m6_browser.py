@@ -566,6 +566,7 @@ def test_what_the_content_scan_found_is_a_line_of_its_own(
         text = card.inner_text()
         assert "From the document scan" in text
         assert "ipiscan: this session read" in text
+        assert "note at the end" not in text  # the mark is for a box that scrolls, not for here
         assert "<img src=x>" in text
         assert "\u202e" not in text
         assert card.locator("img").count() == 0
