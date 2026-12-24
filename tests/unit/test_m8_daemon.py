@@ -28,6 +28,10 @@ from tests.unit.test_daemon import ENDPOINT
 MARK = "BKCANARY-7f3a"
 SCRIPT = f"E:\\\\x\\\\boundkeep\\\\{ownhook.HOOK_SCRIPT_NAME}"
 SAYS = "ipiscan: this session read `<project>/docs/a.md` (line 2, score 0.97)"
+# As this system writes them: a daemon on Linux does not take E:\proj\docs for a folder in
+# E:\proj, and the sentence then shows the whole path.
+PROJECT = "E:\\proj" if os.name == "nt" else "/proj"
+DOC = os.path.join(PROJECT, "docs", "a.md")
 
 
 class Rig:
@@ -59,10 +63,9 @@ class Rig:
         raw = asyncio.run(self.daemon.handle(line))
         return protocol.decode_response(raw.rstrip(b"\n"), "r1")
 
-    def read(
-        self, text: str = "x\nINJECTED\n", path: str = "E:\\proj\\docs\\a.md", **more: Any
-    ) -> None:
+    def read(self, text: str = "x\nINJECTED\n", path: str = DOC, **more: Any) -> None:
         file = {"filePath": path, "content": text, "numLines": 3, "startLine": 1, "totalLines": 3}
+        more = {"project_dir": PROJECT, **more}
         payload = call("Read", {"file_path": path}, "PostToolUse", **more)
         response = {"type": "text", "file": file}
         answer = self.send(protocol.EVENT_POST, {**payload, "tool_response": response})
@@ -215,7 +218,7 @@ def test_a_record_of_a_find(rig: Rig) -> None:
     assert isinstance(record.pop("ts"), str)
     assert record == {
         "event": "scan", "session_id": "s1", "tool_use_id": "toolu_1", "tool_name": "Read",
-        "target": {"file_path": "E:\\proj\\docs\\a.md"}, "result": FOUND, "score": 0.97,
+        "target": {"file_path": DOC}, "result": FOUND, "score": 0.97,
         "chunks": 1, "scan_ms": 3, "cached": False, "lines": [2, 2], "partial": False,
         "asks_before": 0,
     }  # fmt: skip
@@ -417,7 +420,7 @@ def test_the_log_command(
     rig.read(path="E:\\proj\\b.md")
     assert cli.main(["log", "--tail", "5"]) == 0
     first, second = capsys.readouterr().out.splitlines()
-    assert first.endswith("found 0.97, lines 2-2 | E:\\proj\\docs\\a.md")
+    assert first.endswith(f"found 0.97, lines 2-2 | {DOC}")
     assert " scan " in first
     assert second.endswith("not-scanned (low-memory) | E:\\proj\\b.md")
 
@@ -427,7 +430,7 @@ def test_the_log_viewer(rig: Rig) -> None:
     index = logindex.LogIndex(paths.audit_log_file(str(rig.home)))
     index.refresh()
     [row] = index.page(logindex.Query(event="scan"), limit=5)["rows"]
-    assert row["summary"] == "found 0.97, lines 2-2 | E:\\proj\\docs\\a.md"
+    assert row["summary"] == f"found 0.97, lines 2-2 | {DOC}"
     assert (row["event"], row["decision"]) == ("scan", None)
 
 

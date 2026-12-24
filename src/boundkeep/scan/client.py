@@ -58,6 +58,7 @@ MAX_ANSWER_BYTES: Final = 4096
 MAX_UNREAD: Final = 1  # lines of the child nobody has read yet: it answers when it is asked
 THREADS: Final = 4
 MAX_FAILURES: Final = 5  # in a row; then only one try a minute
+_CREATE_NO_WINDOW: Final = 0x08000000
 
 # Measured (docs/m8-plan.md 6.1, Windows 11, i7-13700H): loading takes 798 MB of commit with int8
 # and 2045 MB with fp32. ``NEEDS``: that plus 500 MB must be free before a child is started.
@@ -243,7 +244,7 @@ class _Child:
         self._closed = False
         self._job = winmem.LimitedJob(limit) if sys.platform == "win32" else None
         extra: dict[str, Any] = (
-            {"creationflags": subprocess.CREATE_NO_WINDOW | winmem.CREATE_SUSPENDED}
+            {"creationflags": _CREATE_NO_WINDOW | winmem.CREATE_SUSPENDED}
             if sys.platform == "win32"
             else {"start_new_session": True}
         )
@@ -275,12 +276,17 @@ class _Child:
         only looked for in the job, and from now on it stands still while a call is judged. Raises
         ``OSError`` when there is no such process."""
         if self._job is None:
-            self._pause.attach(Group(self._proc.pid), self.kill)
+            self._pause.attach(Group(self._proc.pid, self._collected), self.kill)
             return
         found = self._job.interpreter(pid)
         if found is None:
             raise _Bad  # a process of somebody else (review MS-7)
         self._pause.attach(found, self.kill)
+
+    def _collected(self) -> bool:
+        """POSIX: it has ended and the system has been asked how. From then on its number may
+        belong to somebody else, so nothing is sent there any more."""
+        return self._proc.returncode is not None
 
     def _read(self) -> None:
         source = self._proc.stdout
@@ -302,6 +308,10 @@ class _Child:
                 self._cond.notify_all()
         if self.talked:
             self.kill()
+            # POSIX keeps an entry of it until somebody asks: the next document may be long in
+            # coming.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self._proc.wait(10)
 
     def send(self, value: Mapping[str, Any]) -> None:
         pipe = self._proc.stdin
@@ -320,7 +330,7 @@ class _Child:
             self.why = self.why or why
             if self._job is not None:
                 self._job.terminate()
-            else:  # not tried on Linux yet (spec §16 item 34)
+            elif not self._collected():
                 killpg = getattr(os, "killpg", None)
                 if killpg is not None:
                     with contextlib.suppress(OSError):

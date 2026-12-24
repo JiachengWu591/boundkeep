@@ -51,13 +51,18 @@ class Target(Protocol):
 
 
 class Group:
-    """POSIX: the process group of the child (not tried on Linux yet, spec §16 item 34)."""
+    """POSIX: the process group of the child (not tried on Linux yet, spec §16 item 34).
 
-    def __init__(self, group: int) -> None:
-        self._group = group
+    ``collected`` says that the child has ended and its number is free again: the next process
+    that gets it must not be stopped."""
+
+    def __init__(self, group: int, collected: Callable[[], bool] = lambda: False) -> None:
+        self._group, self._collected = group, collected
         self.able = hasattr(os, "killpg") and hasattr(signal, "SIGSTOP")
 
     def _send(self, name: str) -> str:
+        if self._collected():
+            return GONE
         try:
             os.killpg(self._group, getattr(signal, name))  # type: ignore[attr-defined,unused-ignore]
         except ProcessLookupError:
