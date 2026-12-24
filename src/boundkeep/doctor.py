@@ -965,18 +965,21 @@ def _scan_help(code: str, scan: ContentScan) -> str:
     )
 
 
-def _missed_help(counts: scan_stats.Counts) -> str:
-    """What to make of the documents that were not scanned."""
-    said = []
-    if counts.mostly_missed:
-        said.append("most were not scanned, so no hint says nothing about them")
-    if SCAN_PAUSED in counts.not_scanned:
-        said.append(
-            f"'{SCAN_PAUSED}': tool calls were judged one after the other without a "
-            "break, and the scan stands still while a call is judged; nothing is wrong with "
-            "the scanner, and it goes on when the calls stop coming"
-        )
-    return "; ".join(said)
+def _paused_help(counts: scan_stats.Counts) -> str:
+    """What 'paused' means, for whoever reads that word among the reasons. It belongs to the
+    line itself and not to its ``fix``, which is printed only under a warning: a few documents
+    that were held up are no warning (review 4 of M8, T-5). And it does not say that the scanner
+    is all right (T-1): one that hangs is recorded like this too, for as long as calls are
+    judged for half of the time or more."""
+    if SCAN_PAUSED not in counts.not_scanned:
+        return ""
+    return (
+        f". '{SCAN_PAUSED}' most often means that tool calls were judged one after the other "
+        "without a break: the scan stands still while a call is judged, and goes on when the "
+        "calls stop coming. It does not show by itself whether the scanner works: if documents "
+        "are still not scanned once the calls have stopped, run 'boundkeep doctor' again and "
+        "see what it says about the scanner"
+    )
 
 
 def check_content_scan(home: str, daemon_status: str) -> list[Check]:
@@ -1034,8 +1037,11 @@ def check_content_scan(home: str, daemon_status: str) -> list[Check]:
                 WARN if counts.mostly_missed else INFO,
                 f"in the last {scan_stats.DAYS} days (as far as the audit log goes back) "
                 f"{counts.scanned} of {due} documents were scanned"
-                + (f"; not scanned: {reasons}" if reasons else ""),
-                _missed_help(counts),
+                + (f"; not scanned: {reasons}" if reasons else "")
+                + _paused_help(counts),
+                "most were not scanned, so no hint says nothing about them"
+                if counts.mostly_missed
+                else "",
             )
         )
     if counts.not_paused:
