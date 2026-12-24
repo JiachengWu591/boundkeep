@@ -295,11 +295,17 @@ def test_a_child_that_is_ended_while_it_stands_still() -> None:
 
 
 def test_asking_how_long_never_waits() -> None:
+    """Asked from another thread, with a limit: were it to take the lock, this must be a failure
+    within seconds. Asked from this thread it was a test that never came back (review 4, T-6)."""
     here = paused(Target(), Clock())
+    said: list[float] = []
+    asked = threading.Thread(target=lambda: said.append(here.held_s()), daemon=True)
     with here._lock:
-        began = time.monotonic()
-        assert here.held_s() == 0
-        assert time.monotonic() - began < 0.5
+        asked.start()
+        asked.join(3)  # all this time somebody else has the lock
+        answered = list(said)
+    asked.join(3)
+    assert answered == [0]
 
 
 # -- calls that never stop coming (S-1) ------------------------------------------------------
@@ -563,6 +569,53 @@ def test_a_step_that_stood_still_for_less_than_half_is_a_real_timeout(
     assert rig.scanner._failures == 1
 
 
+@pytest.mark.parametrize(
+    ("stood", "held_up"),
+    [
+        (0.0, False),
+        (4.0, False),
+        (4.99, False),
+        (5.0, True),
+        (6.5, True),
+        (8.9, True),
+        (10.0, True),
+    ],
+)
+def test_half_of_a_step_is_where_the_line_is(
+    make: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch, stood: float, held_up: bool
+) -> None:
+    """A step of ten seconds, of which the scan stood still for so many. Half is enough, and
+    nothing more is asked for: the tests had a third and nearly all of a step, so that "nine
+    tenths" in the place of "half" failed none of them (review 4, T-6)."""
+    now = [100.0]
+    rig = make(configure=False, clock=lambda: now[0])
+    monkeypatch.setattr(rig.scanner._pause, "held_s", lambda: 40.0 + stood)
+    now[0] += 10
+    assert rig.scanner._stood_still(100.0, 40.0) is held_up
+
+
+@windows
+@pytest.mark.parametrize(
+    ("judged_s", "reason", "failures"), [(1.5, "timeout", 1), (2.7, PAUSED, 0)]
+)
+def test_a_step_that_stood_still_for_two_fifths_or_two_thirds(
+    make: Callable[..., Rig], judged_s: float, reason: str, failures: int
+) -> None:
+    """The same line with a real child and real calls: a document that never answers has four
+    seconds. Calls are judged for 1.5 s of them, and it was slow by itself; for 2.7 s, and it was
+    held up. Both lie between a third and nine tenths (review 4, T-6)."""
+    rig = make(times=dataclasses.replace(SHORT, document=3.0, grace=1.0))
+    assert rig.scan("score 0.5")[0].result == NOTHING_FOUND
+    rig.scanner.submit(doc("hang"))
+    time.sleep(0.2)
+    with Flood(rig.scanner.judging):
+        time.sleep(judged_s)
+    late = rig.wait(2)[1]
+    assert (late.result, late.reason) == (NOT_SCANNED, reason)
+    assert judged_s * 1000 - 100 <= late.paused_ms < 3600  # under nine tenths of the four seconds
+    assert rig.scanner._failures == failures
+
+
 @windows
 def test_loading_that_is_slow_by_itself_is_what_it_was(make: Callable[..., Rig]) -> None:
     rig = make()
@@ -692,9 +745,13 @@ def test_the_record_the_log_and_doctor(
     assert not [one for one in rig.messages if "content scan" in one]
     told = checks(rig, "running")
     assert [one.status for one in told] == ["info", "info"]
-    assert "2 of 3 documents were scanned; not scanned: paused 1" in told[-1].detail
-    assert told[-1].fix.startswith("'paused': tool calls were judged one after the other")
-    assert "nothing is wrong with the scanner" in told[-1].fix
+    # the word is explained on the line itself: this line is no warning, and only a warning
+    # prints its ``fix`` (review 4, T-5; tests/unit/test_m8_x1_fixes4.py has what is printed)
+    assert (
+        "2 of 3 documents were scanned; not scanned: paused 1. 'paused' most often means that "
+        "tool calls were judged one after the other" in told[-1].detail
+    )
+    assert told[-1].fix == ""
     assert "again and again" not in json.dumps([dataclasses.asdict(one) for one in told])
     monkeypatch.setenv(paths.HOME_ENV, str(rig.home))
     assert cli.main(["log", "--tail", "5"]) == 0
@@ -708,10 +765,9 @@ def test_doctor_when_most_were_held_up(rig: DaemonRig) -> None:
         )
     last = checks(rig, "checking")[-1]
     assert last.status == "warn"  # they were not scanned, whatever the reason
-    assert last.fix.startswith(
-        "most were not scanned, so no hint says nothing about them; 'paused'"
-    )
-    assert hint.MARK not in last.fix
+    assert last.fix == "most were not scanned, so no hint says nothing about them"
+    assert "not scanned: paused 3. 'paused' most often means" in last.detail
+    assert hint.MARK not in last.detail + last.fix
 
 
 def test_doctor_explains_the_word_only_when_it_is_there(rig: DaemonRig) -> None:
@@ -719,6 +775,7 @@ def test_doctor_explains_the_word_only_when_it_is_there(rig: DaemonRig) -> None:
         rig.daemon._scanned(doc("x", f"E:\\proj\\{n}.md"), Outcome(NOT_SCANNED, reason, str(n)))
     last = checks(rig)[-1]
     assert last.fix == "most were not scanned, so no hint says nothing about them"
+    assert "paused" not in last.detail
 
 
 def test_the_reason_is_none_of_a_scanner_that_cannot_be_used() -> None:
