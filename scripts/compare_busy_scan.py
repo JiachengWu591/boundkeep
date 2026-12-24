@@ -34,20 +34,23 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import datetime
 import json
 import os
+import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 from boundkeep import background, childproc, paths, protocol
+from boundkeep.daemon.lifecycle import lock_held
 from boundkeep.ipc import endpoint as ipc_endpoint
 from boundkeep.ipc.client import call
 from boundkeep.policy import default_policy_text
@@ -197,9 +200,33 @@ class Lab:
         }).decision  # fmt: skip
 
     def stop(self) -> None:
+        """End the daemon, and come back when it is gone. From a virtual environment the daemon
+        is another process than the one started here, the launcher's child, and one that was
+        killed may still have its lock and its session store open: the fourth review of M8 saw a
+        folder that was removed right then keep ``home`` and four files (T-4)."""
         childproc.kill_tree(self.process)
         self.process.wait(20)
         self.log.close()
+        lock, end = paths.lock_file(str(self.home)), time.monotonic() + 20
+        while lock_held(lock) and time.monotonic() < end:  # held by the daemon, while it lives
+            time.sleep(0.05)
+
+
+@contextlib.contextmanager
+def lab_folder(where: str | None) -> Iterator[str]:
+    """A folder for one run. It is removed afterwards, and what cannot be removed is named."""
+    folder = tempfile.mkdtemp(prefix="bk-busy-", dir=where)
+    try:
+        yield folder
+    finally:
+        end = time.monotonic() + 10
+        while True:
+            shutil.rmtree(folder, ignore_errors=True)
+            if not os.path.exists(folder) or time.monotonic() >= end:
+                break
+            time.sleep(0.2)
+        if os.path.exists(folder):
+            print(f"could not remove {folder}", file=sys.stderr)
 
 
 class Phase:
@@ -339,9 +366,7 @@ def main() -> int:
     args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("this measures what Windows does")
-    with tempfile.TemporaryDirectory(
-        prefix="bk-busy-", dir=args.where, ignore_cleanup_errors=True
-    ) as folder:
+    with lab_folder(args.where) as folder:
         lab = Lab(Path(folder), args)
         try:
             lab.scan_is("idle")
