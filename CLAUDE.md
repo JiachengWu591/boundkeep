@@ -54,6 +54,7 @@ uv sync
 uv run pytest -q                    # 默认不访问网络、不使用密钥；live 测试默认跳过（--live 开启）
 uv run ruff check . ; uv run ruff format --check .
 uv run mypy                         # strict，检查 src/
+uv run mypy --platform linux        # CI 在 Linux 上检查类型；只在 Windows 上有的名字要这样才查得出来
 uv run boundkeep init --project-dir <一次性目录>   # 只在一次性目录里试，别写真实项目与用户级 settings
 uv run boundkeep serve              # 常驻进程（手动启动；没启动时每个工具调用都会 ask）
 uv run boundkeep doctor             # 检查 hook 配置、常驻进程、策略文件、闸门是否被悄悄关闭

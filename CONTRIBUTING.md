@@ -11,6 +11,7 @@ uv sync --extra web          # the web viewer's dependencies are needed by its t
 uv run pytest -q             # no network, no API keys; live tests are skipped unless --live is given
 uv run ruff check . ; uv run ruff format --check .
 uv run mypy                  # strict, checks src/
+uv run mypy --platform linux # CI checks on Linux; on Linux, run it with --platform win32
 ```
 
 On Windows, run the tests from PowerShell. The full suite is large (tens of thousands of cases, over an hour); while working, run the test files for the part you change.
