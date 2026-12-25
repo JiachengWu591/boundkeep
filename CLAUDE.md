@@ -1243,10 +1243,14 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - **教训：新写的测试先在没改坏的代码上跑一遍，再拿去查变异：有一条测试自己写错了，在正常代码上就失败，却"抓到"了五处和它无关的改动。看到同一条测试抓到几处不相干的，就先怀疑它。**
   - **教训：删掉或改名打进包里的文件时，搜一遍 `scripts/`：发布检查和性能脚本里写死了文件名，平时的测试碰不到，要到发布那一步才报错。**
   - **教训："新的资料目录是干净的"是猜的，量出来不是。写进威胁模型的每一句"里面没有"都要量，并且带一个应当量得出来的对照。**
-- **M8：内容扫描（接入 ipiscan，只提示，不改判决）已实现，规格修订 78 到 82**（2026-12-22 到 12-24；只在本地分支 `m8-content-scan`，没有推送，没有发布；报告 `docs/reports/M8.md`，计划 `docs/m8-plan.md`）：agent 用 `Read` 读了说明文档之后，在隔离的子进程里用本机的检测器打分；检出了只记日志，并在同一个会话下一次本来就要问的确认末尾加一句提醒，理由开头另加固定的标记 `[ipiscan note at the end]`。默认关闭，可选依赖 `boundkeep[scan]`。
+- **M8：内容扫描（接入 ipiscan，只提示，不改判决）已实现，规格修订 78 到 82**（2026-12-22 到 12-24；2026-12-25 合并进 `main`，没有发布；报告 `docs/reports/M8.md`，计划 `docs/m8-plan.md`）：agent 用 `Read` 读了说明文档之后，在隔离的子进程里用本机的检测器打分；检出了只记日志，并在同一个会话下一次本来就要问的确认末尾加一句提醒，理由开头另加固定的标记 `[ipiscan note at the end]`。默认关闭，可选依赖 `boundkeep[scan]`。
   - X1 审查与三次复查做完（`docs/reviews/M8-review.md` 到 `M8-review-4.md`，修复记录 `docs/reports/M8-x1-fixes.md` 到 `M8-x1-fixes-4.md`）；第四次复查高危、中危 0。
   - 手工验收 2026-12-23 做完（`docs/manual-acceptance-m8.md`），功能都符合；标记 2026-12-24 复看过，VS Code 扩展与桌面应用两处都符合。
   - `uv.lock` 已更新（2026-12-24，`docs/reports/M8.md` 第 10 节）。
+  - 推送、CI 与合并（2026-12-24 到 12-25，`docs/reports/M8.md` 第 11 节）：第 1 个 PR，使用者说"你来合并"，合并提交 `35ccd21`，分支 `m8-content-scan` 保留。
+    - 第一轮 CI 查出三处，都只和 Linux 有关，`c074a63` 修了：mypy 按 Linux 查不认 `subprocess.CREATE_NO_WINDOW`；10 条测试写死了 `E:\proj`；POSIX 上被结束的子进程没有人收回。所以推送之前也跑一遍 `uv run mypy --platform linux`。
+    - 第二轮有两条和 M8 无关的测试超出时间预算（`test_m4_bench.py` 的 `pc-37`，`test_m6_daemon_console.py` 的一组），本机都通过；只重跑那两个任务之后全绿。Windows 34980 通过、0 失败、744 跳过；Ubuntu 29860 通过、0 失败、5872 跳过。
+    - CI 没有覆盖的：真的 ipiscan（CI 不装 `scan`）；Python 3.11、3.13 与 PowerShell 7（只在每周或手动的运行里，M8 还没有轮到）。规格修订 83 只改 §11 与 §16 第 34 条的文字：结束子进程在 Ubuntu 上跑过了，结束得了，但替身只有一个进程，整个进程组是不是都结束还分不出来；常驻进程被强行结束后子进程会不会留下还没有测试；暂停与恢复在 Linux 上只用替身试过。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
