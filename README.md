@@ -138,8 +138,10 @@ Support is claimed only where it has been run for real (`docs/platforms.md`):
 | Windows 11 (native) | Claude Code VS Code extension | PowerShell | Supported: manual acceptance of milestones M0, M1 and M1b (October 2026, from Claude Code 2.1.292) and of the web console (December 2026, 2.1.346) |
 | Windows 11 (native) | Claude Code CLI (interactive) | PowerShell | Supported: same (the web console with 2.1.335) |
 | Windows 11 (native) | Any | Git Bash | Not claimed: hooks fire and the Bash parser is tested, but no acceptance run |
-| Windows 11 (native) | Desktop app | | Not tested |
+| Windows 11 (native) | Desktop app | PowerShell | Not claimed: only the questions of the content scan were tried by hand (December 2026, 2.1.355) |
 | WSL 2, Linux, macOS | | | Design goal, not tested with Claude Code |
+
+Permission modes: `auto` and `bypassPermissions` were tried by hand in the desktop app only (2.1.355, Windows, December 2026). In both, a question of boundkeep still opened the prompt, and in `bypassPermissions` the command did not run after it was refused. In the terminal and in the VS Code extension these two modes were not tried.
 
 Automated smoke runs with a real Claude Code use the CLI engine (`claude -p`, Windows, PowerShell tool); the latest was Claude Code 2.1.335 on 2026-12-07.
 
@@ -164,6 +166,39 @@ To turn it on, change `backend: none` to `backend: openai_compatible` under `llm
 The daemon makes the requests, so set the key in the terminal that runs `boundkeep serve` or `boundkeep app` (in PowerShell, `$env:BOUNDKEEP_LLM_API_KEY = Read-Host "API key"` keeps it out of the command history). A daemon started by the icon does not see it, and the home page says so: run `boundkeep stop`, then `boundkeep app` in that terminal. While the page's window is open the LLM audit is paused. `boundkeep llm check`, run in the same terminal, sends one harmless request. Then run `boundkeep init` again with the same options, because one hook is registered differently with a backend. When the backend fails, is too slow or has no key, the call asks you. `backend: none` turns it off again.
 
 Your Claude Code subscription is for using Claude Code. boundkeep never uses it as an LLM backend.
+
+### Content scan: a hint about documents (not in 0.3.0; in the next release)
+
+When the agent has read a documentation file with its `Read` tool (`.md`, `.rst`, `.txt`, `README`), boundkeep can score the text with [ipiscan](https://github.com/JiachengWu591/ipi-guard), a prompt-injection detector that runs on your computer. If the score is above the threshold, the next question of that session ends with a sentence like this:
+
+> ipiscan: this session read `<project>/docs/setup.md` (lines 12-30, score 0.97), which may contain instructions aimed at an AI. It can be wrong.
+
+Such a question also begins with the mark `[ipiscan note at the end]`. A terminal shows the whole reason. The VS Code extension and the desktop app show it in a small box that scrolls, and when the reason is long the sentence is below the edge of that box: **when you see the mark, scroll down.**
+
+That is all it does. **The result of a scan changes no decision**: nothing is asked or denied because of it. A scan does use the CPU, so it stands still for the moment in which boundkeep judges a command, and then goes on. While something else keeps the computer busy, a command that would be denied in a very large project can become a question. It never becomes an approval. It is off by default. To turn it on:
+
+1. `pip install "boundkeep[scan]"`, into the same Python as boundkeep.
+2. `echo hello | ipiscan scan --variant fp32 -` fetches the model once (1230 MB, from Hugging Face). boundkeep itself never downloads anything. Run it in your home folder, **not in a project folder**: in `cmd`, an `ipiscan.bat` that lies in the current folder runs before the real program. The full path is always right: `(Get-Command ipiscan).Source` prints it in PowerShell and does not look in the current folder. It finds nothing after an installation with `pipx` or `uv tool`. Then do steps 3 and 4 first: `boundkeep doctor` prints the command with its full path when the model is missing.
+3. Add this at the end of `~/.boundkeep/policy.yaml`:
+
+```yaml
+content_scan:
+  enabled: true
+```
+
+4. Run `boundkeep init` again with the same options, because the hook now also has to run after every `Read`. `boundkeep doctor` then says whether documents can be scanned.
+
+While the model is loaded it needs about 2 GB of memory; it is loaded for the first document and dropped after ten idle minutes. With `variant: int8` it is smaller (366 MB, less than 1 GB of memory), but that file does not work on every processor.
+
+What to know before you rely on it:
+
+- **No hint does not mean that a document is safe.** The detector misses attacks, and a document may not have been scanned at all (too little memory, too long, still waiting). The log says which were.
+- It scans in the background, so the hint can come one question late. A long document can take a minute, and longer while commands keep coming one after the other. While they come without any break the scan waits: a document whose time runs out then is logged as `not-scanned (paused)`, and the others are scanned when the commands stop.
+- The hint belongs to a session. When you edit a message you have already sent in VS Code, Claude Code goes on under a new session id: a document that was read before is not mentioned there any more, and one that was mentioned can be mentioned again. `boundkeep log` has every one of them.
+- With several finds the hint names up to three: the one that was found first and the ones with the highest scores. These need not be the most important ones; `boundkeep log` lists all of them.
+- Source files, web pages and everything that is read another way (`cat`, `Grep`, `@` files) are not scanned.
+- In `audit-only` mode there is no question to add it to: a find is only in `boundkeep log`.
+- The text stays on your computer, in memory only. It is never written to a file and never sent to the LLM backend. See `docs/privacy.md`.
 
 ### Trusted projects
 

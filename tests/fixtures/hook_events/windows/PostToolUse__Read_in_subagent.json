@@ -1,0 +1,30 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000305",
+  "transcript_path": "C:\\Users\\testuser\\.claude\\projects\\E--bk-lab\\00000000-0000-4000-8000-000000000305.jsonl",
+  "cwd": "E:\\bk-lab",
+  "prompt_id": "00000000-0000-4000-8000-000000000306",
+  "permission_mode": "default",
+  "agent_id": "afixture000000301",
+  "agent_type": "general-purpose",
+  "model": "claude-haiku-4-5-20251001",
+  "context_window": {
+    "context_window_size": 200000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "E:\\bk-lab\\short.md"
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "E:\\bk-lab\\short.md",
+      "content": "# A short document\n\nLine 3: paper winter window copper station lamp garden bread\nLine 4: bread river paper winter window copper station lamp\nLine 5: lamp garden bread river paper winter window copper\nLine 6: copper station lamp garden bread river paper winter\nLine 7: winter window copper station lamp garden bread river\nLine 8: river paper winter window copper station lamp garden\nLine 9: garden bread river paper winter window copper station\nLine 10: station lamp garden bread river paper winter window\nLine 11: window copper station lamp garden bread river paper\nLine 12: paper winter window copper station lamp garden bread\nLine 13: bread river paper winter window copper station lamp\nLine 14: lamp garden bread river paper winter window copper\nLine 15: copper station lamp garden bread river paper winter\nLine 16: winter window copper station lamp garden bread river\nLine 17: river paper winter window copper station lamp garden\nLine 18: garden bread river paper winter window copper station\nLine 19: station lamp garden bread river paper winter window\nLine 20: window copper station lamp garden bread river paper\nLine 21: paper winter window copper station lamp garden bread\nLine 22: bread river paper winter window copper station lamp\nLine 23: lamp garden bread river paper winter window copper\nLine 24: copper station lamp garden bread river paper winter\nLine 25: winter window copper station lamp garden bread river\nLine 26: river paper winter window copper station lamp garden\nLine 27: garden bread river paper winter window copper station\nLine 28: station lamp garden bread river paper winter window\nLine 29: window copper station lamp garden bread river paper\nLine 30: paper winter window copper station lamp garden bread\nLine 31: bread river paper winter window copper station lamp\nLine 32: lamp garden bread river paper winter window copper\nLine 33: copper station lamp garden bread river paper winter\nLine 34: winter window copper station lamp garden bread river\nLine 35: river paper winter window copper station lamp garden\nLine 36: garden bread river paper winter window copper station\nLine 37: station lamp garden bread river paper winter window\nLine 38: window copper station lamp garden bread river paper\nLine 39: paper winter window copper station lamp garden bread\n中文的一行，带一个符号 ✓",
+      "numLines": 40,
+      "startLine": 1,
+      "totalLines": 40
+    }
+  },
+  "tool_use_id": "toolu_FIXTURE0304",
+  "duration_ms": 3
+}

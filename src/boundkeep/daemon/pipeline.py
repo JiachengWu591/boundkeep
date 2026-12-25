@@ -40,7 +40,8 @@ import os
 import re
 import sys
 import sysconfig
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from typing import Any, Final, Protocol
 
@@ -180,6 +181,9 @@ class Decision:
     intents: tuple[
         str, ...
     ] = ()  # the user's latest prompts, for the same page (with a backend only)
+    # What the content scan adds to an ask (revision 78). Put there by the daemon after the
+    # decision was made; nothing here ever reads it.
+    hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -1428,11 +1432,14 @@ def decide(
     auditor: Auditor | None = None,
     session_start_expected: bool = False,
     console: ConsoleView | None = None,
+    judging: Callable[[], AbstractContextManager[None]] = nullcontext,
 ) -> Decision:
     """The decision for one event. ``session`` None: no session layer (every call is judged as
     in a fresh session, nothing is recorded). ``auditor`` None: gray calls ask.
     ``session_start_expected``: every install registers SessionStart, so a session the store does
-    not know missed it (revision 9, P-S1). ``console``: the open web console (revision 70)."""
+    not know missed it (revision 9, P-S1). ``console``: the open web console (revision 70).
+    ``judging`` goes around what is judged here, against budgets counted in time (revision 80); the
+    LLM is asked, and the session store read and written, outside of it."""
     sources, window = taint_settings(policy)
     if event == protocol.EVENT_PROMPT:
         _note_prompt(payload, policy, session, unknown_inherited=session_start_expected)
@@ -1474,15 +1481,16 @@ def decide(
             "policy-invalid",
             taint=taint,
         )
-    result = review(
-        payload,
-        policy,
-        platform=platform,
-        env=env,
-        home=home,
-        scan_disk=scan_disk,
-        session=facts,
-    )
+    with judging():
+        result = review(
+            payload,
+            policy,
+            platform=platform,
+            env=env,
+            home=home,
+            scan_disk=scan_disk,
+            session=facts,
+        )
     if (
         console is not None
         and result.verdict.decision != "deny"

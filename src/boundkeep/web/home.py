@@ -26,6 +26,7 @@ from typing import Any, Final, Literal
 
 from boundkeep import __version__, background, doctor, hookcmd, install, paths, shortcut
 from boundkeep.doctor import FAIL, WARN, Check, Layer
+from boundkeep.scan import stats as scan_stats
 from boundkeep.settings_io import SettingsError
 
 __all__ = ["HomeReader", "judge", "read_home"]
@@ -44,6 +45,7 @@ FROM_OTHER_LAYERS: Final = frozenset({"hooks-disabled", "settings-unreadable", "
 NEEDED: Final = frozenset({"home", "endpoint", "policy", "daemon", "managed-settings", "settings"})
 ORDER: Final[tuple[State, ...]] = ("off", "unsure", "asks", "audit-only", "on")
 CACHE_S: Final = 2.0
+MAX_SCAN_HOOKS: Final = 5  # reminders of installs whose hook does not run after a ``Read``
 
 
 def judge(checks: Iterable[Check], mode: str | None) -> tuple[State, list[str]]:
@@ -280,6 +282,7 @@ def _notes(
         if console_open and records and not any(map(install.has_web_approval, records)):
             command = f"{init_command(user or records[0])} --web-approval"
             notes.append({"code": "no-approval-hook", "command": command})
+        notes += _scan_notes(home, status.get("scan", "off"), user, records)
         marks = status.get("project_marks", "0")
         if marks.isdigit() and int(marks):
             command = "boundkeep taint list"
@@ -292,6 +295,37 @@ def _notes(
             notes.append({"code": "icon-twin", "path": path, "command": None})
     except shortcut.ShortcutError:
         notes.append({"code": "icons-unreadable", "command": None})
+    return notes
+
+
+def _scan_notes(
+    home: str,
+    scan: str,
+    user: install.InstallRecord | None,
+    records: list[install.InstallRecord],
+) -> list[dict[str, Any]]:
+    """The content scan (revision 78) decides nothing, so it never changes the verdict: only that
+    no hook runs after a ``Read`` (turned on without another ``init``), that it does not work, or
+    that most documents were not scanned."""
+    if scan in ("off", "-"):
+        return []
+    notes: list[dict[str, Any]] = []
+    # the user-level hooks run in every folder
+    for record in [user] if user is not None else records:
+        layer = doctor.load_layer(record.scope, record.settings_path)
+        if doctor.reads_reach_us(layer) is False:
+            note = {"code": "scan-no-hook", "path": record.settings_path}
+            notes.append({**note, "command": init_command(record)})
+    del notes[MAX_SCAN_HOOKS:]
+    state, _, why = scan.partition(":")
+    if state == "unavailable":
+        note = {"code": "scan-unavailable", "why": doctor.scan_words(why)}
+        notes.append({**note, "command": "boundkeep doctor"})
+    counts = scan_stats.count(home)
+    if counts.mostly_missed:
+        due = counts.scanned + counts.missed
+        missed = {"code": "scan-missed", "count": counts.missed, "due": due}
+        notes.append({**missed, "days": scan_stats.DAYS, "command": "boundkeep doctor"})
     return notes
 
 

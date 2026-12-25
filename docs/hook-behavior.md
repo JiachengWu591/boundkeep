@@ -271,7 +271,7 @@ M0 做完后用真实的 boundkeep（真常驻进程、`init` 写的 settings、
 
 均为单次或少数几次观察，细节见 `docs/manual-acceptance-m0.md`。
 
-- **ask 的理由不显示（两个宿主都是）**：hook 回答 `ask` 并带理由 `boundkeep daemon is not running; start it with 'boundkeep serve'`，两个宿主都弹出确认框，框里没有这句理由（VS Code 展开折叠箭头后也没有；CLI 三次一致）。这与 M0a 在 VS Code 里的观察一致，现在 CLI 里也确认了。设计含义：`ask` 的理由不能当作唯一的解释渠道；`deny` 的理由则会显示（A1、B1）。
+- **ask 的理由不显示（两个宿主都是）**：hook 回答 `ask` 并带理由 `boundkeep daemon is not running; start it with 'boundkeep serve'`，两个宿主都弹出确认框，框里没有这句理由（VS Code 展开折叠箭头后也没有；CLI 三次一致）。这与 M0a 在 VS Code 里的观察一致，现在 CLI 里也确认了。设计含义：`ask` 的理由不能当作唯一的解释渠道；`deny` 的理由则会显示（A1、B1）。（2026-12-22：新的版本里三个宿主都显示，见"确认框里看得到 ask 的理由"一节；这一条说的是 2.1.292。）
 - **hook 配置在会话启动时固定**：把 settings 里 PreToolUse 的命令改坏后，同一会话里原来的 hook 仍然生效（canary 仍被拦），新会话才用新配置。与 E12 的 `disableAllHooks` 不同（那个在会话中改动立即生效）。所以"改坏 hook 路径"这类静默失效要到**下一个会话**才发作，`doctor` 要在那之前发现它。
 - **没有控制台窗口闪现**：VS Code 扩展里 `python.exe -I -S` 的写法执行命令时没有看到黑色窗口（一次目视观察，M0a 的同一结论）。`.exe` 启动器在 VS Code 里仍未测。
 
@@ -480,6 +480,53 @@ M3a 修复的定向复审（`docs/reviews/M3a-rereview.md`）之后，提案 P-R
 | 它回答 deny | 8.5 秒：确认框消失，命令没有执行 | 4.5 秒：一样 |
 | 使用者先在确认框里回答 | 批准马上算数，命令执行 | 一样 |
 | 它等满 590 秒，什么都不输出就退出（`timeout` 600） | 等了 589.3 秒；确认框还在，使用者约 4 分钟后批准，命令执行 | 没有量 |
+
+## 确认框里看得到 ask 的理由（2026-12-22，Windows 11，三个宿主，使用者肉眼观察；M8，规格 §16 第 28 条）
+
+M8 的提醒写在 ask 的理由里，所以先要知道使用者看不看得到。做法：一次性文件夹 `E:\bk-ask-check`，项目级 settings 在 PreToolUse 上用 `Bash|PowerShell` 挂一个 hook，对每条 shell 命令一律回答 `ask`，理由约 250 个字符，最后一句就是 M8 计划第 1 节的那句 ipiscan 提醒。没有 boundkeep，没有常驻进程。hook 每次触发写一行日志，三个宿主各有记录。
+
+| 宿主 | Claude Code | 权限模式 | 使用者看到的 |
+|---|---|---|---|
+| 交互式 CLI | 2.1.335 | `default` | 整句话 |
+| VS Code 扩展 | 2.1.354 | `auto` | 整句话 |
+| 桌面应用（`CLAUDE_CODE_ENTRYPOINT=claude-desktop`） | 2.1.354 | `auto` | 整句话 |
+
+- 使用者的原话："三个都看到一整句话"。版本和模式由协调会话从会话记录里取。
+- **和 M0（2.1.292）、M1（2.1.296）的结果不同**：那时两个宿主的确认框里都没有 hook 的理由。旧记录照旧留着，它们说的是那两个版本。是哪个版本变的没有查。官方文档（hooks 页，2026-12-21 读）写的是 "can be shown to the user in the permission prompt"。
+- 没有记录的：是在默认视图里看到的还是展开之后；比约 250 个字符更长的理由显示得全不全。
+- 未测：`bypassPermissions` 模式下弹不弹框，放进 M8 的手工验收（`docs/m8-plan.md` 第 7 节）。（2026-12-23 量了，见下面"M8 手工验收里量到的"。）日志里最后一次触发是 06:46:30，桌面应用的 `auto` 模式，没有一次触发是这个模式下的。
+- 桌面应用第一次有了实测：PreToolUse 对 `PowerShell` 与 `Bash` 都触发，ask 会弹确认框。只有这一件事，不算支持（`docs/platforms.md`）。
+
+## `Read` 交给 PostToolUse 的内容（2026-12-22，Claude Code 2.1.354，Windows 11，`claude -p`，Haiku 4.5；M8，规格 §16 第 29 到 32 条）
+
+做法：`scripts/measure_read_hook.py` 在一次性目录里挂只记录事件的 hook，文档由脚本生成；宿主是 VS Code 扩展自带的 `claude.exe`，`permission_mode` 是 `default`。使用者在自己的终端运行，7 次会话约 0.397 美元。协调会话和我各从原始事件重算过一遍，和脚本的输出一致。每项一次观察，时间一项各 10 次。四个脱敏夹具在 `tests/fixtures/hook_events/windows/`（`PostToolUse__Read_part`、`PostToolUse__Read_token_cap`、`PostToolUse__Read_in_subagent`、`PostToolUseFailure__Read_too_big`）。
+
+- **形状**和 2.1.291 的一样：`{type: "text", file: {filePath, content, numLines, startLine, totalLines}}`。`content` 不带行号，逐字等于磁盘上的那一段，也等于模型看到的（模型那边带行号）。末尾的换行算一行：300 行、以换行结尾的文件，`totalLines` 是 301。
+- **读一部分**（`offset` 101、`limit` 50）：`startLine` 101，`numLines` 50，`totalLines` 仍是整个文件的。
+- **没有 2000 行的上限**：2601 行、61582 个字符的文件整份交回。
+- **超过 token 上限**（235181 字节，没给 `offset` / `limit`）：不报错，PostToolUse 照样触发，只交回前 1086 / 2300 行（110508 个字符），`file` 里多一个 `truncatedByTokenCap: true`。**所以"是不是只读了一部分"不能看 `tool_input`，要看 `startLine` 是不是大于 1、`numLines` 是不是小于 `totalLines`。**
+- **超过 256 KB**（320 KB）：触发的是 PostToolUseFailure，没有正文。报错里说可以带 `allow_large: true` 再读，"读到上下文放得下为止"。带这个参数时正文能有多长没有量。
+- **事件本身超过 256 KiB**（186268 个字符、大多是制表符的文件，JSON 里变成 368334 字节）：整个事件都到了 hook。boundkeep 的 hook 客户端只会转 `tool_response` 的长度（`hook_main._prepare_payload`）。
+- **子 agent 的 `Read`**：事件带 `agent_id`、`agent_type`，`session_id` 和主会话相同。
+- **PostToolUse 的 matcher 加上 `Read`**：从调用到结果的中位数由 52 毫秒变成 102 毫秒，每次多约 50 毫秒（各 10 次，按会话流里的时间戳算；脚本自己计时是 52 和 103）。
+- 事件比 2.1.291 多两个顶层字段：`model`、`context_window`。
+
+## M8 手工验收里量到的（2026-12-23，Windows 11，使用者操作，协调会话从会话记录与审计日志核对）
+
+真的 boundkeep（`m8-content-scan` 的 `76ab13b`）装在一次性目录 `E:\bk-lab-m8`，模型 `int8`，模式 `enforce`。逐项结果在 `docs/manual-acceptance-m8.md`。这里只记宿主的行为。
+
+| 宿主 | Claude Code | 权限模式 |
+|---|---|---|
+| 交互式 CLI（`cli`） | 2.1.335 | `default` |
+| VS Code 扩展（`claude-vscode`） | 2.1.357（途中由 2.1.355 自动更新） | `default`（第一个会话里有一次调用是 `auto`） |
+| 桌面应用 Code 标签（`claude-desktop`） | 2.1.355 | `auto`，另一个会话 `bypassPermissions` |
+
+- **长的理由**（约 870 个字符）：终端里全部显示，不展开和展开后都看得到最后一句。VS Code 扩展与桌面应用把 hook 的理由放在一个约 9 行高、可以滚动的框里：不滚动只看得到前一半，滚动后完整。扩展的样式：`.hookReasonText` 是 `max-height: 6.75em`（新外观、面板不窄时 `12.4em`），`overflow-y: auto`。短的理由（二百三十多个字符）三处都全部看得到。规格修订 81 因此在理由开头加了一个标记。
+- **桌面应用的 `auto` 模式**：hook 的 ask 弹确认框，由使用者回答（会话记录里是 `permissionDecision: {"decision":"accept","source":"user_temporary","grantScope":"once"}`，从 hook 回答到调用开始隔了 23 秒、46 秒）。和 2026-12-07 在 CLI 引擎里量到的一致：auto 的分类器不替使用者批准 hook 的 ask。
+- **桌面应用的 `bypassPermissions` 模式**：会话记录的 `permissionMode` 与审计日志的 `permission_mode` 都是 `bypassPermissions`，时间对得上。同一条命令发了两次，hook 的 ask 两次都弹确认框；第一次使用者同意，命令执行；第二次拒绝，命令没有执行（`toolDenialBeforeRun: true, toolDenialByPerson: true`）。这个模式下本来就放行的调用（读一份文件）不弹框。
+- **改已经发出的消息会换 `session_id`**（VS Code 扩展，看到两次）：改完之后来一个 `SessionStart`，`source` 是 `resume`，`session_id` 是新的；boundkeep 把污染来源记成 `inherited:resume`。桌面应用里一次普通的 resume 没有换编号（`source` 同样是 `resume`），和 E9 一致。所以 `source: resume` 分不出这两种。审计日志只记 `session_id`、`source`、`cwd`，那个事件里有没有上一个会话的编号这次看不到；已有的 `SessionStart` 夹具（`startup`、`resume`、`compact`、`clear`）里都没有这样的字段。
+- **没有测**：终端与 VS Code 扩展里的 `auto`、`bypassPermissions`；桌面应用的默认模式（这台电脑上新会话实际是 `auto`）；终端与桌面应用里改消息。
+- 每项一到两次观察，版本如上表；不算对桌面应用的支持（`docs/platforms.md`）。
 
 ## 与官方文档的差异
 

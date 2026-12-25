@@ -43,6 +43,11 @@ web = [
   "starlette>=1.10",
   "uvicorn>=0.56",
 ]
+# content_scan (M8, revision 78): the local detector, only ever imported by the scanner's child
+# process. scan/worker.py checks the same range. The model is not part of it and never fetched.
+scan = [
+  "ipiscan>=0.1.0,<0.2",
+]
 
 [project.urls]
 Repository = "https://github.com/JiachengWu591/boundkeep"

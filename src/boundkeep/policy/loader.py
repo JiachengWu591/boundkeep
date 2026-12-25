@@ -62,6 +62,7 @@ _MAX_MESSAGE_CHARS = 300
 _MAX_PATH_CHARS = 400
 _MAX_REPORTED_ERRORS = 5
 _MODES: tuple[str, ...] = ("enforce", "audit-only")
+SCANNED_TOOL = "Read"  # the tool whose text the content scan looks at (spec §7, revision 78)
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _BOOL_TAG = "tag:yaml.org,2002:bool"
 _TRUE_FALSE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
@@ -773,6 +774,10 @@ def taint_sources_to_matcher(sources: Sequence[str]) -> str:
             raise PolicyError(f"invalid taint source: {_clean(exc)}") from None
     if not names:
         raise PolicyError("no taint sources: an empty matcher would match every tool")
+    return _matcher_of(tuple(names))
+
+
+def _matcher_of(names: Sequence[str]) -> str:
     if all(re.fullmatch(r"[A-Za-z0-9_\-]+", name) for name in names):
         return "|".join(names)
     alternatives: list[str] = []
@@ -789,8 +794,14 @@ def post_matcher_for(policy: Policy, *, web_approval: bool = False) -> str:
     taint sources (without a backend the taint step never asks, and every tool call would pay for
     one more hook process for nothing). ``*`` too with ``web_approval`` (revision 70): the
     PostToolUse is how the daemon knows that a question was answered in Claude Code, that an
-    approved call ran, and that a browser call has finished. Raises ``PolicyError`` like
+    approved call ran, and that a browser call has finished. With ``content_scan`` (revision 78)
+    ``Read`` is one of the tools: its answer is what gets scanned. Raises ``PolicyError`` like
     ``taint_sources_to_matcher``."""
     if policy.llm_audit.backend != "none" or web_approval:
         return "*"
-    return taint_sources_to_matcher(policy.taint.sources)
+    if not policy.content_scan.enabled:
+        return taint_sources_to_matcher(policy.taint.sources)
+    if not policy.taint.sources:
+        return SCANNED_TOOL
+    taint_sources_to_matcher(policy.taint.sources)  # its checks
+    return _matcher_of(tuple(dict.fromkeys((*policy.taint.sources, SCANNED_TOOL))))

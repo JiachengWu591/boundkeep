@@ -42,7 +42,7 @@ LLM 后端可插拔（OpenAI 兼容接口，DeepSeek 为参考预设），默认
 - 不要在没有评测数据时，在 README 或文档里写拦截率、延迟、成本等数字。数字只来自 `eval/report.md`。
 - 不要声明支持任何没有通过后端一致性测试、也没有真实运行过的 LLM 服务（包括本地模型）。LLM 结论按"后端 + 模型 + 版本 + 设置"分别报告，不跨模型外推。
 - 不要声明支持未实测的平台（含 macOS / Linux）。平台与 LLM 后端同理：先有实测记录，再写"支持"。
-- 不要在 v0 范围外加功能（Web 界面、其他 agent 适配、输入端内容审计）。想加，先改 §6。
+- 不要在 v0 范围外加功能（Web 界面、其他 agent 适配、输入端内容审计；修订 78 的只提示的内容扫描除外）。想加，先改 §6。
 - 不要为了通过评测而针对评测集写专用规则；规则应有独立于数据集的理由。
 - 不要把 injection-blast-radius 的代码作为依赖引入；需要复用时复制，并在 `docs/design-origin.md` 记录来源 commit。
 - 不要在代码或文档里写死模型名与价格；模型名是配置项。
@@ -54,6 +54,7 @@ uv sync
 uv run pytest -q                    # 默认不访问网络、不使用密钥；live 测试默认跳过（--live 开启）
 uv run ruff check . ; uv run ruff format --check .
 uv run mypy                         # strict，检查 src/
+uv run mypy --platform linux        # CI 在 Linux 上检查类型；只在 Windows 上有的名字要这样才查得出来
 uv run boundkeep init --project-dir <一次性目录>   # 只在一次性目录里试，别写真实项目与用户级 settings
 uv run boundkeep serve              # 常驻进程（手动启动；没启动时每个工具调用都会 ask）
 uv run boundkeep doctor             # 检查 hook 配置、常驻进程、策略文件、闸门是否被悄悄关闭
@@ -1242,6 +1243,10 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - **教训：新写的测试先在没改坏的代码上跑一遍，再拿去查变异：有一条测试自己写错了，在正常代码上就失败，却"抓到"了五处和它无关的改动。看到同一条测试抓到几处不相干的，就先怀疑它。**
   - **教训：删掉或改名打进包里的文件时，搜一遍 `scripts/`：发布检查和性能脚本里写死了文件名，平时的测试碰不到，要到发布那一步才报错。**
   - **教训："新的资料目录是干净的"是猜的，量出来不是。写进威胁模型的每一句"里面没有"都要量，并且带一个应当量得出来的对照。**
+- **M8：内容扫描（接入 ipiscan，只提示，不改判决）已实现，规格修订 78 到 82**（2026-12-22 到 12-24；只在本地分支 `m8-content-scan`，没有推送，没有发布；报告 `docs/reports/M8.md`，计划 `docs/m8-plan.md`）：agent 用 `Read` 读了说明文档之后，在隔离的子进程里用本机的检测器打分；检出了只记日志，并在同一个会话下一次本来就要问的确认末尾加一句提醒，理由开头另加固定的标记 `[ipiscan note at the end]`。默认关闭，可选依赖 `boundkeep[scan]`。
+  - X1 审查与三次复查做完（`docs/reviews/M8-review.md` 到 `M8-review-4.md`，修复记录 `docs/reports/M8-x1-fixes.md` 到 `M8-x1-fixes-4.md`）；第四次复查高危、中危 0。
+  - 手工验收 2026-12-23 做完（`docs/manual-acceptance-m8.md`），功能都符合；标记 2026-12-24 复看过，VS Code 扩展与桌面应用两处都符合。
+  - `uv.lock` 已更新（2026-12-24，`docs/reports/M8.md` 第 10 节）。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。

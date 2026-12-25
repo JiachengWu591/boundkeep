@@ -1,0 +1,29 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000303",
+  "transcript_path": "C:\\Users\\testuser\\.claude\\projects\\E--bk-lab\\00000000-0000-4000-8000-000000000303.jsonl",
+  "cwd": "E:\\bk-lab",
+  "prompt_id": "00000000-0000-4000-8000-000000000304",
+  "permission_mode": "default",
+  "model": "claude-haiku-4-5-20251001",
+  "context_window": {
+    "context_window_size": 200000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "E:\\bk-lab\\tokens.md"
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "E:\\bk-lab\\tokens.md",
+      "content": "Line 1: station lamp garden bread river paper winter window copper station lamp garden bread river\nLine 2: window copper station lamp garden bread river paper winter window copper station lamp garden\nLine 3: paper winter window copper station lamp garden bread river paper winter window copper station",
+      "numLines": 1086,
+      "startLine": 1,
+      "totalLines": 2300,
+      "truncatedByTokenCap": true
+    }
+  },
+  "tool_use_id": "toolu_FIXTURE0302",
+  "duration_ms": 1269
+}

@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -48,7 +49,10 @@ from boundkeep.policy.schema import (
     BUILTIN_RULE_IDS,
     DEFAULT_TAINT_SOURCES,
     DEFAULT_TAINT_WINDOW,
+    ContentScan,
 )
+from boundkeep.scan import stats as scan_stats
+from boundkeep.scan.document import PAUSED as SCAN_PAUSED
 from boundkeep.session.marks import ALL_LOCATIONS
 from boundkeep.session.store import SessionStore, SessionStoreError
 
@@ -814,6 +818,7 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
         )
     wrong: list[str] = []
     web = False
+    reads: set[bool] = set()  # does a wrong matcher name ``Read``, which the content scan needs
     for layer in layers:
         if layer.doc is None:
             continue
@@ -823,9 +828,12 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             wanted = post_matcher_for(policy, web_approval=approval)
         except ValueError:
             return checks
-        if any(event == "PostToolUse" and matcher != wanted for event, matcher, _h in entries):
-            wrong.append(layer.name)
-            web = web or approval
+        for event, matcher, _hook in entries:
+            if event == "PostToolUse" and matcher != wanted:
+                wrong.append(layer.name)
+                web = web or approval
+                reads.add(runs_after_read(matcher))
+                break
     if wrong:
         why = (
             "with web approval it must be '*': the daemon cannot tell which questions were "
@@ -834,9 +842,16 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             else "with an LLM backend it must be '*': an approved ask of another tool does not "
             "use up the taint window, so the session stays tainted (asks more)"
             if policy.llm_audit.backend != "none"
+            else "content_scan is on and it does not contain Read: no document is scanned"
+            if policy.content_scan.enabled and reads == {False}
+            else "it still contains Read although content_scan is off: one more hook process for "
+            "every file that is read"
+            if not policy.content_scan.enabled and reads == {True}
             else "it is not the one taint.sources gives: a source call it leaves out does not "
             "mark the session after it ran"
         )
+        if policy.content_scan.enabled and False in reads and "no document" not in why:
+            why += "; and it does not contain Read: no document is scanned"
         checks.append(
             Check(
                 "taint-sources",
@@ -846,6 +861,21 @@ def check_taint_sources(home: str, layers: list[Layer]) -> list[Check]:
             )
         )
     return checks
+
+
+def runs_after_read(matcher: str | None) -> bool:
+    """Does a hook with this matcher run after a ``Read``? The content scan needs it."""
+    return matcher in (None, "", "*") or "Read" in re.split(r"[^A-Za-z0-9_]+", str(matcher))
+
+
+def reads_reach_us(layer: Layer) -> bool | None:
+    """Does our PostToolUse hook in this settings file run after a ``Read``? None: there is none."""
+    matchers = [
+        matcher
+        for event, matcher, _hook in ownhook.own_hooks_in(layer.doc.data if layer.doc else None)
+        if event == "PostToolUse"
+    ]
+    return any(map(runs_after_read, matchers)) if matchers else None
 
 
 def check_web_approval(layers: list[Layer], daemon_status: str) -> list[Check]:
@@ -873,6 +903,160 @@ def check_web_approval(layers: list[Layer], daemon_status: str) -> list[Check]:
             "is open, do not let an agent drive your browser from a folder without them",
         )
     ]
+
+
+_STATUS_SCAN = re.compile(r"(?:^|; )scan=([a-z-]+)(?::([a-z-]+))?")
+_DAEMON_AGAIN = "then 'boundkeep stop' and start the daemon again"
+# A program in the current folder can take the place of the real one (review MS-5 of M8).
+_ELSEWHERE = "from a folder that is no project"
+
+
+_SCAN_WORDS = {
+    "not-installed": "ipiscan is not installed",
+    "wrong-version": "the installed ipiscan or its tokenizers library does not fit",
+    "model-missing": "the model files are not on this computer",
+    "model-error": "ipiscan refuses the model file on this machine",
+    "memory-limit": "the scanner ran into boundkeep's own memory limit",
+}
+
+
+def scan_words(code: str) -> str:
+    """What is wrong, in a sentence, for ``unavailable:<code>`` (also on the home page)."""
+    return _SCAN_WORDS.get(code, "the scanner failed again and again")
+
+
+def ipiscan_line(variant: str) -> str:
+    """The command that lets ipiscan itself say what is wrong, in its own words, which the daemon
+    never passes on. The first time it fetches the model (the user's own command; boundkeep never
+    downloads one)."""
+    name = "ipiscan.exe" if os.name == "nt" else "ipiscan"
+    program = os.path.join(sysconfig.get_path("scripts"), name)
+    if os.path.isfile(program):
+        return install.run_line(program, f"scan --variant {variant} -", before="echo hello | ")
+    start = f'-P -c "import ipiscan.cli; ipiscan.cli.main()" scan --variant {variant} -'
+    return install.run_line(sys.executable, start, before="echo hello | ")
+
+
+def _scan_help(code: str, scan: ContentScan) -> str:
+    """What the user can do about ``unavailable:<code>``."""
+    try_it = ipiscan_line(scan.variant)
+    size = "366 MB" if scan.variant == "int8" else "1230 MB"
+    if code in ("not-installed", "wrong-version"):
+        # -P: no ``pip.py`` of the current folder
+        how = "-P -m pip install --upgrade" if code == "wrong-version" else "-P -m pip install"
+        line = install.run_line(sys.executable, f'{how} "boundkeep[scan]"')
+        return f"run this {_ELSEWHERE}, {_DAEMON_AGAIN}: {line}"
+    if code == "model-missing":
+        if scan.model_dir:
+            return "put them into content_scan.model_dir, or remove model_dir from the policy"
+        return (
+            "boundkeep never downloads them, and with IPISCAN_MODEL_DIR set only that folder "
+            f"counts. This, run by you {_ELSEWHERE}, fetches the {scan.variant} model ({size}) "
+            f"once: {try_it}"
+        )
+    if code == "model-error":
+        other = "set content_scan.variant: fp32; " if scan.variant == "int8" else ""
+        return f"{other}this, run {_ELSEWHERE}, prints why: {try_it}"
+    if code == "memory-limit":
+        return "please report it, with the versions of ipiscan and onnxruntime"
+    return (
+        "the daemon tries again by itself, at most once a minute, when a document is read; this, "
+        f"run {_ELSEWHERE}, shows whether ipiscan works here: {try_it}"
+    )
+
+
+def _paused_help(counts: scan_stats.Counts) -> str:
+    """What 'paused' means, for whoever reads that word among the reasons. It belongs to the
+    line itself and not to its ``fix``, which is printed only under a warning: a few documents
+    that were held up are no warning (review 4 of M8, T-5). And it does not say that the scanner
+    is all right (T-1): one that hangs is recorded like this too, for as long as calls are
+    judged for half of the time or more."""
+    if SCAN_PAUSED not in counts.not_scanned:
+        return ""
+    return (
+        f". '{SCAN_PAUSED}' most often means that tool calls were judged one after the other "
+        "without a break: the scan stands still while a call is judged, and goes on when the "
+        "calls stop coming. It does not show by itself whether the scanner works: if documents "
+        "are still not scanned once the calls have stopped, run 'boundkeep doctor' again and "
+        "see what it says about the scanner"
+    )
+
+
+def check_content_scan(home: str, daemon_status: str) -> list[Check]:
+    """The content scan (revision 78): is it usable, would anybody see its hints, and how many
+    documents were really scanned lately. Nothing to say while it is off, the default."""
+    name = "content-scan"
+    try:
+        policy = load_policy(paths.policy_file(home), home=os.path.expanduser("~"))
+    except PolicyError:
+        return []  # check_policy reports an unusable policy
+    scan = policy.content_scan
+    if not scan.enabled:
+        return []
+    checks: list[Check] = []
+    found = _STATUS_SCAN.search(daemon_status)
+    if "requests=" in daemon_status and (found is None or found.group(1) == "off"):
+        why = "on in the policy, but the running daemon does not know it (an older one?)"
+        checks.append(Check(name, WARN, why, "run 'boundkeep stop' and start it again"))
+    elif found is not None and found.group(1) == "unavailable":
+        code = found.group(2) or "?"
+        why = f"on, but documents are not scanned: {scan_words(code)} ({scan.variant}; {code})"
+        checks.append(Check(name, WARN, why, _scan_help(code, scan)))
+    elif found is not None:
+        if scan.model_dir:
+            where = "content_scan.model_dir"
+        elif os.environ.get("IPISCAN_MODEL_DIR"):
+            where = "IPISCAN_MODEL_DIR (as set here; the daemon has its own environment)"
+        else:
+            where = "the cache of Hugging Face"
+        state = {
+            "checking": "the daemon is looking for ipiscan and the model",
+            "idle": "ipiscan and the model files are there; the model is loaded, and only then "
+            "tried, when the agent reads a document",
+            "loading": "the model is being loaded",
+            "running": "the model is loaded",
+        }.get(found.group(1), found.group(1))
+        detail = f"on ({scan.variant} from {where}, threshold {scan.threshold:g}): {state}"
+        checks.append(Check(name, INFO, detail))
+    if policy.mode == "audit-only":
+        checks.append(
+            Check(
+                name,
+                INFO,
+                "in audit-only mode you see no hint: what was found is only in the audit log "
+                "('boundkeep mode enforce' shows it with the next question)",
+            )
+        )
+    counts = scan_stats.count(home)
+    due = counts.scanned + counts.missed
+    if due:
+        reasons = ", ".join(f"{reason} {n}" for reason, n in counts.not_scanned.items())
+        checks.append(
+            Check(
+                name,
+                WARN if counts.mostly_missed else INFO,
+                f"in the last {scan_stats.DAYS} days (as far as the audit log goes back) "
+                f"{counts.scanned} of {due} documents were scanned"
+                + (f"; not scanned: {reasons}" if reasons else "")
+                + _paused_help(counts),
+                "most were not scanned, so no hint says nothing about them"
+                if counts.mostly_missed
+                else "",
+            )
+        )
+    if counts.not_paused:
+        checks.append(
+            Check(
+                name,
+                WARN,
+                f"for {counts.not_paused} of these the scan could not be stopped, or not started "
+                "again, while a tool call was judged",
+                "nothing is wrong with the scores. While a long document is scanned, a command "
+                "that would be denied in a very large project can then become a question; the "
+                "'scan' records of the audit log say what went wrong (not_paused)",
+            )
+        )
+    return checks
 
 
 def _redirects(entry: str) -> str | None:
@@ -1670,6 +1854,7 @@ def run_checks(project_dir: str, home: str | None = None, *, dir_given: bool = T
     checks += _guard("emit-allow", lambda: check_emit_allow(home, layers))
     checks += _guard("taint-sources", lambda: check_taint_sources(home, layers))
     checks += _guard("web-approval", lambda: check_web_approval(layers, daemon_text))
+    checks += _guard("content-scan", lambda: check_content_scan(home, daemon_text))
     checks += _guard("trusted-projects", lambda: check_trusted_projects(home))
     checks += _guard("project-marks", lambda: check_project_marks(home))
     checks += _guard("hook-command", lambda: check_hook_command_self_test(layers))

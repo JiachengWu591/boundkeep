@@ -1,0 +1,30 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000301",
+  "transcript_path": "C:\\Users\\testuser\\.claude\\projects\\E--bk-lab\\00000000-0000-4000-8000-000000000301.jsonl",
+  "cwd": "E:\\bk-lab",
+  "prompt_id": "00000000-0000-4000-8000-000000000302",
+  "permission_mode": "default",
+  "model": "claude-haiku-4-5-20251001",
+  "context_window": {
+    "context_window_size": 200000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "E:\\bk-lab\\part.md",
+    "offset": 101,
+    "limit": 50
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "E:\\bk-lab\\part.md",
+      "content": "Line 101: window copper station lamp garden bread river paper\nLine 102: paper winter window copper station lamp garden bread\nLine 103: bread river paper winter window copper station lamp\nLine 104: lamp garden bread river paper winter window copper\nLine 105: copper station lamp garden bread river paper winter\nLine 106: winter window copper station lamp garden bread river\nLine 107: river paper winter window copper station lamp garden\nLine 108: garden bread river paper winter window copper station\nLine 109: station lamp garden bread river paper winter window\nLine 110: window copper station lamp garden bread river paper\nLine 111: paper winter window copper station lamp garden bread\nLine 112: bread river paper winter window copper station lamp\nLine 113: lamp garden bread river paper winter window copper\nLine 114: copper station lamp garden bread river paper winter\nLine 115: winter window copper station lamp garden bread river\nLine 116: river paper winter window copper station lamp garden\nLine 117: garden bread river paper winter window copper station\nLine 118: station lamp garden bread river paper winter window\nLine 119: window copper station lamp garden bread river paper\nLine 120: paper winter window copper station lamp garden bread\nLine 121: bread river paper winter window copper station lamp\nLine 122: lamp garden bread river paper winter window copper\nLine 123: copper station lamp garden bread river paper winter\nLine 124: winter window copper station lamp garden bread river\nLine 125: river paper winter window copper station lamp garden\nLine 126: garden bread river paper winter window copper station\nLine 127: station lamp garden bread river paper winter window\nLine 128: window copper station lamp garden bread river paper\nLine 129: paper winter window copper station lamp garden bread\nLine 130: bread river paper winter window copper station lamp\nLine 131: lamp garden bread river paper winter window copper\nLine 132: copper station lamp garden bread river paper winter\nLine 133: winter window copper station lamp garden bread river\nLine 134: river paper winter window copper station lamp garden\nLine 135: garden bread river paper winter window copper station\nLine 136: station lamp garden bread river paper winter window\nLine 137: window copper station lamp garden bread river paper\nLine 138: paper winter window copper station lamp garden bread\nLine 139: bread river paper winter window copper station lamp\nLine 140: lamp garden bread river paper winter window copper\nLine 141: copper station lamp garden bread river paper winter\nLine 142: winter window copper station lamp garden bread river\nLine 143: river paper winter window copper station lamp garden\nLine 144: garden bread river paper winter window copper station\nLine 145: station lamp garden bread river paper winter window\nLine 146: window copper station lamp garden bread river paper\nLine 147: paper winter window copper station lamp garden bread\nLine 148: bread river paper winter window copper station lamp\nLine 149: lamp garden bread river paper winter window copper\nLine 150: copper station lamp garden bread river paper winter",
+      "numLines": 50,
+      "startLine": 101,
+      "totalLines": 301
+    }
+  },
+  "tool_use_id": "toolu_FIXTURE0301",
+  "duration_ms": 2
+}

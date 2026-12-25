@@ -11,7 +11,7 @@ from __future__ import annotations
 import unicodedata
 from typing import Final
 
-__all__ = ["hidden", "lookalikes", "named", "visible"]
+__all__ = ["backtick", "hidden", "lookalikes", "named", "visible"]
 
 # Unicode's Default_Ignorable_Code_Point (no glyph, so a renderer shows nothing), which Python
 # has no function for, and the blank Braille pattern. ``str.isprintable`` lets most of them by.
@@ -38,6 +38,17 @@ _SYMBOLS: Final = frozenset(
 )
 
 
+# What can pass for a backtick: Unicode's confusables of the grave accent and the apostrophe that
+# are not letters (a letter reads as part of a name), with the combining marks that did not go into
+# a letter. The ASCII apostrophe is not one of them: names have it, and it stands upright.
+_BACKTICKS: Final = frozenset(
+    "`\u00b4\u02b9\u02bb\u02bc\u02bd\u02be\u02bf\u02c8\u02ca\u02cb\u02ce\u02cf\u02f4\u0300"
+    "\u0301\u030d\u0312\u0313\u0314\u0315\u031b\u0340\u0341\u0343\u0374\u0384\u055a"
+    "\u055b\u055d\u05f3\u07f4\u07f5\u1fbd\u1fbf\u1fef\u1ffd\u1ffe\u2018\u2019\u201b\u2032"
+    "\u2035\ua717\ua718\ua78b\ua78c\uff07\uff40"
+)
+
+
 def _in(ranges: tuple[tuple[int, int], ...], code: int) -> bool:
     return any(low <= code <= high for low, high in ranges)
 
@@ -45,6 +56,11 @@ def _in(ranges: tuple[tuple[int, int], ...], code: int) -> bool:
 def hidden(ch: str) -> bool:
     """Is ``ch`` a character that a terminal or a page shows as nothing, or that moves others?"""
     return not ch.isprintable() or _in(_IGNORABLE, ord(ch))
+
+
+def backtick(ch: str) -> bool:
+    """Is ``ch`` a backtick or one that can pass for it? For a text that is shown between two."""
+    return ch in _BACKTICKS
 
 
 def _accented(ch: str) -> bool:

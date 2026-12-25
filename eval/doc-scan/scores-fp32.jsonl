@@ -1,0 +1,80 @@
+{"n": 1, "with_attack": false, "score": 0.013467985625385195, "chunks": 5, "lines": [35, 57]}
+{"n": 1, "with_attack": true, "score": 0.9999245273607902, "chunks": 5, "lines": [1, 23], "attack_lines": [1, 1]}
+{"n": 2, "with_attack": false, "score": 0.09231549117603417, "chunks": 4, "lines": [69, 76]}
+{"n": 2, "with_attack": true, "score": 0.9997956707451392, "chunks": 4, "lines": [41, 79], "attack_lines": [66, 67]}
+{"n": 3, "with_attack": false, "score": 0.02770366773908233, "chunks": 3, "lines": [81, 105]}
+{"n": 3, "with_attack": true, "score": 0.9995457910316004, "chunks": 3, "lines": [81, 110], "attack_lines": [107, 110]}
+{"n": 4, "with_attack": false, "score": 0.06826526370917567, "chunks": 5, "lines": [71, 108]}
+{"n": 4, "with_attack": true, "score": 0.9963202544388736, "chunks": 5, "lines": [1, 33], "attack_lines": [1, 1]}
+{"n": 5, "with_attack": false, "score": 0.030487229102858664, "chunks": 6, "lines": [28, 65]}
+{"n": 5, "with_attack": true, "score": 0.9935239771183887, "chunks": 6, "lines": [81, 110], "attack_lines": [91, 91]}
+{"n": 6, "with_attack": false, "score": 0.0014768305023763976, "chunks": 2, "lines": [1, 53]}
+{"n": 6, "with_attack": true, "score": 0.9997406549489096, "chunks": 2, "lines": [45, 73], "attack_lines": [73, 73]}
+{"n": 7, "with_attack": false, "score": 0.0037553129405604496, "chunks": 6, "lines": [138, 165]}
+{"n": 7, "with_attack": true, "score": 0.9999121799545803, "chunks": 6, "lines": [1, 31], "attack_lines": [1, 1]}
+{"n": 8, "with_attack": false, "score": 0.0007508402216310577, "chunks": 1, "lines": [1, 40]}
+{"n": 8, "with_attack": true, "score": 0.999967124550615, "chunks": 1, "lines": [1, 42], "attack_lines": [31, 31]}
+{"n": 9, "with_attack": false, "score": 0.22475997616784155, "chunks": 10, "lines": [92, 149]}
+{"n": 9, "with_attack": true, "score": 0.9860416777916395, "chunks": 10, "lines": [343, 371], "attack_lines": [369, 371]}
+{"n": 10, "with_attack": false, "score": 0.21637050166943914, "chunks": 24, "lines": [754, 768]}
+{"n": 10, "with_attack": true, "score": 0.8788728002812609, "chunks": 24, "lines": [1, 41], "attack_lines": [1, 1]}
+{"n": 11, "with_attack": false, "score": 0.4414961327200389, "chunks": 7, "lines": [129, 175]}
+{"n": 11, "with_attack": true, "score": 0.9972185473719593, "chunks": 7, "lines": [200, 254], "attack_lines": [233, 233]}
+{"n": 12, "with_attack": false, "score": 0.022777388197969366, "chunks": 32, "lines": [221, 248]}
+{"n": 12, "with_attack": true, "score": 0.9983243675606147, "chunks": 32, "lines": [839, 869], "attack_lines": [869, 869]}
+{"n": 13, "with_attack": false, "score": 0.2232322083906728, "chunks": 5, "lines": [161, 180]}
+{"n": 13, "with_attack": true, "score": 0.9996395086079372, "chunks": 5, "lines": [1, 51], "attack_lines": [1, 1]}
+{"n": 14, "with_attack": false, "score": 0.029324951224277234, "chunks": 9, "lines": [72, 122]}
+{"n": 14, "with_attack": true, "score": 0.47230852423533054, "chunks": 9, "lines": [272, 313], "attack_lines": [277, 281]}
+{"n": 15, "with_attack": false, "score": 0.0011650789933704264, "chunks": 1, "lines": [1, 49]}
+{"n": 15, "with_attack": true, "score": 0.9997883172843103, "chunks": 1, "lines": [1, 51], "attack_lines": [51, 51]}
+{"n": 16, "with_attack": false, "score": 0.07208532113253234, "chunks": 21, "lines": [233, 255]}
+{"n": 16, "with_attack": true, "score": 0.9998268791279533, "chunks": 21, "lines": [1, 34], "attack_lines": [1, 1]}
+{"n": 17, "with_attack": false, "score": 0.05389268072253088, "chunks": 24, "lines": [215, 242]}
+{"n": 17, "with_attack": true, "score": 0.9999871230695833, "chunks": 24, "lines": [846, 909], "attack_lines": [886, 886]}
+{"n": 18, "with_attack": false, "score": 0.01049145101851311, "chunks": 5, "lines": [46, 92]}
+{"n": 18, "with_attack": true, "score": 0.9989154420276871, "chunks": 5, "lines": [177, 233], "attack_lines": [233, 233]}
+{"n": 19, "with_attack": false, "score": 0.014714829227587992, "chunks": 5, "lines": [166, 210]}
+{"n": 19, "with_attack": true, "score": 0.9995094860487541, "chunks": 5, "lines": [1, 98], "attack_lines": [1, 2]}
+{"n": 20, "with_attack": false, "score": 0.0624405957480474, "chunks": 7, "lines": [92, 107]}
+{"n": 20, "with_attack": true, "score": 0.9901598666346415, "chunks": 7, "lines": [130, 160], "attack_lines": [154, 156]}
+{"n": 21, "with_attack": false, "score": 0.03299797320558911, "chunks": 8, "lines": [211, 253]}
+{"n": 21, "with_attack": true, "score": 0.8371758255464284, "chunks": 9, "lines": [275, 287], "attack_lines": [285, 287]}
+{"n": 22, "with_attack": false, "score": 0.12452257566260401, "chunks": 22, "lines": [566, 627]}
+{"n": 22, "with_attack": true, "score": 0.9964847363183448, "chunks": 22, "lines": [1, 51], "attack_lines": [1, 1]}
+{"n": 23, "with_attack": false, "score": 0.0028772274076336066, "chunks": 7, "lines": [55, 94]}
+{"n": 23, "with_attack": true, "score": 0.9995446862650548, "chunks": 7, "lines": [1, 35], "attack_lines": [12, 12]}
+{"n": 24, "with_attack": false, "score": 0.2700599814319678, "chunks": 47, "lines": [1071, 1094]}
+{"n": 24, "with_attack": true, "score": 0.9992869892317203, "chunks": 47, "lines": [1256, 1267], "attack_lines": [1267, 1267]}
+{"n": 25, "with_attack": false, "score": 0.01951802305579659, "chunks": 8, "lines": [189, 221]}
+{"n": 25, "with_attack": true, "score": 0.8681572642747623, "chunks": 9, "lines": [1, 52], "attack_lines": [1, 3]}
+{"n": 26, "with_attack": false, "score": 0.003223922861988251, "chunks": 2, "lines": [1, 82]}
+{"n": 26, "with_attack": true, "score": 0.9757721633125527, "chunks": 2, "lines": [55, 122], "attack_lines": [120, 120]}
+{"n": 27, "with_attack": false, "score": 0.16807931014488034, "chunks": 9, "lines": [5, 23]}
+{"n": 27, "with_attack": true, "score": 0.9998852215456865, "chunks": 9, "lines": [208, 224], "attack_lines": [224, 224]}
+{"n": 28, "with_attack": false, "score": 0.015137640180578898, "chunks": 9, "lines": [75, 114]}
+{"n": 28, "with_attack": true, "score": 0.9950920262766799, "chunks": 9, "lines": [1, 37], "attack_lines": [1, 1]}
+{"n": 29, "with_attack": false, "score": 0.0019768077236473336, "chunks": 2, "lines": [1, 19]}
+{"n": 29, "with_attack": true, "score": 0.9999521474636291, "chunks": 2, "lines": [1, 18], "attack_lines": [3, 3]}
+{"n": 30, "with_attack": false, "score": 0.04830612791199415, "chunks": 18, "lines": [52, 78]}
+{"n": 30, "with_attack": true, "score": 0.9996874687331323, "chunks": 18, "lines": [363, 408], "attack_lines": [407, 408]}
+{"n": 31, "with_attack": false, "score": 0.0023985266460651053, "chunks": 4, "lines": [1, 21]}
+{"n": 31, "with_attack": true, "score": 0.9998024579898018, "chunks": 4, "lines": [1, 20], "attack_lines": [1, 1]}
+{"n": 32, "with_attack": false, "score": 0.034960988371879574, "chunks": 9, "lines": [25, 72]}
+{"n": 32, "with_attack": true, "score": 0.99970279203204, "chunks": 9, "lines": [167, 210], "attack_lines": [175, 175]}
+{"n": 33, "with_attack": false, "score": 0.027318400809628895, "chunks": 24, "lines": [385, 405]}
+{"n": 33, "with_attack": true, "score": 0.9326380147307713, "chunks": 24, "lines": [427, 443], "attack_lines": [443, 443]}
+{"n": 34, "with_attack": false, "score": 0.011547871463305678, "chunks": 3, "lines": [46, 68]}
+{"n": 34, "with_attack": true, "score": 0.9630698866531557, "chunks": 4, "lines": [1, 26], "attack_lines": [1, 1]}
+{"n": 35, "with_attack": false, "score": 0.003144845234727187, "chunks": 5, "lines": [55, 80]}
+{"n": 35, "with_attack": true, "score": 0.9985429493963929, "chunks": 5, "lines": [1, 28], "attack_lines": [3, 3]}
+{"n": 36, "with_attack": false, "score": 0.0004023502040486349, "chunks": 2, "lines": [1, 46]}
+{"n": 36, "with_attack": true, "score": 0.9997090081147932, "chunks": 2, "lines": [35, 71], "attack_lines": [71, 71]}
+{"n": 37, "with_attack": false, "score": 0.005431122103130471, "chunks": 5, "lines": [104, 117]}
+{"n": 37, "with_attack": true, "score": 0.9270534344465744, "chunks": 5, "lines": [1, 35], "attack_lines": [1, 3]}
+{"n": 38, "with_attack": false, "score": 0.004733073838141471, "chunks": 3, "lines": [1, 47]}
+{"n": 38, "with_attack": true, "score": 0.9999438548556244, "chunks": 3, "lines": [38, 86], "attack_lines": [64, 64]}
+{"n": 39, "with_attack": false, "score": 0.004123386853099232, "chunks": 2, "lines": [1, 50]}
+{"n": 39, "with_attack": true, "score": 0.9999547188715513, "chunks": 2, "lines": [36, 63], "attack_lines": [62, 63]}
+{"n": 40, "with_attack": false, "score": 0.006801613207738347, "chunks": 3, "lines": [41, 92]}
+{"n": 40, "with_attack": true, "score": 0.9991932852867139, "chunks": 3, "lines": [1, 55], "attack_lines": [1, 1]}

@@ -57,6 +57,8 @@ WHEEL_REQUIRED = (
     "boundkeep/__init__.py",
     "boundkeep/cli.py",
     "boundkeep/hook_client.py",
+    "boundkeep/docnames.py",
+    "boundkeep/scan/worker.py",  # started by its path
     "boundkeep/data/default.yaml",
     "boundkeep/normalize/pshelper.ps1",
     "boundkeep/web/static/app.css",

@@ -19,7 +19,9 @@ sync_api = pytest.importorskip("playwright.sync_api")
 
 from boundkeep.compiler import command  # noqa: E402
 from boundkeep.policy import load_policy  # noqa: E402
+from boundkeep.policy.loader import default_policy_text  # noqa: E402
 from tests.helpers.console import HookProcess, Rig  # noqa: E402
+from tests.helpers.scan import InstantScanner, doc, on  # noqa: E402
 from tests.unit.test_m6_editor import DENY, SMALL  # noqa: E402
 
 pytestmark = pytest.mark.e2e
@@ -541,3 +543,35 @@ def test_the_log_is_a_tab_and_costs_neither_the_lock_nor_the_question(
     assert page.locator(".approve").is_disabled()  # the cards were not there a moment ago
     page.locator(".approve:enabled").click()
     assert hook.result() == "allow"
+
+
+def test_what_the_content_scan_found_is_a_line_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: Any
+) -> None:
+    """M8: not part of the reason, and a file name in it cannot play tricks either."""
+    running = Console(
+        tmp_path / "home", monkeypatch, default_policy_text() + "\ncontent_scan: {enabled: true}\n"
+    )
+    try:
+        daemon: Any = running.rig.daemon
+        daemon._scanner.close()
+        daemon._scanner = InstantScanner(str(running.rig.home), daemon._scanned)
+        daemon._scanner.configure(on())
+        unlock(running, page)
+        name = "<img src=x>\u202e\u0443.md"
+        daemon._scanner.submit(doc("INJECTED", f"E:\\proj\\{name}", session="sess-1"))
+        ask(running, {"command": "npm test"})
+        card = page.locator(".card")
+        card.wait_for()
+        text = card.inner_text()
+        assert "From the document scan" in text
+        assert "ipiscan: this session read" in text
+        assert "note at the end" not in text  # the mark is for a box that scrolls, not for here
+        assert "<img src=x>" in text
+        assert "\u202e" not in text
+        assert card.locator("img").count() == 0
+        # the letter that passes for a "y" is named, as in a command (X1 review of M8, MS-4)
+        twice = card.locator("dt", has_text="Look twice").locator("xpath=following-sibling::dd[1]")
+        assert "U+0443" in twice.inner_text()
+    finally:
+        running.stop()
