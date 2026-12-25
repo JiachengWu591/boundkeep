@@ -736,15 +736,23 @@ class ContentScanner:
         self, child: _Child, value: Mapping[str, Any], n: int, size: int, limit_s: float
     ) -> Answer | Loaded | str:
         until = self._clock() + limit_s
+        out_of_time = threading.Event()
+
+        def expire() -> None:
+            # Says so itself: the timer may wake a moment before the clock is at ``until`` (15 ms
+            # on Windows with Python 3.12), and then the child seemed to have ended by itself.
+            out_of_time.set()
+            child.kill()
+
         # a child that does not read would hold up the write: past the limit it is ended
-        guard = threading.Timer(max(limit_s, 0.0), child.kill)
+        guard = threading.Timer(max(limit_s, 0.0), expire)
         guard.daemon = True
         guard.start()
         try:
             child.send(value)
             return read_answer(self._line(child, until), n, size)
         except _Gone:
-            if self._clock() >= until and not child.why:
+            if out_of_time.is_set() and not child.why:
                 raise _Late from None
             raise
         finally:
