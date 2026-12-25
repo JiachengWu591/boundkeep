@@ -1254,7 +1254,9 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 合并之后 `main` 上的 CI（`f612548`，[运行 51708226212](https://github.com/JiachengWu591/boundkeep/actions/runs/51708226212)）整个通过，条数和上面全绿时相同，没有一条测试重跑。
   - **0.4.0 在准备，还没有发布**（2026-12-25；使用者说"按顺序完成 1 2 3"：准备下一个版本、把 CI 结果补进 M8 报告、删分支；`docs/release-checklist.md` 第 13 节）：版本号 0.4.0，更新日志日期 2026-12-25（不在这一天打标签就先改），两份 README 的状态行和内容扫描一节的标题。
     - 从 wheel 做的检查都通过：全新安装 3.11（含 pipx）、3.12、3.13；从 PyPI 的 0.3.0 升级三种情形（先停、`serve` 开着、后台开着）都和更新日志写的一样；`[scan]` 第一次从 PyPI 装，三个版本的分数相同；发布检查、许可证、两个端到端；相关的 8 个测试文件 442 passed，M8 那一组 561 passed。
-    - 没有做：完整矩阵（3.11、3.13、PowerShell 7）还没有跑过 M8 的代码，和发布工作流的试跑一起等推送之后手动启动；第一次下载模型（1230 MB）没有试过。
+    - 在 `58c69fd` 上手动跑了发布试跑（通过）和完整矩阵（[运行 51767619392](https://github.com/JiachengWu591/boundkeep/actions/runs/51767619392)）：3.11、3.13、PowerShell 7 都没有失败，3.12 失败 1 条 `test_loading_that_does_not_end`。是扫描代码里的竞争：`_exchange` 的定时器到点结束子进程，再看时钟判断是不是超时，而定时器会比 `GetTickCount64` 早醒十几毫秒，超时就记成了 `worker-exited`（判决不变）。使用者说"先修再发布"（`e7d645b`）：定时器自己记下"时间到了"（和 `psparse.py` 同一种写法），新测试 7 条，改坏 7 种都抓到；新的 wheel 只差 `scan/client.py`。修好之后要重新跑矩阵和试跑，标签打在那个提交上。细节在 `docs/reports/M8.md` 第 11 节。
+    - 没有做：第一次下载模型（1230 MB）没有试过。
+    - **教训：同一个期限有两个钟（定时器和 `time.monotonic()`）时，不能用一个去猜另一个做了什么：谁结束了子进程，就由谁记下原因。测试偶尔失败一次时，先看它断言的内容说得通说不通，再说是机器慢：这次失败的顺序直接指出了是哪一步。**
     - 打标签和批准上传由使用者做。
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
