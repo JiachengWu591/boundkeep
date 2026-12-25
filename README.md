@@ -4,7 +4,7 @@ English | [中文](https://github.com/JiachengWu591/boundkeep/blob/main/README.z
 
 **A runtime guardrail for coding agents (Claude Code first).** It sits between the agent and your machine and decides, for every tool call, whether to allow it, ask you, or block it. It works without any LLM; an LLM auditor is an optional add-on.
 
-> Status: 0.3.0, alpha ([PyPI](https://pypi.org/project/boundkeep/), [GitHub releases](https://github.com/JiachengWu591/boundkeep/releases)). Measured on Windows 11 with the Claude Code VS Code extension and CLI (see [Platforms](#platforms)). The policy format and defaults may still change between minor versions; `CHANGELOG.md` says when they do.
+> Status: 0.4.0, alpha ([PyPI](https://pypi.org/project/boundkeep/), [GitHub releases](https://github.com/JiachengWu591/boundkeep/releases)). Measured on Windows 11 with the Claude Code VS Code extension and CLI (see [Platforms](#platforms)). The policy format and defaults may still change between minor versions; `CHANGELOG.md` says when they do.
 
 ## Why
 
@@ -167,7 +167,7 @@ The daemon makes the requests, so set the key in the terminal that runs `boundke
 
 Your Claude Code subscription is for using Claude Code. boundkeep never uses it as an LLM backend.
 
-### Content scan: a hint about documents (not in 0.3.0; in the next release)
+### Content scan: a hint about documents (since 0.4.0)
 
 When the agent has read a documentation file with its `Read` tool (`.md`, `.rst`, `.txt`, `README`), boundkeep can score the text with [ipiscan](https://github.com/JiachengWu591/ipi-guard), a prompt-injection detector that runs on your computer. If the score is above the threshold, the next question of that session ends with a sentence like this:
 

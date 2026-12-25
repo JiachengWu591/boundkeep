@@ -2,7 +2,7 @@
 
 依据：`IMPLEMENTATION_PROMPTS.md` 的 R 一节、`PROJECT_SPEC.md` §14（R 一行）、§15、§17。这份清单在发布之前逐项勾选，每一项附证据（提交、报告、CI 运行的链接）。
 
-> 结果：0.1.0 已于 2026-12-11 发布（第 9 节第 7 项），0.2.0 已于 2026-12-15 发布（第 10 节）。0.2.1 已于 2026-12-17 发布（第 11 节），0.3.0 已于 2026-12-21 发布（第 12 节）。R 的收尾记录在 `docs/reports/R-closeout.md`。
+> 结果：0.1.0 已于 2026-12-11 发布（第 9 节第 7 项），0.2.0 已于 2026-12-15 发布（第 10 节）。0.2.1 已于 2026-12-17 发布（第 11 节），0.3.0 已于 2026-12-21 发布（第 12 节）。0.4.0 在准备，还没有发布（第 13 节）。R 的收尾记录在 `docs/reports/R-closeout.md`。
 
 起点：2026-12-08，`main` 在 `71e9737`（标签 `m5-done`）。状态记号：✅ 已有、⚠️ 有但还差一步、❌ 没有、⛔ 只能由使用者做。
 
@@ -213,3 +213,38 @@
 3. ⛔ 使用者打标签并推送：`git tag v0.3.0 bfd2ed2`，`git push origin v0.3.0`。标签要指向 `bfd2ed2`：发布检查要求标签所在的提交有通过的 CI，这些记录之后再提交。（做了：`v0.3.0` 指向 `bfd2ed2`。）
 4. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。（做了；[发布运行 50796837448](https://github.com/JiachengWu591/boundkeep/actions/runs/50796837448)的六个任务都一次通过，2026-12-21 12:13 UTC 上传。）
 5. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍、升级一遍。（做了：[PyPI 0.3.0](https://pypi.org/project/boundkeep/0.3.0/) 和 [GitHub Release](https://github.com/JiachengWu591/boundkeep/releases/tag/v0.3.0) 的 wheel（906148 字节，SHA-256 `f72399e1…`）、sdist（858457 字节，`bdc3490d…`）相同，Release 列出的摘要也对得上；两个文件过了 `release_check.py` 的内容检查（sdist 129 个文件、wheel 127 个文件）；附的评测报告就是标签上的 `eval/report.md`，说明就是更新日志的这一节。本机构建的 sdist 和发布的逐字节相同；wheel 只差 zip 头里记的打包系统（GitHub 上是 Unix，本机是 Windows），文件、顺序、时间戳、权限都相同。从 pypi.org 按名字装（带 `[web]`）：上传后约 3 分钟那一次得到的是 0.2.1（`--no-cache-dir`；PyPI 的 JSON 已经是 0.3.0，pip 读的索引页还没更新），过了几分钟索引页列出 0.3.0，再装得到 0.3.0；取回的 wheel 在 3.12 上全新安装（含 pipx、`[web]`）通过；从 PyPI 上的正式 0.2.1 照更新日志的步骤升级到正式的 0.3.0 也通过，和上表的结果相同。）
+
+## 13. 0.4.0（准备中）
+
+起点：2026-12-25，`main` 在 `f612548`，这个提交的 CI 通过（[运行 51708226212](https://github.com/JiachengWu591/boundkeep/actions/runs/51708226212)）。使用者说"按顺序完成 1 2 3"，第 1 件是准备下一个版本；版本号照 `docs/m8-plan.md`（M8 随 0.4.0 发布）。内容是 M8 的内容扫描（规格修订 78 到 83）和 0.3.0 之后改的 `doctor` 提示，见 `CHANGELOG.md`。`policies/` 和 0.3.0 相同（`git diff v0.3.0 -- policies` 是空的）。运行时依赖和 0.3.0 相同；多了一组可选依赖 `scan`（`ipiscan>=0.1.0,<0.2`）。
+
+> **现在的位置**（2026-12-25）：检查和记录做完了，使用者说"提交并推送"，提交和推送之后接着做"剩下的步骤"第 3 步。中途按使用者的话停过一次，继续之前核对过工作区没有变。
+
+| 项目 | 证据 | 状态 |
+|---|---|---|
+| 审查 | M8 的独立 X1 审查与三次复查都做了，第四次复查高危、中危 0（`docs/reviews/M8-review.md` 到 `M8-review-4.md`，`docs/reports/M8-x1-fixes.md` 到 `M8-x1-fixes-4.md`）。之后的改动没有再请人看：CI 查出的三处只和 Linux 有关的修复（`c074a63`）和一句注释（`ba617fb`） | ✅ |
+| 真实宿主里的手工验收 | 2026-12-23，终端 2.1.335、VS Code 扩展 2.1.357、桌面应用 2.1.355，功能都符合；修订 81 加的标记 2026-12-24 在扩展和桌面应用里复看过（`docs/manual-acceptance-m8.md`）。用的是实验目录里的安装，不是 wheel；模型是 `int8` | ✅ |
+| 本机全量测试 | M8 实现时跑过（`docs/reports/M8.md` 第 8 节）。合并之后没有在本机再跑，靠 CI | ✅ |
+| CI | `f612548`（运行 51708226212）通过：Windows 四段 34980 passed、0 failed、744 skipped、8 deselected，没有一条重跑；Ubuntu 四段（只供参考）29860 passed、0 failed、5872 skipped；lint、依赖审计通过，评测冒烟 0 处不同。只有 Python 3.12 和 PowerShell 5.1。**完整矩阵（3.11、3.13、PowerShell 7）还没有跑过 M8 的代码**，要等这次准备推送之后手动启动 | ⚠️ |
+| 发布工作流试跑 | 没有做，要等推送之后 | ⚠️ |
+| 发布检查 | 本机 `uv build`，`scripts/release_check.py --tag v0.4.0` 通过：sdist 138 个文件、wheel 136 个文件，更新日志的日期 2026-12-25。构建之后只改过不进安装包的记录：记录写完之后把 sdist 里的文件和工作区逐个比过，137 个都相同 | ✅ |
+| 许可证 | `scripts/check_licenses.py`：15 个运行时依赖都在允许的范围里，和 0.3.0 相同。`scan` 这一组（`check_licenses.py ipiscan`，在装了它的环境里）：21 个，都在允许的范围里 | ✅ |
+| 从 wheel 全新安装 | `scripts/check_clean_install.py`，本机 3.11.13（含 pipx）、3.12.11、3.13.4 都通过：`init`、`boundkeep test` 1168 条 0 失败、hook 拒绝读 `.env`、日志、`uninstall` 逐字节还原、`[web]`。3.13 第一次在最后一步装 `[web]` 时断线（本机的代理），重跑通过 | ✅ |
+| `[scan]` 从 PyPI 装 | 第一次做这项检查。`pip install "<wheel>[scan]"`，依赖都从 pypi.org 取，3.11.13、3.12.11、3.13.4 各一个新环境：都装成功，`pip check` 没有冲突（ipiscan 0.1.0、onnxruntime 1.32.0、tokenizers 0.23.3、huggingface-hub 2.8.0）。再用装好的包里的 `scan/worker.py` 和本机已有的 `int8` 模型给 4 段文字打分：三个版本的分数和位置逐个相同，也和 2026-12-24 锁文件环境的结果相同。3.11、3.13 第一次因为断线没装成，重跑通过。**没有做**：照 README 的第 2 步真的下载一次模型（1230 MB）；`fp32` 的模型文件；Linux 和 macOS | ✅（Windows） |
+| 从 0.3.0 升级 | 一次性用户目录，旧版是 PyPI 上的正式 0.3.0（带 `[web]`），项目级安装、项目里原有 settings。**照更新日志的步骤**（先 `boundkeep stop`）：`pip` 成功，策略文件和 settings 不变，`boundkeep test` 在 0.3.0 写的策略上 1168 条 0 失败；重新 `init` 之前 `doctor` 报包里两个文件变了，之后 0 个问题；hook 照常拒绝读 `.env`；首页是 `on`、版本 0.4.0，常驻进程的状态里 `scan=off`；`audit-only` 下日志写 `would deny`；`stop` 之后每个调用都问；后台启动能起来；`uninstall` 逐字节还原。**常驻进程用 `boundkeep serve` 开着时升级**和以前一样：`pip` 因 `boundkeep.exe` 被占用中途失败，hook 找不到文件而失败（每个调用都被拦住），停掉常驻进程再装一次就恢复，之后同上。**常驻进程在后台开着时升级**（用图标启动时的那一步启动；M7 时从 0.2.1 量过同类的情形，`docs/reports/M7.md` 第 4 节的 C）：`pip` 成功，没有任何提示，0.3.0 的常驻进程接着跑，判决照旧；首页写"不确定"（hook 的文件变了），`doctor` 报同样两个文件；0.4.0 的 `boundkeep stop` 停得掉 0.3.0 的常驻进程，之后同上 | ✅ |
+| 更新日志里另外两句话 | 同一组检查里量的。正式的 0.3.0 读带 `content_scan` 的策略：每个调用都问（理由是策略文件不可用），删掉这个键之后恢复。0.4.0 打开 `content_scan` 而没有装 `[scan]`：判决不变，`doctor` 警告"on, but documents are not scanned: ipiscan is not installed"并给出安装命令，首页的保护状态仍是 `on`；删掉键、重新 `init` 之后 settings 和打开之前逐字节相同 | ✅ |
+| 从 wheel 跑两个端到端 | 新环境（3.12，wheel 带 `[web]`，加 Playwright 1.66.1）：`scripts/smoke_app.py` 27 项、`scripts/smoke_web_console.py` 21 项，0 失败。后一个第一次用了 809 秒，21 项都过；之后带时间戳重跑三次是 107、92、62 秒，同一段时间用 0.3.0 的 wheel 环境跑是 103 秒，107 秒和 103 秒那两次里最慢的都是同一步（在页面上加规则之前的检查，66 秒和 70 秒）。电源计划是 Silent（最佳能效）。第一次为什么慢没有查到 | ✅ |
+| 本机测试 | 读版本号、更新日志、README 的 8 个测试文件 442 passed；ruff、格式、mypy（Windows 与 `--platform linux`）通过。M8 的 8 个测试文件连同发布检查和 README 例子的两个文件分三份同时跑：148 + 167 + 246 = 561 passed、0 failed（使用者说暂停时这一组已经在跑，没有打断它，跑完之后没有再开始别的） | ✅ |
+
+检查用的脚本和输出在会话的草稿目录 `r04` 里（`run040.ps1`、`upgrade040.py`、`scan040.py`、`r040_*.txt`），那个目录约 7 天后会被系统清掉。
+
+剩下的步骤：
+
+1. 写完记录。（做了。）
+2. 提交、推送这次准备：版本号一个提交，文档一个提交（就是这一个）。更新日志的日期填的是 2026-12-25；不是在这一天打标签的话，先改日期。
+3. 在这个提交上跑完整的 CI 矩阵（`gh workflow run ci.yml`）和发布工作流的试跑（`gh workflow run release.yml`，什么都不发布）。这是完整矩阵第一次跑 M8 的代码。
+4. ⛔ 使用者打标签并推送：`git tag v0.4.0 <第 2 步的文档提交>`，`git push origin v0.4.0`。
+5. ⛔ 使用者在 `pypi` 环境上批准。上传之后这个版本号不能再用。
+6. 发布之后核对：PyPI 和 GitHub Release 的文件相同，从 pypi.org 装一遍、升级一遍，`pip install "boundkeep[scan]"` 按名字装一遍。
+
+使用者同一句话里的另外两件也做了：第 2 件，`main` 上的 CI 结果补进了 `docs/reports/M8.md` 第 11 节；第 3 件，分支 `m8-content-scan` 本地和远端都删了（2026-12-25）。删之前核对过：它的提交全在 `main` 里，没有打开的 PR 或工作树在用它；最后一个提交 `8eabf9b` 在 `main` 的历史里，GitHub 的第 1 个 PR 也留着它。

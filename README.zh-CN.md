@@ -4,7 +4,7 @@
 
 **编码 agent 的运行时护栏，先支持 Claude Code。** Claude Code 每次要运行命令、读写文件或访问网页之前，boundkeep 先看一遍，决定放行、问你，还是拦下。不需要任何 LLM 就能用；LLM 审计是可选的。
 
-> 状态：0.3.0，alpha 阶段（[PyPI](https://pypi.org/project/boundkeep/)、[GitHub Releases](https://github.com/JiachengWu591/boundkeep/releases)）。在 Windows 11 的 Claude Code（VS Code 扩展和 CLI）里实测过，见[支持的平台](#支持的平台)。
+> 状态：0.4.0，alpha 阶段（[PyPI](https://pypi.org/project/boundkeep/)、[GitHub Releases](https://github.com/JiachengWu591/boundkeep/releases)）。在 Windows 11 的 Claude Code（VS Code 扩展和 CLI）里实测过，见[支持的平台](#支持的平台)。
 
 - [它做什么](#它做什么)
 - [安装](#安装)：[双击图标就能用](#windows-上双击图标就能用)，或者[在终端里一步步来](#在终端里一步步来)
@@ -247,7 +247,7 @@ boundkeep serve
 
 想关掉，把 `backend` 改回 `none`。LLM 出错、超时或没有密钥时，默认改为问你，不会放行。
 
-## 说明文档扫描（可选，0.3.0 里还没有，随下一个版本发布）
+## 说明文档扫描（可选，从 0.4.0 起）
 
 agent 用 `Read` 读了说明文档（`.md`、`.rst`、`.txt`、`README`）之后，boundkeep 可以用 [ipiscan](https://github.com/JiachengWu591/ipi-guard) 给它打分，看里面是不是藏着写给 AI 的指令。ipiscan 只在你的电脑上运行。分数超过阈值时，这个会话下一次弹出的确认框末尾会多一句：
 
@@ -415,7 +415,7 @@ pip uninstall boundkeep
 - **不是沙箱。** hook 和你有同样的权限。需要强隔离时，请用容器或系统沙箱。
 - **不保证挡住所有攻击。** 目标是提高攻击的成本。已知挡不住的写法列在 [docs/threat-model.md](docs/threat-model.md) 第 5 节。
 - **只管 Claude Code 的工具调用**，不管电脑上的其他程序。用 `@` 附加的文件不经过工具调用，boundkeep 看不到。
-- **读本机文件不算读了不可信内容。** 别人发来的文件里藏着指令时，会话不会因此变严。打开[说明文档扫描](#说明文档扫描可选030-里还没有随下一个版本发布)也一样，它只会提醒。
+- **读本机文件不算读了不可信内容。** 别人发来的文件里藏着指令时，会话不会因此变严。打开[说明文档扫描](#说明文档扫描可选从-040-起)也一样，它只会提醒。
 
 评测结果和它们的局限见英文 README 的 [Results](README.md#results) 和 [eval/report.md](eval/report.md)。
 

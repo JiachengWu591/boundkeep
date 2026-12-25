@@ -2,7 +2,23 @@
 
 All notable changes to boundkeep are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the policy format or the defaults; the entry says so when it does.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-25
+
+An optional content scan: a hint when a documentation file the agent has read may hold instructions aimed at an AI. It is off unless you turn it on, and its result changes no decision. The shipped policies and every decision are those of 0.3.0; the policy format gains one optional key.
+
+### Upgrading from 0.3.0
+
+1. Close your Claude Code sessions and the page's window, and run `boundkeep stop` **first** (Ctrl+C for a `boundkeep serve` or `boundkeep web` in a terminal). A daemon that the icon started keeps running through an upgrade and goes on with the old code, without a word from `pip`; one started as `boundkeep serve` makes the upgrade stop half-way on Windows, and every tool call is blocked until you stop it and install again.
+2. `pip install -U "boundkeep[web]"` (or without `[web]` if you do not use the page).
+3. Run `boundkeep init` again wherever you ran it, with the same options; until you do, `boundkeep doctor` and the home page report the hook client's files as changed.
+4. Double-click the icon, or run `boundkeep serve` as before, and then `boundkeep doctor`.
+
+Your policy file is left as it is, and nothing is scanned until you turn the content scan on (see the README).
+
+### Supported
+
+- As in 0.3.0: Windows 11 (native) with the Claude Code VS Code extension and the interactive CLI, PowerShell as the shell tool; Python 3.11 or later.
+- The content scan was tried on Windows 11 only. It passed a manual acceptance on 2026-12-23 in the Claude Code CLI, the VS Code extension and the desktop app, with the `int8` model file (`docs/manual-acceptance-m8.md`). The desktop app is still not a supported host: only these steps were tried there.
 
 ### Added
 
