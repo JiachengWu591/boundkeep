@@ -3,7 +3,8 @@ scan: a memory limit, and stopping it for a moment (spec §11 "内容扫描", re
 ctypes on kernel32, psapi and ntdll only.
 
 Everywhere else ``free_commit`` does not know and there is no job: the child has a session of its
-own there and its process group is ended (not tried on Linux yet, spec §16 item 34).
+own there and its process group is ended (on Ubuntu CI ends a stand-in of one process so; what
+is not tried yet is in spec §16 item 34).
 """
 
 from __future__ import annotations
