@@ -9,6 +9,7 @@ Tests never touch the real ``~/.boundkeep`` or ``~/.claude``: use the ``boundkee
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import sys
@@ -69,6 +70,26 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(skip_windows)
         if "posix" in item.keywords and sys.platform == "win32":
             item.add_marker(skip_posix)
+
+
+_frozen_at: str | None = None  # the test file of the last freeze
+
+
+def pytest_runtest_logstart(location: tuple[str, int | None, str]) -> None:
+    """Keep the garbage collector from stopping a test for as long as the normalizer's time budget.
+
+    A shard of the suite holds a million objects after collection and more with every file (the
+    policies a test module caches). A full collection walks them all: over 0.1 s on the development
+    machine, 0.3 s at the end of a shard, longer on GitHub's runners, against a budget of 0.25 s
+    (``event.TIME_BUDGET_S``). The order of the tests is fixed, so it struck the same few tests run
+    after run (docs/reports/M8.md, section 11). Before each test file, what is alive is moved out of
+    the collector's sight. The daemon holds far less: its full collections take a few milliseconds.
+    """
+    global _frozen_at
+    if location[0] != _frozen_at:
+        _frozen_at = location[0]
+        gc.collect()  # first, or the garbage would be frozen with the rest
+        gc.freeze()
 
 
 def scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
