@@ -9,8 +9,8 @@ either; GitHub's runners sometimes do (the second CI run, 2026-12-09: a default 
 budget overruns and helper refusals that happened while it ran, and the helper's restarts, so a
 failure from the machine can be told from one from the code. The session summary counts them.
 
-``--env-probe-retry`` (CI's Windows jobs pass it) adds one thing: a test whose body failed while
-the clock was against it is run once more. That is: the helper refused for a reason of timing
+``--env-probe-retry`` (CI's test jobs pass it) adds one thing: a test whose body failed while the
+clock was against it is run once more. That is: the helper refused for a reason of timing
 (``RETRY_REASONS``; the helper is reset and waited for first), or the normalizer ran out of its
 time budget (``RETRY_BUDGETS``, gray ``budget:time``). Two failures are a failure. The first
 helper case with a record was the full matrix of 2026-12-09 (run 48362126702): one parse of

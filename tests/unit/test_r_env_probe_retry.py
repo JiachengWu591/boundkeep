@@ -689,14 +689,14 @@ def test_the_options_register_the_probe(
     assert len(config.registered) == len(built)
 
 
-def test_ci_passes_the_flag_on_windows_only() -> None:
+def test_ci_passes_the_flag_in_every_test_job() -> None:
+    """Windows since 2026-12-09, Ubuntu since 2026-12-25 (docs/reports/M8.md, section 11)."""
     workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     lines = [line.strip() for line in workflow.splitlines() if "uv run pytest" in line]
     windows = [line for line in lines if "@files" in line]
     ubuntu = [line for line in lines if "${files[@]}" in line]
     assert len(windows) == 2, lines
     assert len(ubuntu) == 1, lines
-    for line in windows:
+    assert len(lines) == 3, lines
+    for line in lines:
         assert "--env-probe --env-probe-retry" in line
-    assert "--env-probe-retry" not in ubuntu[0]
-    assert "--env-probe" in ubuntu[0]

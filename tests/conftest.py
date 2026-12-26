@@ -45,7 +45,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         default=False,
         help="with the probe (implies --env-probe): run once more a test that failed while the "
-        "PowerShell helper refused for a reason of timing (CI's Windows jobs pass it)",
+        "PowerShell helper refused for a reason of timing or the time budget ran out (CI's test "
+        "jobs pass it)",
     )
 
 
