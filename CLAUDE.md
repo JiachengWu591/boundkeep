@@ -1243,21 +1243,24 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
   - **教训：新写的测试先在没改坏的代码上跑一遍，再拿去查变异：有一条测试自己写错了，在正常代码上就失败，却"抓到"了五处和它无关的改动。看到同一条测试抓到几处不相干的，就先怀疑它。**
   - **教训：删掉或改名打进包里的文件时，搜一遍 `scripts/`：发布检查和性能脚本里写死了文件名，平时的测试碰不到，要到发布那一步才报错。**
   - **教训："新的资料目录是干净的"是猜的，量出来不是。写进威胁模型的每一句"里面没有"都要量，并且带一个应当量得出来的对照。**
-- **M8：内容扫描（接入 ipiscan，只提示，不改判决）已实现，规格修订 78 到 82**（2026-12-22 到 12-24；2026-12-25 合并进 `main`，没有发布；报告 `docs/reports/M8.md`，计划 `docs/m8-plan.md`）：agent 用 `Read` 读了说明文档之后，在隔离的子进程里用本机的检测器打分；检出了只记日志，并在同一个会话下一次本来就要问的确认末尾加一句提醒，理由开头另加固定的标记 `[ipiscan note at the end]`。默认关闭，可选依赖 `boundkeep[scan]`。
+- **M8：内容扫描（接入 ipiscan，只提示，不改判决）已实现，规格修订 78 到 82**（2026-12-22 到 12-24；2026-12-25 合并进 `main`，同一天随 0.4.0 发布；报告 `docs/reports/M8.md`，计划 `docs/m8-plan.md`）：agent 用 `Read` 读了说明文档之后，在隔离的子进程里用本机的检测器打分；检出了只记日志，并在同一个会话下一次本来就要问的确认末尾加一句提醒，理由开头另加固定的标记 `[ipiscan note at the end]`。默认关闭，可选依赖 `boundkeep[scan]`。
   - X1 审查与三次复查做完（`docs/reviews/M8-review.md` 到 `M8-review-4.md`，修复记录 `docs/reports/M8-x1-fixes.md` 到 `M8-x1-fixes-4.md`）；第四次复查高危、中危 0。
   - 手工验收 2026-12-23 做完（`docs/manual-acceptance-m8.md`），功能都符合；标记 2026-12-24 复看过，VS Code 扩展与桌面应用两处都符合。
   - `uv.lock` 已更新（2026-12-24，`docs/reports/M8.md` 第 10 节）。
   - 推送、CI 与合并（2026-12-24 到 12-25，`docs/reports/M8.md` 第 11 节）：第 1 个 PR，使用者说"你来合并"，合并提交 `35ccd21`；分支 `m8-content-scan` 2026-12-25 按使用者的话删了（本地和远端），提交都在 `main` 里。
     - 第一轮 CI 查出三处，都只和 Linux 有关，`c074a63` 修了：mypy 按 Linux 查不认 `subprocess.CREATE_NO_WINDOW`；10 条测试写死了 `E:\proj`；POSIX 上被结束的子进程没有人收回。所以推送之前也跑一遍 `uv run mypy --platform linux`。
     - 第二轮有两条和 M8 无关的测试超出时间预算（`test_m4_bench.py` 的 `pc-37`，`test_m6_daemon_console.py` 的一组），本机都通过；只重跑那两个任务之后全绿。Windows 34980 通过、0 失败、744 跳过；Ubuntu 29860 通过、0 失败、5872 跳过。
-    - CI 没有覆盖的：真的 ipiscan（CI 不装 `scan`）；Python 3.11、3.13 与 PowerShell 7（只在每周或手动的运行里，M8 还没有轮到）。规格修订 83 只改 §11 与 §16 第 34 条的文字：结束子进程在 Ubuntu 上跑过了，结束得了，但替身只有一个进程，整个进程组是不是都结束还分不出来；常驻进程被强行结束后子进程会不会留下还没有测试；暂停与恢复在 Linux 上只用替身试过。
+    - CI 没有覆盖的：真的 ipiscan（CI 不装 `scan`）；Python 3.11、3.13 与 PowerShell 7（只在每周或手动的运行里；准备 0.4.0 时跑过了，见下面）。规格修订 83 只改 §11 与 §16 第 34 条的文字：结束子进程在 Ubuntu 上跑过了，结束得了，但替身只有一个进程，整个进程组是不是都结束还分不出来；常驻进程被强行结束后子进程会不会留下还没有测试；暂停与恢复在 Linux 上只用替身试过。
     - 合并之后 `main` 上的 CI（`f612548`，[运行 51708226212](https://github.com/JiachengWu591/boundkeep/actions/runs/51708226212)）整个通过，条数和上面全绿时相同，没有一条测试重跑。
-  - **0.4.0 在准备，还没有发布**（2026-12-25；使用者说"按顺序完成 1 2 3"：准备下一个版本、把 CI 结果补进 M8 报告、删分支；`docs/release-checklist.md` 第 13 节）：版本号 0.4.0，更新日志日期 2026-12-25（不在这一天打标签就先改），两份 README 的状态行和内容扫描一节的标题。
+  - **0.4.0 已发布**（2026-12-25，标签 `v0.4.0` 指向 `fc69aaf`；使用者说"按顺序完成 1 2 3"：准备下一个版本、把 CI 结果补进 M8 报告、删分支；`docs/release-checklist.md` 第 13 节）：版本号 0.4.0，更新日志日期 2026-12-25，两份 README 的状态行和内容扫描一节的标题。
     - 从 wheel 做的检查都通过：全新安装 3.11（含 pipx）、3.12、3.13；从 PyPI 的 0.3.0 升级三种情形（先停、`serve` 开着、后台开着）都和更新日志写的一样；`[scan]` 第一次从 PyPI 装，三个版本的分数相同；发布检查、许可证、两个端到端；相关的 8 个测试文件 442 passed，M8 那一组 561 passed。
-    - 在 `58c69fd` 上手动跑了发布试跑（通过）和完整矩阵（[运行 51767619392](https://github.com/JiachengWu591/boundkeep/actions/runs/51767619392)）：3.11、3.13、PowerShell 7 都没有失败，3.12 失败 1 条 `test_loading_that_does_not_end`。是扫描代码里的竞争：`_exchange` 的定时器到点结束子进程，再看时钟判断是不是超时，而定时器会比 `GetTickCount64` 早醒十几毫秒，超时就记成了 `worker-exited`（判决不变）。使用者说"先修再发布"（`e7d645b`）：定时器自己记下"时间到了"（和 `psparse.py` 同一种写法），新测试 7 条，改坏 7 种都抓到；新的 wheel 只差 `scan/client.py`。修好之后要重新跑矩阵和试跑，标签打在那个提交上。细节在 `docs/reports/M8.md` 第 11 节。
+    - 在 `58c69fd` 上手动跑了发布试跑（通过）和完整矩阵（[运行 51767619392](https://github.com/JiachengWu591/boundkeep/actions/runs/51767619392)）：3.11、3.13、PowerShell 7 都没有失败，3.12 失败 1 条 `test_loading_that_does_not_end`。是扫描代码里的竞争：`_exchange` 的定时器到点结束子进程，再看时钟判断是不是超时，而定时器会比 `GetTickCount64` 早醒十几毫秒，超时就记成了 `worker-exited`（判决不变）。使用者说"先修再发布"（`e7d645b`）：定时器自己记下"时间到了"（和 `psparse.py` 同一种写法），新测试 7 条，改坏 7 种都抓到；新的 wheel 只差 `scan/client.py`。细节在 `docs/reports/M8.md` 第 11 节。
+    - 修好之后在 `fc69aaf` 上重新跑，试跑通过，矩阵里必须通过的都通过（[运行 51826805541](https://github.com/JiachengWu591/boundkeep/actions/runs/51826805541)）：Windows 的 3.11、3.12、3.13 和 PowerShell 7 都是 0 失败。只供参考的 Ubuntu 第 4 段失败 1 条，`test_which_calls_are_boundkeeps_own` 里 `Read` `~/.boundkeep/policy.yaml` 的那一组撞上时间预算，方向是照样不许在网页上批准；PR 第二轮里也是这一组。推测是测试进程的完整垃圾回收总落在同一处，没有证实。
+    - 使用者说"打开"（2026-12-25）：`ci.yml` 的 Ubuntu 任务也传 `--env-probe-retry`（原来只有 Windows 的传），`test_r_env_probe_retry.py` 里钉住它的那条测试跟着改；产品代码没有改。本机造出同样的超时验证过：重跑一次通过，两次都超时仍算失败。看矩阵结果时，Ubuntu 的 `env-probe rerun:` 那几行也要看。
+    - 使用者打了 `v0.4.0` 并在 GitHub 上批准；[发布运行 51836395692](https://github.com/JiachengWu591/boundkeep/actions/runs/51836395692)六个任务都一次通过，2026-12-25 19:38 UTC 上传。PyPI 与 Release 的文件相同；从 pypi.org 按名字装 `[web]`、`[scan]`（3.11、3.12、3.13）、全新安装（含 pipx）、从正式的 0.3.0 升级三种情形都通过。
     - 没有做：第一次下载模型（1230 MB）没有试过。
     - **教训：同一个期限有两个钟（定时器和 `time.monotonic()`）时，不能用一个去猜另一个做了什么：谁结束了子进程，就由谁记下原因。测试偶尔失败一次时，先看它断言的内容说得通说不通，再说是机器慢：这次失败的顺序直接指出了是哪一步。**
-    - 打标签和批准上传由使用者做。
+    - **教训：CI 里一条测试撞上时间预算时，先搜以前的记录里是不是同一条、同一组参数：第二次还是它，就不是机器随机停顿，要去找固定的原因。这次先跟使用者说了"很可能是机器停顿"，写记录时才看到 PR 那一轮也是它。**
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
 - 独立审查（四路：解析器、路径与域名、策略语义、性能与集成）共约 60 条发现，已按文件分工修复并有回归测试；真实 Claude Code 冒烟（`scripts/smoke_claude_m1.py`，11 项）全过。Linux 容器里的 M1 测试已跑（真 bash 5.2，差分测试通过）。
