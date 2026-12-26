@@ -1266,7 +1266,8 @@ uv run python scripts/smoke_claude_m3a.py  # M3a 会话层的真实冒烟（fork
     - 原因：一段测试的进程里有 93 万到 168 万个对象，一次完整垃圾回收在本机停 0.12 到 0.4 秒，落在规范化里就用完 0.25 秒的预算；测试顺序固定，所以总是那几条。本机直接看到了其中一条；重跑最多的 `MultiEdit-env-ask-windows` 和 Ubuntu 的那一组没有直接看到，要看以后的 CI。
     - 修法：`tests/conftest.py` 每换一个测试文件就回收一次，再 `gc.freeze()`。产品代码没有改；只载入常驻进程的模块和默认策略时约 5 万个对象，一次回收不到 0.01 秒。
     - 验证：全部测试分五份同时跑，35568 通过、173 跳过、0 失败、0 重跑，合计与收集到的 35741 条相同；落在规范化里的回收最长 18 毫秒。新测试 2 条，改坏 6 种都抓到。
-    - 看以后的 CI 时，照旧看 `env-probe rerun:` 那几行：还有 `budget:time` 的重跑，就说明另有原因。
+    - 修好之后的第一次 CI（2026-12-26，`c90aba6`，[运行 51928957813](https://github.com/JiachengWu591/boundkeep/actions/runs/51928957813)）全部通过：Windows 34989 通过、744 跳过、8 不选，Ubuntu 29869 通过、5872 跳过，都是 0 失败、0 重跑，合计都是 35741。以前反复重跑的几条这次都没有重跑。Windows（Python 3.12）超出时间预算的总次数由以前 7 次运行的 23 到 45 次降到 20 次。
+    - 还不能算证实：只有这一次；修好之前也有 3 次运行是 0 重跑；新加的测试文件让四段的分法变了。看以后的 CI 时，照旧看 `env-probe rerun:` 那几行，也看汇总里 `time` 的总次数：还有 `budget:time` 的重跑，就说明另有原因。
     - **教训：先量修法够不够：只在收集完测试之后冻结一次，停顿从几毫秒又涨回 0.2 秒，因为后面的测试文件还在往进程里加对象。**
 - 规格是"修订 3"加上 M0a 的 10 条已接受变更与 M1 的澄清（§7：Action 列表、`inside_project` 三值、POSIX 路径大小写、`project_dir`）；`IMPLEMENTATION_PROMPTS.md` 已对齐。hook 的实测事实在 `docs/hook-behavior.md`（带版本），平台记录在 `docs/platforms.md`：**M0 支持范围 = Windows 11 原生的 VS Code 扩展与交互式 CLI（2.1.292，PowerShell 工具）**，M1 的手工验收做完之前不扩大这个声明。
 - M1 已实现并通过自动测试：自写的保守 Bash 解析器（不用 bashlex，GPLv3+）、程序知识表、路径两层规范化、域名规范化、策略 schema 与规则引擎（`boundkeep test`、`boundkeep explain`）、判决到 hook 输出的映射（`allow` 只在 `emit_allow` 时输出）、`init` 把 home 固定进 hook 参数并支持 `--reset-policy`。设计契约在 `docs/m1-design.md`，策略字段在 `docs/policy-reference.md`。没有 LLM 后端时灰色就是 ask，所以 enforce 下大部分命令会弹确认，日常先用 `audit-only`。
